@@ -12,6 +12,7 @@ importScripts("shared.js");
   const normalizeOverrides = S.normalizeOverrides;
   const levelForHost = S.levelForHost;
   const hostMatchesDomain = S.hostMatchesDomain;
+  const normalizeCustomSettings = S.normalizeCustomSettings || ((o) => (o || {}));
 
   const DEFAULTS = {
     enabled: true,
@@ -19,6 +20,9 @@ importScripts("shared.js");
     siteOverrides: {},
     blockedDomains: [],
     classifierMode: "rule",
+    mode: "level",
+    customSettings: {},
+    readingImages: true,
   };
 
   const RULE_KEYS = ["enabled", "globalLevel", "siteOverrides", "blockedDomains"];
@@ -67,11 +71,11 @@ importScripts("shared.js");
       let id = 1;
       for (const domain of blockedDomains) {
         const eff = levelForHost(overrides, domain, globalLevel);
-        if (eff < 4) continue;
+        if (eff < 3) continue;
         // A subdomain with a lower override must escape the rule, or the user
         // is sent back to blocked.html in a loop after lowering the level.
         const excluded = overrideKeys.filter((key) =>
-          key !== domain && hostMatchesDomain(key, domain) && overrides[key] < 4
+          key !== domain && hostMatchesDomain(key, domain) && overrides[key] < 3
         );
         const condition = {
           urlFilter: "||" + domain + "^",
@@ -176,7 +180,7 @@ importScripts("shared.js");
         const enabled = data.enabled !== false;
         const globalLevel = clampLevel(data.globalLevel, 1);
         const overrides = normalizeOverrides(data.siteOverrides);
-        if (!enabled || levelForHost(overrides, host, globalLevel) < 4) return;
+        if (!enabled || levelForHost(overrides, host, globalLevel) < 3) return;
         sessionSet({ [blockedKey(details.tabId)]: details.url });
       });
     });
@@ -226,7 +230,7 @@ importScripts("shared.js");
 
           let host = "";
           try { host = normalizeHost(new URL(msg.url || "").hostname); } catch (e) {}
-          const prompt = "ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {\"level\": number, \"reasons\": string[]}\n" +
+          const prompt = "ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {\"level\": number, \"reasons\": string[]}\n" +
             "hostname: " + host + "\n" +
             "title: " + (msg.title || "") + "\n" +
             "images: " + (((msg.counts && msg.counts.images) || 0)) + "\n" +
@@ -258,7 +262,7 @@ importScripts("shared.js");
             }
           }
           if (!isFinite(level)) {
-            if (/^\s*[0-4]\s*$/.test(raw)) level = parseInt(raw.trim(), 10);
+            if (/^\s*[0-3]\s*$/.test(raw)) level = parseInt(raw.trim(), 10);
           }
           if (!isFinite(level)) {
             sendResponse({ ok: false, reason: "no level in response" });

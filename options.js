@@ -2,81 +2,116 @@
 (function () {
   "use strict";
   const $ = (id) => document.getElementById(id);
+  const S = self.DBShared || {};
+  const clampLevel = (v, fb) => (S.clampLevel ? S.clampLevel(v, fb) : fb);
+  const normalizeHost = (h) => (S.normalizeHost ? S.normalizeHost(h) : String(h || "").toLowerCase());
+  const normalizeOverrides = (m) => (S.normalizeOverrides ? S.normalizeOverrides(m) : (m || {}));
+  const normalizeCustomSettings = (o) => (S.normalizeCustomSettings ? S.normalizeCustomSettings(o) : (o || {}));
+  const CUSTOM_FEATURES = S.CUSTOM_FEATURES || [];
 
-  function getStorage(keys) {
-    return new Promise((resolve) => chrome.storage.local.get(keys, (r) => resolve(r || {})));
-  }
+  function getStorage(keys) { return new Promise((resolve) => chrome.storage.local.get(keys, (r) => resolve(r || {}))); }
+  function setStorage(obj) { return new Promise((resolve) => chrome.storage.local.set(obj, () => resolve())); }
 
-  // Domain normalization lives in shared.js / background.js only. This avoids
-  // two copies that can drift apart. A failed round trip returns ok:false, and
-  // the caller must not save: an empty list would erase every stored domain.
   function normalizeDomains(lines) {
     return new Promise((resolve) => {
       try {
         chrome.runtime.sendMessage({ type: "normalizeDomains", domains: lines }, (res) => {
-          if (chrome.runtime.lastError || !res || !res.ok) {
-            resolve({ ok: false, valid: [], invalid: [] });
-            return;
-          }
+          if (chrome.runtime.lastError || !res || !res.ok) { resolve({ ok: false, valid: [], invalid: [] }); return; }
           resolve({ ok: true, valid: res.domains || [], invalid: res.invalid || [] });
         });
-      } catch (e) {
-        resolve({ ok: false, valid: [], invalid: [] });
-      }
+      } catch (e) { resolve({ ok: false, valid: [], invalid: [] }); }
+    });
+  }
+
+  async function renderOverrides() {
+    const data = await getStorage(["siteOverrides"]);
+    const overrides = normalizeOverrides(data.siteOverrides);
+    const list = $("overrideList");
+    list.innerHTML = "";
+    const keys = Object.keys(overrides).sort();
+    if (!keys.length) { list.textContent = "（サイト別設定はありません）"; return; }
+    keys.forEach((k) => {
+      const div = document.createElement("div");
+      const span = document.createElement("span");
+      span.textContent = k + " → " + overrides[k];
+      const btn = document.createElement("button");
+      btn.textContent = "削除";
+      btn.addEventListener("click", async () => {
+        delete overrides[k];
+        await setStorage({ siteOverrides: overrides });
+        renderOverrides();
+      });
+      div.appendChild(span);
+      div.appendChild(btn);
+      list.appendChild(div);
     });
   }
 
   async function init() {
-    const data = await getStorage(["blockedDomains", "classifierMode", "adaptionApiKey", "adaptionModel", "adaptionStackId"]);
+    const data = await getStorage(["enabled","globalLevel","blockedDomains","classifierMode","adaptionApiKey","adaptionModel","adaptionStackId","customSettings","mode"]);
+    $("enabled").checked = data.enabled !== false;
+    $("globalLevel").value = String(clampLevel(data.globalLevel, 1));
     const domains = data.blockedDomains || [];
     $("domains").value = domains.join("\n");
     const mode = data.classifierMode || "rule";
-    const radios = document.querySelectorAll('input[name="mode"]');
-    radios.forEach((r) => { r.checked = (r.value === mode); });
-    const keyInput = $("apiKey");
-    if (keyInput) keyInput.value = data.adaptionApiKey || "";
-    const modelInput = $("model");
-    if (modelInput) modelInput.value = data.adaptionModel || "";
-    const stackInput = $("stackId");
-    if (stackInput) stackInput.value = data.adaptionStackId || "";
-    const note = document.getElementById("modelNote");
-    if (note) note.textContent = "モデル判定は Adaption API を使います。失敗時はルール判定にフォールバックします。";
+    document.querySelectorAll('input[name="mode"]').forEach((r) => { r.checked = (r.value === mode); });
+    $("apiKey").value = data.adaptionApiKey || "";
+    $("model").value = data.adaptionModel || "";
+    $("stackId").value = data.adaptionStackId || "";
+    const cs = normalizeCustomSettings(data.customSettings);
+    document.querySelectorAll("[data-feat]").forEach((cb) => { cb.checked = !!cs[cb.getAttribute("data-feat")]; });
+    renderOverrides();
   }
 
-  $("save").addEventListener("click", async () => {
+  // global level / enabled save on change
+  $("globalLevel").addEventListener("change", async (e) => {
+    await setStorage({ globalLevel: clampLevel(parseInt(e.target.value, 10), 1) });
+  });
+  $("enabled").addEventListener("change", async (e) => {
+    await setStorage({ enabled: e.target.checked });
+  });
+
+  $("saveDomains").addEventListener("click", async () => {
     const lines = $("domains").value.split("\n");
     const res = await normalizeDomains(lines);
-    if (!res.ok) {
-      $("status").textContent = "保存できませんでした。もう一度お試しください（ドメイン一覧は変更していません）。";
-      return;
-    }
-    const valid = res.valid;
-    const invalid = res.invalid;
+    if (!res.ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
+    await setStorage({ blockedDomains: res.valid });
+    $("domains").value = res.valid.join("\n");
+    let msg = "保存しました";
+    if (res.invalid.length) msg += "（無効な行を除外: " + res.invalid.join(", ") + "）";
+    $("domainStatus").textContent = msg;
+    setTimeout(() => { $("domainStatus").textContent = ""; }, 4000);
+  });
 
+  $("clearOverridesBtn").addEventListener("click", async () => {
+    await setStorage({ siteOverrides: {} });
+    renderOverrides();
+  });
+
+  $("saveCustom").addEventListener("click", async () => {
+    const cs = {};
+    document.querySelectorAll("[data-feat]").forEach((cb) => { cs[cb.getAttribute("data-feat")] = cb.checked; });
+    await setStorage({ customSettings: normalizeCustomSettings(cs) });
+    $("customStatus").textContent = "保存しました";
+    setTimeout(() => { $("customStatus").textContent = ""; }, 3000);
+  });
+
+  $("saveModel").addEventListener("click", async () => {
     const modeEl = document.querySelector('input[name="mode"]:checked');
     const mode = modeEl ? modeEl.value : "rule";
-    const keyInput = $("apiKey");
-    const apiKey = keyInput ? keyInput.value.trim() : "";
-    const modelInput = $("model");
-    const modelId = modelInput ? modelInput.value.trim() : "";
-    const stackInput = $("stackId");
-    const stackId = stackInput ? stackInput.value.trim() : "";
-
-    await new Promise((resolve) => chrome.storage.local.set({
-      blockedDomains: valid,
+    const apiKey = $("apiKey").value.trim();
+    const modelId = $("model").value.trim();
+    const stackId = $("stackId").value.trim();
+    await setStorage({
       classifierMode: mode,
       adaptionApiKey: apiKey,
       adaptionModel: modelId,
       model: modelId,
       adaptionStackId: stackId,
       stackId: stackId,
-    }, () => resolve()));
-
-    $("domains").value = valid.join("\n");
-    let msg = "保存しました";
-    if (invalid.length) msg += "（無効な行を除外: " + invalid.join(", ") + "）";
-    $("status").textContent = msg;
-    setTimeout(() => { $("status").textContent = ""; }, 4000);
+    });
+    $("modelStatus").textContent = "保存しました";
+    setTimeout(() => { $("modelStatus").textContent = ""; }, 3000);
   });
 
   init();

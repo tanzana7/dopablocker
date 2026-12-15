@@ -9,6 +9,10 @@
         try {
           const v = document.documentElement && document.documentElement.getAttribute("data-dopamine-level");
           if (v) level = parseInt(v, 10) || 0;
+        try {
+          const w = document.documentElement && document.documentElement.getAttribute("data-dopamine-webgl");
+          if (w === "1") level = 3;
+        } catch (e2) {}
         } catch (e) {}
         if (level >= 3 && (type === "webgl" || type === "webgl2" || type === "experimental-webgl")) {
           return null;

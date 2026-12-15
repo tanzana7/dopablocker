@@ -8,12 +8,10 @@
   const normalizeHost = (h) => (S.normalizeHost ? S.normalizeHost(h) : String(h || "").toLowerCase());
   const normalizeOverrides = (m) => (S.normalizeOverrides ? S.normalizeOverrides(m) : (m || {}));
   const levelForHost = (o, h, g) => (S.levelForHost ? S.levelForHost(o, h, g) : g);
+  const normalizeCustomSettings = (o) => (S.normalizeCustomSettings ? S.normalizeCustomSettings(o) : (o || {}));
 
   const CHUNK_SIZE = 120;
   const THROTTLE_MS = 120;
-  // A full CSS pass is cheap but touches every node, so keep two passes apart.
-  // There is no total limit: sites add stylesheets later and those must go too.
-  const CSS_PASS_MIN_INTERVAL_MS = 400;
   // Self-heal limits: a site that deletes our nodes must not cause a loop.
   const MAX_MONO_READDS = 5;
   const MONO_READD_INTERVAL_MS = 1000;
@@ -24,6 +22,11 @@
   let siteOverrides = {};
   let blockedDomains = [];
   let classifierMode = "rule";
+  let mode = "level"; // "level" | "custom"
+  let customSettings = {};
+  let features = { mono:false, favicon:false, animStop:false, imageFrame:false, imageRemove:false, mediaMute:false, shortsBlock:false, videoCanvasBlock:false, webglDisable:false };
+  let readingMode = false;
+  let readingImages = true;
 
   let currentLevel = 0;
   let userLevel = 0;
@@ -38,7 +41,7 @@
 
   const pendingRoots = new Set();
   // Element -> highest level already applied to it. A WeakSet was wrong here:
-  // an image handled at Level 2 stayed "done" at Level 4 and was never hidden.
+  // an image handled at Level 2 stayed "done" at MAX (3) and was never hidden.
   const processedLevels = new WeakMap();
   // Element -> the placeholder we inserted for it, and the reverse.
   const placeholderOf = new WeakMap();
@@ -47,10 +50,6 @@
 
   let faviconsDone = false;
   let faviconAttempts = 0;
-  let didInitialCssPass = false;
-  let cssNeeded = false;
-  let cssPasses = 0;
-  let lastCssPassAt = 0;
   let imagePlaceholdersRemoved = false;
   let insertedFaviconLink = null;
   const PRUNE_INTERVAL_MS = 10000;
@@ -59,17 +58,15 @@
   // ---------- Restore state (undo a level drop without a reload) ----------
   // WeakMap: element -> original inline style attribute (null = none).
   const originalStyle = new WeakMap();
-  // Elements whose inline style we hid or stripped.
+  // Elements whose inline style we changed to hide them.
   const modifiedElements = new Set();
-  const strippedElements = new Set();
   const hiddenByLevel2 = new Set(); // small images hidden at Level 2
-  const hiddenByLevel3 = new Set(); // canvas/video hidden at Level 3
-  const hiddenByLevel4 = new Set(); // images/icons/svg hidden at Level 4
+  const hiddenByLevel3 = new Set(); // canvas/video hidden at Level 3 (MAX)
+  const hiddenByLevel4 = new Set(); // images/icons/svg hidden at MAX (3)
   const mutedElements = new Set();
   const mediaOriginalMuted = new WeakMap();
   const mediaOriginalAutoplay = new WeakMap();
   const mediaOriginalPaused = new WeakMap();
-  const disabledStyleNodes = new Set();
   const faviconOriginals = new Map();
   const transformedElements = new Set();
 
@@ -185,15 +182,18 @@
     }
   }
 
-  function applyClasses(level) {
+  function applyClasses() {
     const html = document.documentElement;
-    html.classList.toggle("db-no-anim", level >= 1);
-    html.classList.toggle("db-mono", level >= 1);
-    html.classList.toggle("db-max", level >= 4);
-    // Root filter is a last resort: it makes fixed elements scroll with the page.
-    html.classList.toggle("db-mono-root", level >= 1 && !backdropFilterSupported());
-    setLevelAttr(level);
-    updateMonoOverlay(level);
+    html.classList.toggle("db-no-anim", !!features.animStop);
+    html.classList.toggle("db-mono", !!features.mono);
+    html.classList.toggle("db-max", !!features.imageRemove);
+    html.classList.toggle("db-mono-root", !!features.mono && !backdropFilterSupported());
+    const lvl = features.webglDisable ? 3 : (features.imageRemove ? 3 : (features.imageFrame || features.mediaMute ? 2 : (features.mono ? 1 : 0)));
+    setLevelAttr(lvl);
+    updateMonoOverlay(features.mono ? 1 : 0);
+    try {
+      document.documentElement.setAttribute("data-dopamine-webgl", features.webglDisable ? "1" : "0");
+    } catch (e) {}
   }
 
   // ---------- Favicon replacement (limited attempts) ----------
@@ -310,27 +310,38 @@
     }, true);
   }
 
+  function currentLevelSynthetic() {
+    if (features.imageRemove || features.videoCanvasBlock || features.webglDisable) return 3;
+    if (features.imageFrame || features.mediaMute) return 2;
+    if (features.mono || features.favicon || features.animStop || features.shortsBlock) return 1;
+    return 0;
+  }
+
   // ---------- Candidate selector by level ----------
   function selectorFor(level) {
-    if (level >= 4) return "img, svg, video, audio, canvas";
-    if (level >= 3) return "img, video, audio, canvas";
-    if (level >= 2) return "img, audio, video";
-    return "";
+    const parts = [];
+    if (features.imageFrame || features.imageRemove) parts.push("img");
+    if (features.imageRemove) parts.push("svg");
+    if (features.mediaMute || features.videoCanvasBlock) parts.push("audio");
+    if (features.mediaMute || features.videoCanvasBlock) parts.push("video");
+    if (features.videoCanvasBlock) parts.push("canvas");
+    return parts.join(", ");
   }
 
   function doneLevel(el) {
     return processedLevels.get(el) || 0;
   }
 
-  function collectCandidates(root, level) {
-    const sel = selectorFor(level);
+  function collectCandidates(root) {
+    const sel = selectorFor();
     if (!sel) return [];
+    const lvl = currentLevelSynthetic();
     const out = [];
     try {
-      if (root.matches && root.matches(sel) && !isInternal(root) && doneLevel(root) < level) out.push(root);
+      if (root.matches && root.matches(sel) && !isInternal(root) && doneLevel(root) < lvl) out.push(root);
       if (root.querySelectorAll) {
         root.querySelectorAll(sel).forEach((el) => {
-          if (!isInternal(el) && doneLevel(el) < level) out.push(el);
+          if (!isInternal(el) && doneLevel(el) < lvl) out.push(el);
         });
       }
     } catch (e) {}
@@ -453,7 +464,7 @@
     try { el.style.display = "none"; } catch (e) {}
   }
 
-  // Level 4 removes images, so the Level 2 image text boxes must go too.
+  // MAX removes images, so the Level 2 image text boxes must go too.
   // Video and canvas boxes stay: those elements are hidden, not removed.
   function removeImagePlaceholders() {
     for (const ph of Array.from(createdPlaceholders)) {
@@ -481,8 +492,8 @@
     if (done >= level) return;
     const tag = (el.tagName || "").toUpperCase();
 
-    if (tag === "IMG") {
-      if (level >= 4) {
+          if (tag === "IMG") {
+        if (features.imageRemove) {
         removePlaceholder(el);
         hideElement(el, hiddenByLevel4);
       } else if (level >= 2) {
@@ -519,7 +530,7 @@
         } catch (e) {}
       }
     } else if (tag === "VIDEO") {
-      if (level >= 3) {
+      if (features.videoCanvasBlock) {
         if (!placeholderOf.get(el)) {
           try {
             const rect = el.getBoundingClientRect();
@@ -561,7 +572,7 @@
         } catch (e) {}
       }
     } else if (tag === "AUDIO") {
-      if (level >= 2) {
+      if (features.mediaMute) {
         try {
           if (!mediaOriginalMuted.has(el)) mediaOriginalMuted.set(el, !!el.muted);
           if (!mediaOriginalAutoplay.has(el)) mediaOriginalAutoplay.set(el, el.hasAttribute("autoplay") ? el.getAttribute("autoplay") : null);
@@ -574,7 +585,7 @@
         } catch (e) {}
       }
     } else if (tag === "CANVAS") {
-      if (level >= 3) {
+      if (features.videoCanvasBlock) {
         if (!placeholderOf.get(el)) {
           try {
             const rect = el.getBoundingClientRect();
@@ -596,97 +607,13 @@
         }
       }
     } else if (tag === "SVG") {
-      if (level >= 4) {
+      if (features.imageRemove) {
         hideElement(el, hiddenByLevel4);
       }
     }
 
     transformedElements.add(el);
     if (level > done) processedLevels.set(el, level);
-  }
-
-  // ---------- CSS removal ----------
-  function isProtectedStyleTarget(el) {
-    if (!el || isInternal(el)) return true;
-    if (hiddenByLevel2.has(el) || hiddenByLevel3.has(el) || hiddenByLevel4.has(el)) return true;
-    if (placeholderOf.has(el)) return true;
-    if (createdPlaceholders.has(el)) return true;
-    return false;
-  }
-  function stripInlineStyles(root) {
-    if (!root || !root.querySelectorAll) return;
-    const nodes = [];
-    try {
-      if (root.hasAttribute && root.hasAttribute("style") && !isInternal(root) && !isProtectedStyleTarget(root)) nodes.push(root);
-      root.querySelectorAll("[style]").forEach((el) => {
-        if (!isInternal(el) && !isProtectedStyleTarget(el)) nodes.push(el);
-      });
-    } catch (e) {}
-    for (const el of nodes) {
-      try {
-        saveStyle(el);
-        strippedElements.add(el);
-        modifiedElements.add(el);
-        el.removeAttribute("style");
-      } catch (e) {}
-    }
-  }
-
-  function disableStyleNode(node) {
-    if (!node || node.nodeType !== 1 || isInternal(node)) return false;
-    const tag = (node.tagName || "").toUpperCase();
-    if (tag === "STYLE") {
-      try {
-        const was = !!node.disabled;
-        node.disabled = true;
-        if (!was) disabledStyleNodes.add(node);
-        return true;
-      } catch (e) {
-        try { node.textContent = ""; return true; } catch (e2) {}
-      }
-      return false;
-    }
-    if (tag === "LINK") {
-      let rel = "";
-      try { rel = (node.getAttribute("rel") || "").toLowerCase(); } catch (e) {}
-      if (rel.indexOf("stylesheet") === -1) return false;
-      try {
-        const was = !!node.disabled;
-        node.disabled = true;
-        if (!was) disabledStyleNodes.add(node);
-        return true;
-      } catch (e) {}
-    }
-    return false;
-  }
-
-  function removeCssPass() {
-    if (currentLevel < 3) return;
-    cssPasses++;
-    lastCssPassAt = Date.now();
-    try {
-      document.querySelectorAll('link[rel*="stylesheet"]').forEach((l) => {
-        if (isInternal(l)) return;
-        try {
-          const was = !!l.disabled;
-          l.disabled = true;
-          if (!was) disabledStyleNodes.add(l);
-        } catch (e) {}
-      });
-    } catch (e) {}
-    try {
-      document.querySelectorAll("style").forEach((s) => {
-        if (isInternal(s) || s.id === "db-style") return;
-        try {
-          const was = !!s.disabled;
-          s.disabled = true;
-          if (!was) disabledStyleNodes.add(s);
-        } catch (e) {
-          try { s.textContent = ""; } catch (e2) {}
-        }
-      });
-    } catch (e) {}
-    stripInlineStyles(document.documentElement);
   }
 
   // ---------- Process pending roots ----------
@@ -705,21 +632,20 @@
     }
     try {
       ensureStyle();
-      applyClasses(currentLevel);
+      applyClasses();
 
-      // A pending CSS pass must not keep the queue alive after a level drop.
-      if (currentLevel < 3) cssNeeded = false;
 
-      if (currentLevel <= 0) {
+      const anyFeature = features.mono || features.favicon || features.animStop || features.imageFrame || features.imageRemove || features.mediaMute || features.videoCanvasBlock || features.webglDisable;
+      if (!anyFeature && !enabled) {
         isProcessing = false;
         return;
       }
 
-      if (currentLevel >= 1 && !faviconsDone) {
+      if (features.favicon && !faviconsDone) {
         replaceFavicons();
       }
 
-      if (currentLevel >= 4 && !imagePlaceholdersRemoved) {
+      if (features.imageRemove && !imagePlaceholdersRemoved) {
         imagePlaceholdersRemoved = true;
         removeImagePlaceholders();
       }
@@ -733,7 +659,7 @@
       const seen = new Set();
       for (const root of roots) {
         if (!root || !root.isConnected) continue;
-        for (const el of collectCandidates(root, currentLevel)) {
+        for (const el of collectCandidates(root)) {
           if (seen.has(el) || doneLevel(el) >= currentLevel) continue;
           seen.add(el);
           all.push(el);
@@ -742,37 +668,15 @@
 
       const todo = all.slice(0, CHUNK_SIZE);
       for (const el of todo) {
-        try { transformEl(el, currentLevel); } catch (e) {}
+        try { transformEl(el, currentLevelSynthetic()); } catch (e) {}
       }
 
-      // Stylesheets and inline styles that arrive after the first pass must be
-      // removed too. The observer flags new STYLE/LINK nodes.
-      if (currentLevel >= 3) {
-        for (const root of roots) {
-          if (!root || !root.isConnected) continue;
-          stripInlineStyles(root);
-          // Stylesheets inside an added subtree count too, not only the node
-          // that was added directly.
-          try {
-            root.querySelectorAll('style, link[rel*="stylesheet"]').forEach((n) => {
-              if (disableStyleNode(n)) cssNeeded = true;
-            });
-          } catch (e) {}
-        }
-        if ((cssNeeded || !didInitialCssPass) &&
-            Date.now() - lastCssPassAt >= CSS_PASS_MIN_INTERVAL_MS) {
-          didInitialCssPass = true;
-          cssNeeded = false;
-          removeCssPass();
-        }
-      }
 
       // Requeue only connected roots, and only while work is really left.
       if (all.length > todo.length) {
         roots.forEach((r) => { if (r && r.isConnected) pendingRoots.add(r); });
         processQueued = true;
       }
-      if (cssNeeded && currentLevel >= 3) processQueued = true;
 
       // Time based: a big feed must not trigger a full scan on every pass.
       if (Date.now() - lastPruneAt >= PRUNE_INTERVAL_MS) {
@@ -816,7 +720,8 @@
   function startObserver() {
     if (observer) return;
     observer = new MutationObserver((mutations) => {
-      if (currentLevel <= 0) return;
+      const anyFeatureNow = features.mono || features.favicon || features.animStop || features.imageFrame || features.imageRemove || features.mediaMute || features.videoCanvasBlock || features.webglDisable;
+    if (!anyFeatureNow) return;
 
       let hasRelevant = false;
       let selfHealNeeded = false;
@@ -826,8 +731,6 @@
           if (n.nodeType !== 1 || isInternal(n)) continue;
           pendingRoots.add(n);
           hasRelevant = true;
-          // A stylesheet added later must not stay active at Level 3.
-          if (currentLevel >= 3 && disableStyleNode(n)) cssNeeded = true;
         }
         for (const n of m.removedNodes) {
           if (n.nodeType !== 1) continue;
@@ -971,7 +874,8 @@
       hostname: hostname(),
       userLevel: userLevel,
       classifierLevel: classifierResult.level,
-      effectiveLevel: currentLevel,
+      effectiveLevel: currentLevelSynthetic(),
+      mode: mode,
       overlayInDom: !!el,
       overlayParent: parent,
       overlayBackdropFilter: String(backdropValue),
@@ -982,7 +886,6 @@
       monoReAdds: monoReAdds,
       styleReAdds: styleReAdds,
       placeholders: createdPlaceholders.size,
-      cssPasses: cssPasses,
       maxAppliedLevel: maxAppliedLevel,
       // Effects are restored on level drop now, so no reload is required.
       needsReload: false,
@@ -997,13 +900,11 @@
   // a reload. Restores display, inline styles, mute state, favicons, CSS.
   function restoreTo(newLevel) {
     try {
-      if (newLevel < 4) {
+      if (newLevel < 3) {
         for (const el of Array.from(hiddenByLevel4)) {
           if (el && el.isConnected) restoreStyle(el);
         }
         hiddenByLevel4.clear();
-      }
-      if (newLevel < 3) {
         for (const ph of Array.from(createdPlaceholders)) {
           const owner = placeholderOwner.get(ph);
           if (owner && (owner.tagName === "VIDEO" || owner.tagName === "CANVAS")) {
@@ -1011,19 +912,7 @@
             if (owner.isConnected) restoreStyle(owner);
           }
         }
-        for (const n of Array.from(disabledStyleNodes)) {
-          try { n.disabled = false; } catch (e) {}
-        }
-        disabledStyleNodes.clear();
-        for (const el of Array.from(strippedElements)) {
-          if (el && el.isConnected) restoreStyle(el);
-        }
-        strippedElements.clear();
         hiddenByLevel3.clear();
-        didInitialCssPass = false;
-        cssNeeded = false;
-        cssPasses = 0;
-        lastCssPassAt = 0;
       }
       if (newLevel < 2) {
         for (const ph of Array.from(createdPlaceholders)) {
@@ -1087,12 +976,11 @@
   function applyBaseline(level) {
     if (level < currentLevel) restoreTo(level);
     currentLevel = level;
-    if (currentLevel < 3) cssNeeded = false;
-    if (currentLevel < 4) imagePlaceholdersRemoved = false;
+    if (currentLevel < 3) imagePlaceholdersRemoved = false;
     if (currentLevel > maxAppliedLevel) maxAppliedLevel = currentLevel;
     applyClasses(currentLevel);
     setLevelAttr(currentLevel);
-    if (currentLevel >= 1 && !faviconsDone) {
+    if (features.favicon && !faviconsDone) {
       replaceFavicons();
       setTimeout(replaceFavicons, 1000);
     }
@@ -1107,39 +995,64 @@
     scheduleProcess();
   }
 
+  function deriveFeatures() {
+    const f = { mono:false, favicon:false, animStop:false, imageFrame:false, imageRemove:false, mediaMute:false, shortsBlock:false, videoCanvasBlock:false, webglDisable:false };
+    if (!enabled) { features = f; return; }
+    if (mode === "custom") {
+      const cs = normalizeCustomSettings(customSettings);
+      for (const k of Object.keys(f)) f[k] = !!cs[k];
+    } else {
+      const lvl = userLevel;
+      if (lvl >= 1) { f.mono = true; f.favicon = true; f.animStop = true; }
+      if (lvl >= 2) { f.imageFrame = true; f.mediaMute = true; }
+      if (lvl >= 3) { f.imageRemove = true; f.shortsBlock = true; f.videoCanvasBlock = true; f.webglDisable = true; }
+    }
+    features = f;
+  }
+
   async function applySettings() {
     const gen = ++activeApplyGen;
-    const data = await storageGet(["enabled", "globalLevel", "siteOverrides", "classifierMode", "blockedDomains"]);
+    const data = await storageGet(["enabled", "globalLevel", "siteOverrides", "classifierMode", "blockedDomains", "mode", "customSettings", "readingImages"]);
     if (gen !== activeApplyGen) return;
     enabled = data.enabled !== false;
     globalLevel = clampLevel(data.globalLevel, 1);
     siteOverrides = normalizeOverrides(data.siteOverrides);
     classifierMode = data.classifierMode || "rule";
     blockedDomains = data.blockedDomains || [];
+    mode = data.mode === "custom" ? "custom" : "level";
+    customSettings = normalizeCustomSettings(data.customSettings);
+    readingImages = data.readingImages !== false;
 
     // A parent-domain override applies to subdomains, like the blocked list.
-    userLevel = enabled ? levelForHost(siteOverrides, hostname(), globalLevel) : 0;
+    const baseUserLevel = enabled ? levelForHost(siteOverrides, hostname(), globalLevel) : 0;
+    userLevel = baseUserLevel;
 
-    // Apply the user level immediately so model inference (up to 8s) does not
-    // delay the visible level change.
-    applyBaseline(userLevel);
-
-    if (enabled && userLevel > 0) {
+    // Run classifier for display (and model cap in model mode). Only in level mode.
+    if (mode === "level" && enabled && baseUserLevel > 0) {
       await runClassifier(gen);
       if (gen !== activeApplyGen) return;
     } else {
-      classifierResult = { level: 0, reasons: [enabled ? "level 0" : "disabled"] };
+      classifierResult = { level: 0, reasons: [mode === "custom" ? "custom mode" : (enabled ? "level 0" : "disabled")] };
       modelRequestOk = false;
     }
 
-    // Compute final level.
-    let newLevel = userLevel;
-    if (classifierMode === "model" && enabled && userLevel > 0) {
-      if (modelRequestOk) newLevel = Math.min(userLevel, clampLevel(classifierResult.level, 0));
-      else newLevel = userLevel; // fallback to rule judgment
+    // In model mode, effective level is capped by classifier result.
+    let effectiveLevel = baseUserLevel;
+    if (mode === "level" && enabled && baseUserLevel > 0 && classifierMode === "model" && modelRequestOk) {
+      effectiveLevel = Math.min(baseUserLevel, clampLevel(classifierResult.level, 0));
     }
-    if (newLevel === currentLevel) return;
-    applyBaseline(newLevel);
+    // For feature derivation in level mode, use effectiveLevel? 
+    // Features should reflect user intent; model only lowers. Use effectiveLevel for features.
+    if (mode === "level") {
+      // temporarily set userLevel to effectiveLevel for deriveFeatures
+      userLevel = effectiveLevel;
+    } else {
+      userLevel = 0;
+    }
+    deriveFeatures();
+    // restore userLevel display to base for debug
+    userLevel = baseUserLevel;
+    applyBaseline(currentLevelSynthetic());
   }
 
   function setupScrollTracking() {
@@ -1152,7 +1065,7 @@
   // would open the video/short. Stop navigation to Shorts at that level.
   function setupShortsBlock() {
     document.addEventListener("click", (e) => {
-      if (currentLevel < 2) return;
+      if (currentLevelSynthetic() < 2) return;
       let node = e && e.target;
       for (let i = 0; node && i < 10; i++, node = node.parentElement) {
         if (node.nodeType !== 1) continue;
@@ -1166,6 +1079,104 @@
         }
       }
     }, true);
+  }
+
+  // ---------- Reading mode ----------
+  // The original body children are detached and put back later. We do not
+  // rewrite body.innerHTML, so SPA nodes, listeners and state stay intact.
+  let readingSavedNodes = null;
+  let readingContainer = null;
+  let readingScrollY = 0;
+  let readingStyleEl = null;
+  function ensureReadingStyle() {
+    if (readingStyleEl) return;
+    const s = document.createElement("style");
+    s.id = "db-reading-style";
+    s.setAttribute("data-db-internal", "1");
+    s.textContent = `
+      html.db-reading-mode, html.db-reading-mode body { background: #f5f5f5 !important; }
+      #db-reading { filter: grayscale(100%); }
+      #db-reading img { max-width: 100%; height: auto; }
+    `;
+    (document.head || document.documentElement).appendChild(s);
+    readingStyleEl = s;
+  }
+  function showReadingToast(msg) {
+    try {
+      const t = document.createElement("div");
+      t.setAttribute("data-db-internal", "1");
+      t.textContent = msg;
+      t.style.cssText = "position:fixed;top:16px;left:50%;transform:translateX(-50%);background:#333;color:#fff;padding:8px 14px;border-radius:6px;z-index:2147483647;font-size:13px;";
+      document.documentElement.appendChild(t);
+      setTimeout(() => { try { t.remove(); } catch (e) {} }, 2500);
+    } catch (e) {}
+  }
+  function enterReadingMode() {
+    if (readingMode) return;
+    try {
+      if (!document.body) { showReadingToast("記事が見つかりません"); return; }
+      if (typeof Readability === "undefined") { showReadingToast("記事が見つかりません"); return; }
+      const clone = document.cloneNode(true);
+      const reader = new Readability(clone);
+      const article = reader.parse();
+      if (!article || !article.content) { showReadingToast("記事が見つかりません"); return; }
+      const container = document.createElement("div");
+      container.id = "db-reading";
+      container.setAttribute("data-db-internal", "1");
+      container.style.cssText = "max-width:760px;margin:24px auto;padding:24px 28px;background:#fff;color:#111;font-family:Georgia,serif;line-height:1.75;font-size:17px;box-shadow:0 2px 12px rgba(0,0,0,.08);border-radius:8px;";
+      const h1 = document.createElement("h1");
+      h1.style.cssText = "font-size:24px;margin:0 0 16px;line-height:1.3;";
+      h1.textContent = article.title || document.title || "";
+      container.appendChild(h1);
+      if (article.byline) {
+        const b = document.createElement("p");
+        b.style.cssText = "color:#666;font-size:13px;margin:0 0 20px;";
+        b.textContent = article.byline;
+        container.appendChild(b);
+      }
+      const content = document.createElement("div");
+      content.innerHTML = article.content;
+      if (readingImages === false) content.querySelectorAll("img").forEach((img) => { try { img.remove(); } catch (e) {} });
+      container.appendChild(content);
+
+      // Detach the original children and keep them as live nodes.
+      readingScrollY = window.scrollY || 0;
+      readingSavedNodes = [];
+      while (document.body.firstChild) readingSavedNodes.push(document.body.removeChild(document.body.firstChild));
+      ensureReadingStyle();
+      document.body.appendChild(container);
+      readingContainer = container;
+      document.documentElement.classList.add("db-reading-mode");
+      readingMode = true;
+      window.scrollTo(0, 0);
+    } catch (e) {
+      restoreReadingNodes();
+      showReadingToast("記事が見つかりません");
+    }
+  }
+
+  function restoreReadingNodes() {
+    try {
+      if (readingContainer && readingContainer.parentNode) readingContainer.parentNode.removeChild(readingContainer);
+      readingContainer = null;
+      if (readingSavedNodes) {
+        const nodes = readingSavedNodes;
+        readingSavedNodes = null;
+        for (const n of nodes) document.body.appendChild(n);
+      }
+    } catch (e) {}
+  }
+
+  function exitReadingMode() {
+    if (!readingMode) return;
+    restoreReadingNodes();
+    document.documentElement.classList.remove("db-reading-mode");
+    readingMode = false;
+    try { window.scrollTo(0, readingScrollY); } catch (e) {}
+  }
+  function toggleReadingMode() {
+    if (readingMode) exitReadingMode(); else enterReadingMode();
+    return readingMode;
   }
 
   // ---------- Init ----------
@@ -1223,11 +1234,18 @@
   // The popup asks for live state, so its numbers always match this tab.
   try {
     chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-      if (!msg || msg.type !== "db-get-debug") return;
-      try {
-        sendResponse({ ok: true, info: getDebugInfo(), url: location.href });
-      } catch (e) {
-        sendResponse({ ok: false, error: String(e && e.message ? e.message : e) });
+      if (!msg) return;
+      if (msg.type === "db-get-debug") {
+        try { sendResponse({ ok: true, info: getDebugInfo(), url: location.href, readingMode: readingMode }); } catch (e) { sendResponse({ ok: false, error: String(e && e.message ? e.message : e) }); }
+        return;
+      }
+      if (msg.type === "db-toggle-reading") {
+        try { const r = toggleReadingMode(); sendResponse({ ok: true, readingMode: r }); } catch (e) { sendResponse({ ok: false, error: String(e && e.message ? e.message : e) }); }
+        return;
+      }
+      if (msg.type === "db-reading-state") {
+        sendResponse({ ok: true, readingMode: readingMode });
+        return;
       }
     });
   } catch (e) {}
@@ -1235,7 +1253,7 @@
   try {
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== "local") return;
-      if (changes.enabled || changes.globalLevel || changes.siteOverrides || changes.blockedDomains || changes.classifierMode) {
+      if (changes.enabled || changes.globalLevel || changes.siteOverrides || changes.blockedDomains || changes.classifierMode || changes.mode || changes.customSettings || changes.readingImages) {
         applySettings();
       }
     });

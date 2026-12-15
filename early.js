@@ -11,21 +11,34 @@
   const normalizeHost = (h) => (S.normalizeHost ? S.normalizeHost(h) : String(h || "").toLowerCase());
   const normalizeOverrides = (m) => (S.normalizeOverrides ? S.normalizeOverrides(m) : (m || {}));
   const levelForHost = (o, h, g) => (S.levelForHost ? S.levelForHost(o, h, g) : g);
+  const normalizeCustomSettings = (o) => (S.normalizeCustomSettings ? S.normalizeCustomSettings(o) : (o || {}));
 
-  function apply(data) {
+  function webglDisabled(data) {
     const enabled = data && data.enabled !== false;
+    if (!enabled) return false;
+    const mode = data.mode || data.extensionMode || "level";
+    if (mode === "custom") {
+      const cs = normalizeCustomSettings(data.customSettings);
+      return !!cs.webglDisable;
+    }
     const globalLevel = clampLevel(data && data.globalLevel, 1);
     const overrides = normalizeOverrides(data && data.siteOverrides);
     const host = normalizeHost(location.hostname || "");
-    const level = enabled ? levelForHost(overrides, host, globalLevel) : 0;
+    const level = levelForHost(overrides, host, globalLevel);
+    return level >= 3;
+  }
+
+  function apply(data) {
+    const wd = webglDisabled(data);
     try {
-      document.documentElement.setAttribute("data-dopamine-level", String(level));
+      document.documentElement.setAttribute("data-dopamine-level", wd ? "3" : "0");
+      document.documentElement.setAttribute("data-dopamine-webgl", wd ? "1" : "0");
     } catch (e) {}
   }
 
   function load() {
     try {
-      chrome.storage.local.get(["enabled", "globalLevel", "siteOverrides"], (data) => {
+      chrome.storage.local.get(["enabled", "globalLevel", "siteOverrides", "mode", "extensionMode", "customSettings"], (data) => {
         apply(data);
       });
     } catch (e) {}

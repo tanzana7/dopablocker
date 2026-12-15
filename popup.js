@@ -7,133 +7,134 @@
   const normalizeHost = (h) => (S.normalizeHost ? S.normalizeHost(h) : String(h || "").toLowerCase());
   const normalizeOverrides = (m) => (S.normalizeOverrides ? S.normalizeOverrides(m) : (m || {}));
   const levelForHost = (o, h, g) => (S.levelForHost ? S.levelForHost(o, h, g) : g);
+  const normalizeCustomSettings = (o) => (S.normalizeCustomSettings ? S.normalizeCustomSettings(o) : (o || {}));
 
-  function getStorage(keys) {
-    return new Promise((resolve) => chrome.storage.local.get(keys, (r) => resolve(r || {})));
-  }
-  function setStorage(obj) {
-    return new Promise((resolve) => chrome.storage.local.set(obj, () => resolve()));
+  function getStorage(keys) { return new Promise((resolve) => chrome.storage.local.get(keys, (r) => resolve(r || {}))); }
+  function setStorage(obj) { return new Promise((resolve) => chrome.storage.local.set(obj, () => resolve())); }
+
+  function activeTab() { return new Promise((resolve) => { chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => resolve((tabs && tabs[0]) || null)); }); }
+  function liveDebug(tabId) { return new Promise((resolve) => { if (typeof tabId !== "number") { resolve(null); return; } try { chrome.tabs.sendMessage(tabId, { type: "db-get-debug" }, (res) => { if (chrome.runtime.lastError) { resolve(null); return; } resolve(res && res.ok && res.info ? res.info : null); }); } catch (e) { resolve(null); } }); }
+
+  const FEATURES = S.CUSTOM_FEATURES || ["mono","favicon","animStop","imageFrame","imageRemove","mediaMute","shortsBlock","videoCanvasBlock","webglDisable"];
+
+  let currentMode = "level";
+  let currentLevel = 0;
+  let host = "";
+
+  async function init() {
+    const data = await getStorage(["enabled","globalLevel","siteOverrides","classifierMode","mode","customSettings","readingImages"]);
+    const enabled = data.enabled !== false;
+    $("enabled").checked = enabled;
+    currentMode = data.mode === "custom" ? "custom" : "level";
+    $("modeBadge").textContent = currentMode === "custom" ? "カスタム" : "レベル";
+    $("customModeToggle").checked = (currentMode === "custom");
+    $("customPanel").style.display = currentMode === "custom" ? "block" : "none";
+    const cs = normalizeCustomSettings(data.customSettings);
+    document.querySelectorAll("[data-feat]").forEach((cb) => { cb.checked = !!cs[cb.getAttribute("data-feat")]; });
+    $("readingImages").checked = (data.readingImages !== false);
+
+    const tab = await activeTab();
+    try { host = normalizeHost(new URL(tab.url).hostname); } catch (e) { host = ""; }
+    $("siteHost").textContent = host || "(不明なページ)";
+
+    const overrides = normalizeOverrides(data.siteOverrides);
+    const ov = overrides[host];
+    $("siteOverride").value = (typeof ov === "number") ? String(ov) : "";
+
+    // global level buttons active state
+    const gl = clampLevel(data.globalLevel, 1);
+    highlightLevel(gl);
+
+    await refreshDebug();
+    setTimeout(refreshDebug, 500);
+    setTimeout(refreshDebug, 1500);
   }
 
-  function activeTab() {
-    return new Promise((resolve) => {
-      chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => resolve((tabs && tabs[0]) || null));
+  function highlightLevel(level) {
+    document.querySelectorAll(".level-btn").forEach((b) => {
+      const l = parseInt(b.getAttribute("data-level"), 10);
+      b.classList.toggle("active", l === level);
     });
-  }
-
-  // Ask the content script in the current tab for its live state.
-  function liveDebug(tabId) {
-    return new Promise((resolve) => {
-      if (typeof tabId !== "number") { resolve(null); return; }
-      try {
-        chrome.tabs.sendMessage(tabId, { type: "db-get-debug" }, (res) => {
-          if (chrome.runtime.lastError) { resolve(null); return; }
-          resolve(res && res.ok && res.info ? res.info : null);
-        });
-      } catch (e) {
-        resolve(null);
-      }
-    });
-  }
-
-  let classifierMode = "rule";
-  function renderDebug(info) {
-    const hint = $("reloadHint");
-    if (!info) {
-      $("classifierInfo").textContent = "判定: 取得できません。このページで拡張が動いていないか、リロードが必要です。";
-      $("monoInfo").textContent = "";
-      hint.textContent = "レベルを下げた場合はリロードが必要なことがあります。";
-      hint.classList.remove("warn");
-      return;
-    }
-
-    const suffix = classifierMode === "model"
-      ? "（モデル推奨を上限として適用）"
-      : "（ルール判定は表示のみ）";
-    $("classifierInfo").textContent = "判定: user " + info.userLevel +
-      " / classifier " + info.classifierLevel +
-      " / effective " + info.effectiveLevel + suffix;
-
-    $("monoInfo").textContent = "モノクロ: 膜 " + (info.overlayInDom ? "あり(" + info.overlayParent + ")" : "なし") +
-      " / backdrop " + (info.backdropSupported ? "対応" : "非対応(ルートfilter)") +
-      " / 画像等 " + info.mediaElements + "件" +
-      (info.placeholders ? " / 置換 " + info.placeholders + "件" : "");
-
-    hint.textContent = "レベルの変更は自動で反映されます。反映されない場合はリロードしてください。";
-    hint.classList.remove("warn");
   }
 
   async function refreshDebug() {
     const tab = await activeTab();
-    renderDebug(await liveDebug(tab && tab.id));
-  }
-
-  async function init() {
-    const data = await getStorage(["enabled", "globalLevel", "siteOverrides", "classifierMode"]);
-    const enabled = data.enabled !== false;
-    $("enabled").checked = enabled;
-    $("globalLevel").value = String(clampLevel(data.globalLevel, 1));
-    classifierMode = data.classifierMode || "rule";
-
-    const tab = await activeTab();
-    let host = "";
-    try { host = normalizeHost(new URL(tab.url).hostname); } catch (e) {}
-    $("siteHost").textContent = host || "(不明なページ)";
-    // Keys are normalised, so an old "www.youtube.com" entry still matches.
-    const overrides = normalizeOverrides(data.siteOverrides);
-    const ov = overrides[host];
-    $("siteOverride").value = (typeof ov === "number") ? String(ov) : "";
-    // Subdomains inherit the parent-domain override, so show where the level
-    // comes from when this host has no entry of its own.
-    if (typeof ov !== "number" && host) {
-      const g = clampLevel(data.globalLevel, 1);
-      const inherited = levelForHost(overrides, host, g);
-      if (inherited !== g) $("siteHost").textContent = host + "（親ドメインの設定 " + inherited + " を継承）";
+    const info = await liveDebug(tab && tab.id);
+    if (!info) {
+      $("siteState").textContent = "状態: 取得できません（リロードが必要な場合があります）";
+      $("classifierInfo").textContent = "";
+      return;
     }
-
-    await refreshDebug();
-    // The page applies a new level a moment later; read it again.
-    setTimeout(refreshDebug, 500);
-    setTimeout(refreshDebug, 1500);
+    const suffix = currentMode === "custom" ? "（カスタムモード）" : (dataMode() === "model" ? "（モデル推奨を上限として適用）" : "（分類器は表示のみ）");
+    $("siteState").textContent = "有効レベル: " + info.effectiveLevel + " / ユーザー: " + info.userLevel + " / 判定: " + info.classifierLevel;
+    $("classifierInfo").textContent = "判定理由: " + ((info.reasons && info.reasons.join(", ")) || "-") + " " + suffix;
   }
+
+  function dataMode() { return "rule"; }
+
+  // level button click -> set global level
+  document.querySelectorAll(".level-btn").forEach((b) => {
+    b.addEventListener("click", async () => {
+      const lvl = parseInt(b.getAttribute("data-level"), 10);
+      await setStorage({ globalLevel: clampLevel(lvl, 1) });
+      highlightLevel(lvl);
+      setTimeout(refreshDebug, 500);
+    });
+  });
 
   $("enabled").addEventListener("change", async (e) => {
     await setStorage({ enabled: e.target.checked });
     setTimeout(refreshDebug, 500);
   });
-  $("globalLevel").addEventListener("change", async (e) => {
-    await setStorage({ globalLevel: clampLevel(parseInt(e.target.value, 10), 1) });
+
+  $("siteOverride").addEventListener("change", async (e) => {
+    const tab = await activeTab();
+    try { host = normalizeHost(new URL(tab.url).hostname); } catch (e2) {}
+    if (!host) return;
+    const data = await getStorage(["siteOverrides"]);
+    const overrides = normalizeOverrides(data.siteOverrides);
+    const v = e.target.value;
+    if (v === "") delete overrides[host]; else overrides[host] = clampLevel(parseInt(v, 10), 0);
+    await setStorage({ siteOverrides: overrides });
     setTimeout(refreshDebug, 500);
   });
-  $("siteOverride").addEventListener("change", async (e) => {
-    chrome.tabs.query({ active: true, currentWindow: true }, async (tabs) => {
-      const tab = tabs && tabs[0];
-      let host = "";
-      try { host = normalizeHost(new URL(tab.url).hostname); } catch (e2) {}
-      if (!host) return;
-      const data = await getStorage(["siteOverrides"]);
-      // Rewrite the map with normalised keys: the blocked-domain list uses the
-      // same key, so a "www." entry can no longer miss the DNR rule.
-      const overrides = normalizeOverrides(data.siteOverrides);
-      const v = e.target.value;
-      if (v === "") {
-        delete overrides[host];
-      } else {
-        overrides[host] = clampLevel(parseInt(v, 10), 0);
-      }
-      await setStorage({ siteOverrides: overrides });
-      setTimeout(refreshDebug, 500);
+
+  $("customModeToggle").addEventListener("change", async (e) => {
+    const on = e.target.checked;
+    await setStorage({ mode: on ? "custom" : "level" });
+    $("customPanel").style.display = on ? "block" : "none";
+    $("modeBadge").textContent = on ? "カスタム" : "レベル";
+    currentMode = on ? "custom" : "level";
+    setTimeout(refreshDebug, 500);
+  });
+
+  $("saveCustomBtn").addEventListener("click", async () => {
+    const cs = {};
+    document.querySelectorAll("[data-feat]").forEach((cb) => { cs[cb.getAttribute("data-feat")] = cb.checked; });
+    await setStorage({ customSettings: normalizeCustomSettings(cs) });
+    setTimeout(refreshDebug, 500);
+  });
+
+  $("readingBtn").addEventListener("click", async () => {
+    const tab = await activeTab();
+    if (!tab || !tab.id) return;
+    chrome.tabs.sendMessage(tab.id, { type: "db-toggle-reading" }, (res) => {
+      const on = res && res.readingMode;
+      $("readingBtn").textContent = on ? "元のページに戻す" : "記事を静かに読む";
     });
   });
+
+  $("readingImages").addEventListener("change", async (e) => {
+    await setStorage({ readingImages: e.target.checked });
+  });
+
   $("reloadTabBtn").addEventListener("click", () => {
     chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
       const tab = tabs && tabs[0];
       if (tab && tab.id) chrome.tabs.reload(tab.id);
     });
   });
-  $("optionsBtn").addEventListener("click", () => {
-    chrome.runtime.openOptionsPage();
-  });
+  $("optionsBtn").addEventListener("click", () => { chrome.runtime.openOptionsPage(); });
 
   init();
 })();

@@ -4,48 +4,98 @@
   <meta charset="UTF-8" />
   <title>Dopamine Blocker 設定</title>
   <style>
-    body { font-family: system-ui, sans-serif; max-width: 640px; margin: 24px auto; padding: 0 16px; }
+    body { font-family: system-ui, sans-serif; max-width: 720px; margin: 24px auto; padding: 0 16px; }
     h1 { font-size: 18px; }
+    h2 { font-size: 15px; margin: 24px 0 8px; border-bottom: 1px solid #ddd; padding-bottom: 4px; }
     label { display: block; font-size: 13px; margin: 12px 0 4px; }
-    textarea { width: 100%; height: 160px; font-family: monospace; font-size: 12px; }
+    textarea, input[type=text], input[type=password] { width: 100%; padding: 6px; font-size: 12px; box-sizing: border-box; }
+    textarea { height: 140px; font-family: monospace; }
     .row { margin-bottom: 16px; }
     button { padding: 8px 14px; cursor: pointer; }
     .hint { font-size: 11px; color: #666; }
+    .list { border: 1px solid #ddd; padding: 8px; max-height: 200px; overflow: auto; font-size: 12px; }
+    .list div { display: flex; justify-content: space-between; padding: 2px 0; }
   </style>
 </head>
 <body>
   <h1>設定</h1>
+
+  <h2>全体設定</h2>
   <div class="row">
-    <label>ブロック対象ドメイン（1行1ドメイン）</label>
-    <textarea id="domains"></textarea>
-    <div class="hint">例: youtube.com, twitter.com。https:// や www. やパスは保存時に正規化されます。</div>
-    <div class="hint">ブロックは、そのサイトの有効レベルが MAX（4）のときだけ発動します。</div>
+    <label>グローバルレベル</label>
+    <select id="globalLevel">
+      <option value="0">0 オフ</option>
+      <option value="1">1 軽い</option>
+      <option value="2">2 中</option>
+      <option value="3">MAX</option>
+    </select>
+    <div class="hint">すべてのサイトに適用される基本レベルです。</div>
   </div>
+  <div class="row">
+    <label><input type="checkbox" id="enabled" /> 拡張を有効にする</label>
+  </div>
+
+  <h2>サイト別</h2>
+  <div class="row">
+    <div class="hint">親ドメインの設定はサブドメインに継承されます。wwwの有無で食い違いません。</div>
+    <div id="overrideList" class="list"></div>
+    <button id="clearOverridesBtn" style="margin-top:6px;">すべてのサイト別設定を削除</button>
+  </div>
+
+  <h2>ブロック対象</h2>
+  <div class="row">
+    <label>ブロック対象ドメイン（1行1ドメイン、サブドメインも含む）</label>
+    <textarea id="domains"></textarea>
+    <div class="hint">例: youtube.com, twitter.com。https:// や www. やパスは保存時に正規化されます。サブドメイン（music.youtube.com 等）もブロックされます。</div>
+    <div class="hint">ブロックは、そのサイトの有効レベルが MAX（3）のときだけ発動します。</div>
+    <button id="saveDomains" style="margin-top:6px;">保存</button>
+    <span id="domainStatus"></span>
+  </div>
+
+  <h2>カスタムモード</h2>
+  <div class="row">
+    <div class="hint">レベルとは別に、機能単位でON/OFFを選べます。カスタム設定は保存され、レベルモードと切り替えても保持されます。</div>
+    <label class="toggle"><input type="checkbox" data-feat="mono" /> モノクロ</label>
+    <label class="toggle"><input type="checkbox" data-feat="favicon" /> ファビコン排除</label>
+    <label class="toggle"><input type="checkbox" data-feat="animStop" /> アニメーション停止</label>
+    <label class="toggle"><input type="checkbox" data-feat="imageFrame" /> 画像テキスト枠</label>
+    <label class="toggle"><input type="checkbox" data-feat="imageRemove" /> 画像削除</label>
+    <label class="toggle"><input type="checkbox" data-feat="mediaMute" /> 自動再生停止＋ミュート</label>
+    <label class="toggle"><input type="checkbox" data-feat="shortsBlock" /> Shorts遷移阻止</label>
+    <label class="toggle"><input type="checkbox" data-feat="videoCanvasBlock" /> 動画・Canvasブロック</label>
+    <label class="toggle"><input type="checkbox" data-feat="webglDisable" /> WebGL無効化</label>
+    <button id="saveCustom" style="margin-top:6px;">カスタム設定を保存</button>
+    <span id="customStatus"></span>
+  </div>
+
+  <h2>モデル判定</h2>
   <div class="row">
     <label>判定モード</label>
     <label><input type="radio" name="mode" value="rule" checked /> ルール</label>
     <label><input type="radio" name="mode" value="model" /> モデル（Adaption API）</label>
-    <div class="hint" id="modelNote"></div>
+    <div class="hint" id="modelNote">モデル判定は Adaption API を使います。失敗時はルール判定にフォールバックします。</div>
   </div>
   <div class="row">
-    <label>モデル ID（Adaption のモデルを直接指定）</label>
-    <input id="model" type="text" style="width:100%;padding:6px;font-size:12px;" />
+    <label>モデル ID</label>
+    <input id="model" type="text" />
     <div class="hint">例: gemma-4-31b-it。空欄なら gemma-4-31b-it を使います。</div>
   </div>
   <div class="row">
-    <label>スタック ID（推論スタックを使う場合）</label>
-    <input id="stackId" type="text" style="width:100%;padding:6px;font-size:12px;" />
+    <label>スタック ID</label>
+    <input id="stackId" type="text" />
     <div class="hint">スタック ID がある場合はモデル ID より優先されます。</div>
   </div>
   <div class="row">
-    <label>Adaption API キー（モデル判定を使う場合）</label>
-    <input id="apiKey" type="password" style="width:100%;padding:6px;font-size:12px;" />
+    <label>Adaption API キー</label>
+    <input id="apiKey" type="password" />
     <div class="hint">キーはこの端末の chrome.storage.local に保存されます。空欄ならルール判定にフォールバックします。</div>
   </div>
   <div class="row">
-    <button id="save">保存</button>
-    <span id="status"></span>
+    <button id="saveModel">保存</button>
+    <span id="modelStatus"></span>
   </div>
+
+  <script src="shared.js"></script>
   <script src="options.js"></script>
 </body>
 </html>

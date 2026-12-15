@@ -6,11 +6,13 @@
 (function (root) {
   "use strict";
 
+  const MAX_LEVEL = 3;
+
   function clampLevel(value, fallback) {
     const fb = typeof fallback === "number" ? fallback : 0;
     const n = typeof value === "number" ? value : parseInt(value, 10);
-    if (!isFinite(n)) return Math.min(4, Math.max(0, fb));
-    return Math.min(4, Math.max(0, Math.round(n)));
+    if (!isFinite(n)) return Math.min(MAX_LEVEL, Math.max(0, fb));
+    return Math.min(MAX_LEVEL, Math.max(0, Math.round(n)));
   }
 
   // Host name only: lower case, no scheme, user info, port, path, query,
@@ -67,7 +69,8 @@
     return { valid, invalid };
   }
 
-  // Rebuild the override map with normalised keys and levels in 0..4.
+  // Rebuild the override map with normalised keys and levels in 0..3.
+  // Old saved values of 4 are read back as 3 (MAX) by clampLevel.
   function normalizeOverrides(map) {
     const out = {};
     if (!map || typeof map !== "object") return out;
@@ -125,7 +128,16 @@
     return clampLevel(globalLevel, 0);
   }
 
+  const CUSTOM_FEATURES = ["mono", "favicon", "animStop", "imageFrame", "imageRemove", "mediaMute", "shortsBlock", "videoCanvasBlock", "webglDisable"];
+
+  function normalizeCustomSettings(obj) {
+    const out = {};
+    for (const f of CUSTOM_FEATURES) out[f] = !!(obj && obj[f]);
+    return out;
+  }
+
   const api = {
+    MAX_LEVEL,
     clampLevel,
     normalizeHost,
     normalizeDomain,
@@ -133,8 +145,10 @@
     splitDomains,
     normalizeOverrides,
     levelFor,
-    hostMatchesDomain,
     levelForHost,
+    hostMatchesDomain,
+    normalizeCustomSettings,
+    CUSTOM_FEATURES,
   };
 
   root.DBShared = api;

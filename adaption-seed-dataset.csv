@@ -1,1355 +1,1355 @@
 prompt,completion
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: reddit.com
 title: Reddit
 images: 30
 videos: 0
 canvases: 3","{""level"": 1, ""reasons"": [""画像や色の刺激があるためモノクロ化が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: rakuten.co.jp
 title: 楽天市場 | インターネット通販
 images: 177
 videos: 17
-canvases: 3","{""level"": 3, ""reasons"": [""バナーと商品画像の圧が強くCSS排除が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+canvases: 3","{""level"": 3, ""reasons"": [""バナーと商品画像の圧が強く画像・動画を消して検索と入力だけ残すMAXが妥当""]}"
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: news.yahoo.co.jp
 title: 国内ニュース一覧 - Yahoo!ニュース
 images: 56
 videos: 2
 canvases: 0","{""level"": 1, ""reasons"": [""サムネイルは多いが読み物中心でモノクロで十分""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: reddit.com
 title: Reddit
 images: 60
 videos: 4
 canvases: 1","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: notion.so
 title: Notion
 images: 30
 videos: 1
 canvases: 0","{""level"": 0, ""reasons"": [""刺激要素が少なく作業・閲覧に集中できる""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: netflix.com
 title: Netflix
 images: 0
 videos: 1
 canvases: 1","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: instagram.com
 title: Instagram
 images: 120
 videos: 20
 canvases: 1","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: zenn.dev
 title: Zenn
 images: 0
 videos: 0
 canvases: 3","{""level"": 0, ""reasons"": [""刺激要素が少なく作業・閲覧に集中できる""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: notion.so
 title: Notion
 images: 0
 videos: 0
 canvases: 0","{""level"": 0, ""reasons"": [""刺激要素が少なく作業・閲覧に集中できる""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: amazon.co.jp
 title: Amazon.co.jp | 通販サイト
 images: 216
 videos: 13
 canvases: 2","{""level"": 3, ""reasons"": [""おすすめとバナーの刺激が強い""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: gacha-game.example.jp
 title: 期間限定ガチャ開催中！SSR排出率アップ
 images: 153
 videos: 12
-canvases: 10","{""level"": 4, ""reasons"": [""ガチャ煽りと演出が強くサイトごと遮断が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+canvases: 10","{""level"": 3, ""reasons"": [""ガチャ煽りと演出が強くサイトごと遮断が妥当""]}"
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: nicovideo.jp
 title: ニコニコ動画
 images: 12
 videos: 0
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: keiba-yoso.example.jp
 title: 競馬予想 的中率90% 今週の推奨馬
 images: 122
 videos: 10
-canvases: 4","{""level"": 4, ""reasons"": [""賭博予想で射幸性が高く遮断が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+canvases: 4","{""level"": 3, ""reasons"": [""賭博予想で射幸性が高く遮断が妥当""]}"
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: x.com
 title: X / Twitter
 images: 60
 videos: 9
 canvases: 1","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: docs.google.com
 title: Google Docs
 images: 60
 videos: 1
 canvases: 1","{""level"": 1, ""reasons"": [""画像や色の刺激があるためモノクロ化が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: reddit.com
 title: Reddit - Dive into anything
 images: 163
 videos: 27
-canvases: 1","{""level"": 4, ""reasons"": [""無限スクロールの投稿フィードで刺激が強い""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+canvases: 1","{""level"": 3, ""reasons"": [""無限スクロールの投稿フィードで刺激が強い""]}"
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: slot-info.example.jp
 title: パチスロ 設定6確定演出まとめ
 images: 201
 videos: 30
-canvases: 2","{""level"": 4, ""reasons"": [""射幸性コンテンツが中心で遮断推奨""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+canvases: 2","{""level"": 3, ""reasons"": [""射幸性コンテンツが中心で遮断推奨""]}"
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: youtube.com
 title: YouTube
 images: 0
 videos: 1
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: notion.so
 title: Notion
 images: 60
 videos: 4
 canvases: 3","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: pinterest.com
 title: Pinterest
 images: 285
 videos: 27
 canvases: 1","{""level"": 3, ""reasons"": [""画像フィードの圧が極端で強い抑制が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: abema.tv
 title: ABEMA
 images: 0
 videos: 0
 canvases: 1","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: note.com
 title: note
 images: 60
 videos: 4
 canvases: 3","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: 5ch.net
 title: 5ch
 images: 12
 videos: 4
 canvases: 3","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: amazon.co.jp
 title: 注文履歴 - Amazon.co.jp
 images: 57
 videos: 0
 canvases: 0","{""level"": 1, ""reasons"": [""作業画面で色を落とす程度でよい""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: twitch.tv
 title: Twitch
 images: 12
 videos: 1
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: zenn.dev
 title: トレンド記事 | Zenn
 images: 49
 videos: 0
 canvases: 0","{""level"": 1, ""reasons"": [""記事一覧でモノクロ程度が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: qiita.com
 title: Qiita
 images: 3
 videos: 20
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: twitch.tv
 title: Twitch
 images: 30
 videos: 9
 canvases: 3","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: slot-info.example.jp
 title: パチスロ 設定6確定演出まとめ
 images: 208
 videos: 16
-canvases: 2","{""level"": 4, ""reasons"": [""射幸性コンテンツが中心で遮断推奨""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+canvases: 2","{""level"": 3, ""reasons"": [""射幸性コンテンツが中心で遮断推奨""]}"
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: gacha-game.example.jp
 title: 期間限定ガチャ開催中！SSR排出率アップ
 images: 128
 videos: 27
-canvases: 10","{""level"": 4, ""reasons"": [""ガチャ煽りと演出が強くサイトごと遮断が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+canvases: 10","{""level"": 3, ""reasons"": [""ガチャ煽りと演出が強くサイトごと遮断が妥当""]}"
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: keiba-yoso.example.jp
 title: 競馬予想 的中率90% 今週の推奨馬
 images: 99
 videos: 15
-canvases: 4","{""level"": 4, ""reasons"": [""賭博予想で射幸性が高く遮断が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+canvases: 4","{""level"": 3, ""reasons"": [""賭博予想で射幸性が高く遮断が妥当""]}"
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: 5ch.net
 title: 5ちゃんねる掲示板
 images: 55
 videos: 0
 canvases: 0","{""level"": 3, ""reasons"": [""テキスト中心だが煽りが強く装飾排除が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: 5ch.net
 title: 5ちゃんねる掲示板
 images: 89
 videos: 10
 canvases: 0","{""level"": 3, ""reasons"": [""テキスト中心だが煽りが強く装飾排除が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: youtube.com
 title: YouTube
 images: 3
 videos: 9
 canvases: 3","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: pachinko-info.example.jp
 title: パチンコ 新台 入替情報 | 大当たり速報
 images: 185
 videos: 10
-canvases: 3","{""level"": 4, ""reasons"": [""射幸性の高い情報と演出が中心で遮断が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+canvases: 3","{""level"": 3, ""reasons"": [""射幸性の高い情報と演出が中心で遮断が妥当""]}"
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: 5ch.net
 title: 5ch
 images: 120
 videos: 0
 canvases: 0","{""level"": 1, ""reasons"": [""画像や色の刺激があるためモノクロ化が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: netflix.com
 title: Netflix
 images: 203
 videos: 24
 canvases: 1","{""level"": 3, ""reasons"": [""作品サムネイルとプレビュー再生の刺激が強い""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: docs.google.com
 title: Google Docs
 images: 120
 videos: 0
 canvases: 0","{""level"": 1, ""reasons"": [""画像や色の刺激があるためモノクロ化が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: youtube.com
 title: YouTube
 images: 60
 videos: 9
 canvases: 3","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: x.com
 title: X / Twitter
 images: 120
 videos: 1
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: tiktok.com
 title: TikTok - Make Your Day
 images: 74
 videos: 63
-canvases: 5","{""level"": 4, ""reasons"": [""無限スクロール動画フィードで刺激が最大級""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+canvases: 5","{""level"": 3, ""reasons"": [""無限スクロール動画フィードで刺激が最大級""]}"
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: nicovideo.jp
 title: ニコニコ動画
 images: 0
 videos: 4
 canvases: 1","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: note.com
 title: おすすめ記事一覧｜note
 images: 56
 videos: 0
 canvases: 0","{""level"": 1, ""reasons"": [""記事カードの色の圧を落とせば十分""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: x.com
 title: X / Twitter
 images: 12
 videos: 4
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: abema.tv
 title: ABEMA | 無料で楽しめるインターネットテレビ
 images: 142
 videos: 33
 canvases: 2","{""level"": 3, ""reasons"": [""番組サムネイルと自動再生が強い""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: rakuten.co.jp
 title: 楽天市場
 images: 3
 videos: 1
 canvases: 0","{""level"": 1, ""reasons"": [""画像や色の刺激があるためモノクロ化が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: netflix.com
 title: Netflix
 images: 0
 videos: 20
 canvases: 3","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: tiktok.com
 title: TikTok
 images: 0
 videos: 20
 canvases: 0","{""level"": 3, ""reasons"": [""短尺動画の無限スクロールが中心のため強い制限が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: rakuten.co.jp
 title: 楽天市場
 images: 30
 videos: 0
 canvases: 1","{""level"": 1, ""reasons"": [""画像や色の刺激があるためモノクロ化が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: instagram.com
 title: Instagram
 images: 233
 videos: 54
-canvases: 3","{""level"": 4, ""reasons"": [""画像とリールの無限フィードで遮断も妥当な水準""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+canvases: 3","{""level"": 3, ""reasons"": [""画像とリールの無限フィードで遮断も妥当な水準""]}"
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: rakuten.co.jp
 title: 楽天ポイント確認ページ
 images: 66
 videos: 1
 canvases: 1","{""level"": 1, ""reasons"": [""バナーはあるが作業画面でモノクロで十分""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: qiita.com
 title: Qiita
 images: 60
 videos: 4
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: docs.google.com
 title: Google Docs
 images: 30
 videos: 1
 canvases: 3","{""level"": 0, ""reasons"": [""刺激要素が少なく作業・閲覧に集中できる""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: nicovideo.jp
 title: ニコニコ動画
 images: 206
 videos: 44
 canvases: 4","{""level"": 3, ""reasons"": [""サムネイルとコメント演出の刺激が強い""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: note.com
 title: 朝の習慣について｜note
 images: 15
 videos: 0
 canvases: 0","{""level"": 0, ""reasons"": [""読み物中心で刺激が少ない""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: twitch.tv
 title: Twitch
 images: 0
 videos: 0
 canvases: 3","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: rakuten.co.jp
 title: 楽天市場
 images: 12
 videos: 4
 canvases: 3","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: news.yahoo.co.jp
 title: Yahoo!ニュース
 images: 120
 videos: 1
 canvases: 3","{""level"": 1, ""reasons"": [""画像や色の刺激があるためモノクロ化が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: amazon.co.jp
 title: Amazon
 images: 3
 videos: 20
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: tiktok.com
 title: TikTok
 images: 120
 videos: 9
 canvases: 3","{""level"": 3, ""reasons"": [""短尺動画の無限スクロールが中心のため強い制限が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: abema.tv
 title: ABEMA | 無料で楽しめるインターネットテレビ
 images: 175
 videos: 32
 canvases: 2","{""level"": 3, ""reasons"": [""番組サムネイルと自動再生が強い""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: netflix.com
 title: Netflix
 images: 60
 videos: 20
 canvases: 1","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: pinterest.com
 title: Pinterest
 images: 120
 videos: 4
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: note.com
 title: note
 images: 12
 videos: 1
 canvases: 0","{""level"": 0, ""reasons"": [""刺激要素が少なく作業・閲覧に集中できる""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: x.com
 title: ホーム / X
 images: 173
 videos: 47
-canvases: 2","{""level"": 4, ""reasons"": [""おすすめTLの無限スクロールと通知刺激が強い""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+canvases: 2","{""level"": 3, ""reasons"": [""おすすめTLの無限スクロールと通知刺激が強い""]}"
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: google.com
 title: Google
 images: 8
 videos: 0
 canvases: 0","{""level"": 0, ""reasons"": [""検索トップで刺激はほぼない""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: google.com
 title: Google検索
 images: 60
 videos: 9
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: zenn.dev
 title: Zenn
 images: 30
 videos: 1
 canvases: 0","{""level"": 0, ""reasons"": [""刺激要素が少なく作業・閲覧に集中できる""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: youtube.com
 title: YouTube
 images: 230
 videos: 80
-canvases: 1","{""level"": 4, ""reasons"": [""サムネイルと自動再生の圧が極端に高い""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+canvases: 1","{""level"": 3, ""reasons"": [""サムネイルと自動再生の圧が極端に高い""]}"
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: wikipedia.org
 title: Wikipedia
 images: 60
 videos: 0
 canvases: 1","{""level"": 1, ""reasons"": [""画像や色の刺激があるためモノクロ化が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: google.com
 title: Google検索
 images: 30
 videos: 0
 canvases: 0","{""level"": 0, ""reasons"": [""刺激要素が少なく作業・閲覧に集中できる""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: youtube.com
 title: YouTube
 images: 0
 videos: 1
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: nicovideo.jp
 title: ニコニコ動画
 images: 120
 videos: 1
 canvases: 3","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: instagram.com
 title: Instagram
 images: 0
 videos: 20
 canvases: 1","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: docs.google.com
 title: Google Docs
 images: 60
 videos: 0
 canvases: 1","{""level"": 1, ""reasons"": [""画像や色の刺激があるためモノクロ化が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: notion.so
 title: Notion
 images: 12
 videos: 4
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: nicovideo.jp
 title: ニコニコ動画
 images: 120
 videos: 4
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: zenn.dev
 title: トレンド記事 | Zenn
 images: 46
 videos: 0
 canvases: 0","{""level"": 1, ""reasons"": [""記事一覧でモノクロ程度が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: github.com
 title: GitHub
 images: 12
 videos: 20
 canvases: 1","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: zenn.dev
 title: TypeScriptの型パズル入門 | Zenn
 images: 8
 videos: 0
 canvases: 0","{""level"": 0, ""reasons"": [""技術記事で刺激が少ない""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: github.com
 title: tanzana7/zen-course-hub: ZEN大学履修登録Hub
 images: 13
 videos: 0
 canvases: 0","{""level"": 0, ""reasons"": [""コードリポジトリで刺激が少ない""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: zenn.dev
 title: Zenn
 images: 12
 videos: 20
 canvases: 1","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: twitch.tv
 title: Twitch
 images: 227
 videos: 47
-canvases: 6","{""level"": 4, ""reasons"": [""ライブサムネイルとチャットの刺激が強い""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+canvases: 6","{""level"": 3, ""reasons"": [""ライブサムネイルとチャットの刺激が強い""]}"
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: twitch.tv
 title: Twitch
 images: 60
 videos: 4
 canvases: 1","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: news.yahoo.co.jp
 title: 国内ニュース一覧 - Yahoo!ニュース
 images: 66
 videos: 2
 canvases: 0","{""level"": 1, ""reasons"": [""サムネイルは多いが読み物中心でモノクロで十分""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: tiktok.com
 title: TikTok
 images: 60
 videos: 0
 canvases: 0","{""level"": 3, ""reasons"": [""短尺動画の無限スクロールが中心のため強い制限が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: notion.so
 title: Notion
 images: 0
 videos: 0
 canvases: 1","{""level"": 0, ""reasons"": [""刺激要素が少なく作業・閲覧に集中できる""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: qiita.com
 title: Docker入門 - Qiita
 images: 9
 videos: 0
 canvases: 0","{""level"": 0, ""reasons"": [""技術記事で刺激が少ない""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: notion.so
 title: 週間レビュー | Notion
 images: 5
 videos: 0
 canvases: 0","{""level"": 0, ""reasons"": [""ノートアプリで刺激はほぼない""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: qiita.com
 title: Qiita
 images: 30
 videos: 20
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: nicovideo.jp
 title: ニコニコ動画
 images: 12
 videos: 1
 canvases: 3","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: amazon.co.jp
 title: Amazon
 images: 0
 videos: 4
 canvases: 1","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: wikipedia.org
 title: Wikipedia
 images: 120
 videos: 20
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: amazon.co.jp
 title: Amazon.co.jp | 通販サイト
 images: 226
 videos: 14
 canvases: 2","{""level"": 3, ""reasons"": [""おすすめとバナーの刺激が強い""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: rakuten.co.jp
 title: 楽天市場 | インターネット通販
 images: 222
 videos: 14
-canvases: 3","{""level"": 3, ""reasons"": [""バナーと商品画像の圧が強くCSS排除が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+canvases: 3","{""level"": 3, ""reasons"": [""バナーと商品画像の圧が強く画像・動画を消して検索と入力だけ残すMAXが妥当""]}"
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: pinterest.com
 title: Pinterest
 images: 236
 videos: 27
 canvases: 1","{""level"": 3, ""reasons"": [""画像フィードの圧が極端で強い抑制が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: reddit.com
 title: Reddit
 images: 3
 videos: 0
 canvases: 3","{""level"": 1, ""reasons"": [""画像や色の刺激があるためモノクロ化が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: x.com
 title: X / Twitter
 images: 30
 videos: 0
 canvases: 3","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: reddit.com
 title: Reddit
 images: 30
 videos: 4
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: instagram.com
 title: Instagram
 images: 12
 videos: 4
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: note.com
 title: note
 images: 120
 videos: 20
 canvases: 3","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: pinterest.com
 title: Pinterest
 images: 0
 videos: 4
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: reddit.com
 title: Reddit
 images: 120
 videos: 4
 canvases: 1","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: tiktok.com
 title: TikTok - Make Your Day
 images: 140
 videos: 69
-canvases: 5","{""level"": 4, ""reasons"": [""無限スクロール動画フィードで刺激が最大級""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+canvases: 5","{""level"": 3, ""reasons"": [""無限スクロール動画フィードで刺激が最大級""]}"
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: x.com
 title: ホーム / X
 images: 150
 videos: 47
-canvases: 2","{""level"": 4, ""reasons"": [""おすすめTLの無限スクロールと通知刺激が強い""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+canvases: 2","{""level"": 3, ""reasons"": [""おすすめTLの無限スクロールと通知刺激が強い""]}"
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: amazon.co.jp
 title: Amazon
 images: 30
 videos: 20
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: pinterest.com
 title: Pinterest
 images: 30
 videos: 0
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: google.com
 title: Google検索
 images: 0
 videos: 1
 canvases: 0","{""level"": 0, ""reasons"": [""刺激要素が少なく作業・閲覧に集中できる""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: note.com
 title: note
 images: 12
 videos: 0
 canvases: 0","{""level"": 0, ""reasons"": [""刺激要素が少なく作業・閲覧に集中できる""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: amazon.co.jp
 title: Amazon.co.jp | 通販サイト
 images: 195
 videos: 11
 canvases: 2","{""level"": 3, ""reasons"": [""おすすめとバナーの刺激が強い""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: zenn.dev
 title: トレンド記事 | Zenn
 images: 32
 videos: 0
 canvases: 0","{""level"": 1, ""reasons"": [""記事一覧でモノクロ程度が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: abema.tv
 title: ABEMA
 images: 120
 videos: 0
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: x.com
 title: X / Twitter
 images: 120
 videos: 1
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: wikipedia.org
 title: Wikipedia
 images: 60
 videos: 0
 canvases: 3","{""level"": 1, ""reasons"": [""画像や色の刺激があるためモノクロ化が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: docs.google.com
 title: 無題のドキュメント - Google ドキュメント
 images: 7
 videos: 0
 canvases: 1","{""level"": 0, ""reasons"": [""作業用ドキュメントで刺激はほぼない""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: notion.so
 title: 週間レビュー | Notion
 images: 8
 videos: 0
 canvases: 0","{""level"": 0, ""reasons"": [""ノートアプリで刺激はほぼない""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: nicovideo.jp
 title: ニコニコ動画
 images: 198
 videos: 37
 canvases: 4","{""level"": 3, ""reasons"": [""サムネイルとコメント演出の刺激が強い""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: amazon.co.jp
 title: 注文履歴 - Amazon.co.jp
 images: 56
 videos: 0
 canvases: 0","{""level"": 1, ""reasons"": [""作業画面で色を落とす程度でよい""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: 5ch.net
 title: 5ch
 images: 3
 videos: 9
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: nicovideo.jp
 title: ニコニコ動画
 images: 176
 videos: 39
 canvases: 4","{""level"": 3, ""reasons"": [""サムネイルとコメント演出の刺激が強い""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: reddit.com
 title: Reddit
 images: 60
 videos: 20
 canvases: 3","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: github.com
 title: Pull requests · tanzana7/zen-course-hub
 images: 6
 videos: 0
 canvases: 0","{""level"": 1, ""reasons"": [""作業画面で軽い抑制が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: abema.tv
 title: ABEMA | 無料で楽しめるインターネットテレビ
 images: 188
 videos: 28
 canvases: 2","{""level"": 3, ""reasons"": [""番組サムネイルと自動再生が強い""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: github.com
 title: GitHub
 images: 3
 videos: 9
 canvases: 1","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: google.com
 title: Google
 images: 6
 videos: 0
 canvases: 0","{""level"": 0, ""reasons"": [""検索トップで刺激はほぼない""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: tiktok.com
 title: TikTok - Make Your Day
 images: 57
 videos: 73
-canvases: 5","{""level"": 4, ""reasons"": [""無限スクロール動画フィードで刺激が最大級""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+canvases: 5","{""level"": 3, ""reasons"": [""無限スクロール動画フィードで刺激が最大級""]}"
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: rakuten.co.jp
 title: 楽天ポイント確認ページ
 images: 43
 videos: 1
 canvases: 1","{""level"": 1, ""reasons"": [""バナーはあるが作業画面でモノクロで十分""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: reddit.com
 title: Reddit - Dive into anything
 images: 149
 videos: 36
-canvases: 1","{""level"": 4, ""reasons"": [""無限スクロールの投稿フィードで刺激が強い""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+canvases: 1","{""level"": 3, ""reasons"": [""無限スクロールの投稿フィードで刺激が強い""]}"
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: twitch.tv
 title: Twitch
 images: 30
 videos: 9
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: news.yahoo.co.jp
 title: Yahoo!ニュース - トップ
 images: 138
 videos: 14
 canvases: 2","{""level"": 3, ""reasons"": [""広告とサムネイルが多く素のHTML表示が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: instagram.com
 title: Instagram
 images: 209
 videos: 44
-canvases: 3","{""level"": 4, ""reasons"": [""画像とリールの無限フィードで遮断も妥当な水準""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+canvases: 3","{""level"": 3, ""reasons"": [""画像とリールの無限フィードで遮断も妥当な水準""]}"
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: twitch.tv
 title: Twitch
 images: 224
 videos: 60
-canvases: 6","{""level"": 4, ""reasons"": [""ライブサムネイルとチャットの刺激が強い""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+canvases: 6","{""level"": 3, ""reasons"": [""ライブサムネイルとチャットの刺激が強い""]}"
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: pinterest.com
 title: Pinterest
 images: 60
 videos: 1
 canvases: 1","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: wikipedia.org
 title: 光合成 - Wikipedia
 images: 16
 videos: 0
 canvases: 0","{""level"": 0, ""reasons"": [""百科事典の記事で刺激が少ない""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: twitch.tv
 title: Twitch
 images: 203
 videos: 48
-canvases: 6","{""level"": 4, ""reasons"": [""ライブサムネイルとチャットの刺激が強い""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+canvases: 6","{""level"": 3, ""reasons"": [""ライブサムネイルとチャットの刺激が強い""]}"
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: news.yahoo.co.jp
 title: Yahoo!ニュース - トップ
 images: 162
 videos: 20
 canvases: 2","{""level"": 3, ""reasons"": [""広告とサムネイルが多く素のHTML表示が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: youtube.com
 title: YouTube
 images: 60
 videos: 4
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: tiktok.com
 title: TikTok
 images: 30
 videos: 9
 canvases: 3","{""level"": 3, ""reasons"": [""短尺動画の無限スクロールが中心のため強い制限が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: adult-bait.example.com
 title: 無料動画まとめ - 人気ランキング
 images: 241
 videos: 53
-canvases: 0","{""level"": 4, ""reasons"": [""サムネイルと自動再生の刺激が極端""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+canvases: 0","{""level"": 3, ""reasons"": [""サムネイルと自動再生の刺激が極端""]}"
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: netflix.com
 title: Netflix
 images: 12
 videos: 20
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: rakuten.co.jp
 title: 楽天ポイント確認ページ
 images: 40
 videos: 1
 canvases: 1","{""level"": 1, ""reasons"": [""バナーはあるが作業画面でモノクロで十分""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: qiita.com
 title: Qiita
 images: 0
 videos: 20
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: wikipedia.org
 title: 光合成 - Wikipedia
 images: 11
 videos: 0
 canvases: 0","{""level"": 0, ""reasons"": [""百科事典の記事で刺激が少ない""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: note.com
 title: note
 images: 120
 videos: 9
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: netflix.com
 title: Netflix
 images: 161
 videos: 29
 canvases: 1","{""level"": 3, ""reasons"": [""作品サムネイルとプレビュー再生の刺激が強い""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: pinterest.com
 title: Pinterest
 images: 0
 videos: 9
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: notion.so
 title: Notion
 images: 3
 videos: 0
 canvases: 1","{""level"": 0, ""reasons"": [""刺激要素が少なく作業・閲覧に集中できる""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: news.yahoo.co.jp
 title: 国内ニュース一覧 - Yahoo!ニュース
 images: 61
 videos: 2
 canvases: 0","{""level"": 1, ""reasons"": [""サムネイルは多いが読み物中心でモノクロで十分""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: slot-info.example.jp
 title: パチスロ 設定6確定演出まとめ
 images: 115
 videos: 20
-canvases: 2","{""level"": 4, ""reasons"": [""射幸性コンテンツが中心で遮断推奨""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+canvases: 2","{""level"": 3, ""reasons"": [""射幸性コンテンツが中心で遮断推奨""]}"
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: news.yahoo.co.jp
 title: Yahoo!ニュース
 images: 60
 videos: 20
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: news.yahoo.co.jp
 title: Yahoo!ニュース
 images: 0
 videos: 0
 canvases: 3","{""level"": 1, ""reasons"": [""画像や色の刺激があるためモノクロ化が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: instagram.com
 title: Instagram
 images: 12
 videos: 4
 canvases: 3","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: docs.google.com
 title: 無題のドキュメント - Google ドキュメント
 images: 6
 videos: 0
 canvases: 1","{""level"": 0, ""reasons"": [""作業用ドキュメントで刺激はほぼない""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: news.yahoo.co.jp
 title: Yahoo!ニュース
 images: 12
 videos: 9
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: news.yahoo.co.jp
 title: Yahoo!ニュース
 images: 0
 videos: 1
 canvases: 0","{""level"": 1, ""reasons"": [""画像や色の刺激があるためモノクロ化が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: youtube.com
 title: YouTube
 images: 240
 videos: 77
-canvases: 1","{""level"": 4, ""reasons"": [""サムネイルと自動再生の圧が極端に高い""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+canvases: 1","{""level"": 3, ""reasons"": [""サムネイルと自動再生の圧が極端に高い""]}"
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: rakuten.co.jp
 title: 楽天市場 | インターネット通販
 images: 222
 videos: 7
-canvases: 3","{""level"": 3, ""reasons"": [""バナーと商品画像の圧が強くCSS排除が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+canvases: 3","{""level"": 3, ""reasons"": [""バナーと商品画像の圧が強く画像・動画を消して検索と入力だけ残すMAXが妥当""]}"
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: 5ch.net
 title: 5ch
 images: 0
 videos: 4
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: online-casino.example.com
 title: オンラインカジノ ボーナス最大$1000 | 今すぐプレイ
 images: 181
 videos: 25
-canvases: 8","{""level"": 4, ""reasons"": [""賭博サイトで刺激と金銭リスクが最大級""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+canvases: 8","{""level"": 3, ""reasons"": [""賭博サイトで刺激と金銭リスクが最大級""]}"
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: amazon.co.jp
 title: Amazon
 images: 12
 videos: 4
 canvases: 3","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: amazon.co.jp
 title: Amazon
 images: 60
 videos: 0
 canvases: 0","{""level"": 1, ""reasons"": [""画像や色の刺激があるためモノクロ化が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: github.com
 title: Pull requests · tanzana7/zen-course-hub
 images: 13
 videos: 0
 canvases: 0","{""level"": 1, ""reasons"": [""作業画面で軽い抑制が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: instagram.com
 title: Instagram
 images: 0
 videos: 4
 canvases: 3","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: google.com
 title: Google検索
 images: 120
 videos: 9
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: news.yahoo.co.jp
 title: Yahoo!ニュース
 images: 0
 videos: 9
 canvases: 1","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: amazon.co.jp
 title: 注文履歴 - Amazon.co.jp
 images: 40
 videos: 0
 canvases: 0","{""level"": 1, ""reasons"": [""作業画面で色を落とす程度でよい""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: adult-bait.example.com
 title: 無料動画まとめ - 人気ランキング
 images: 254
 videos: 48
-canvases: 0","{""level"": 4, ""reasons"": [""サムネイルと自動再生の刺激が極端""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+canvases: 0","{""level"": 3, ""reasons"": [""サムネイルと自動再生の刺激が極端""]}"
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: netflix.com
 title: Netflix
 images: 156
 videos: 25
 canvases: 1","{""level"": 3, ""reasons"": [""作品サムネイルとプレビュー再生の刺激が強い""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: 5ch.net
 title: 5ch
 images: 30
 videos: 0
 canvases: 3","{""level"": 1, ""reasons"": [""画像や色の刺激があるためモノクロ化が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: abema.tv
 title: ABEMA
 images: 3
 videos: 9
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: note.com
 title: おすすめ記事一覧｜note
 images: 45
 videos: 0
 canvases: 0","{""level"": 1, ""reasons"": [""記事カードの色の圧を落とせば十分""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: 5ch.net
 title: 5ちゃんねる掲示板
 images: 49
 videos: 0
 canvases: 0","{""level"": 3, ""reasons"": [""テキスト中心だが煽りが強く装飾排除が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: zenn.dev
 title: TypeScriptの型パズル入門 | Zenn
 images: 4
 videos: 0
 canvases: 0","{""level"": 0, ""reasons"": [""技術記事で刺激が少ない""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: keiba-yoso.example.jp
 title: 競馬予想 的中率90% 今週の推奨馬
 images: 88
 videos: 17
-canvases: 4","{""level"": 4, ""reasons"": [""賭博予想で射幸性が高く遮断が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+canvases: 4","{""level"": 3, ""reasons"": [""賭博予想で射幸性が高く遮断が妥当""]}"
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: pachinko-info.example.jp
 title: パチンコ 新台 入替情報 | 大当たり速報
 images: 202
 videos: 15
-canvases: 3","{""level"": 4, ""reasons"": [""射幸性の高い情報と演出が中心で遮断が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+canvases: 3","{""level"": 3, ""reasons"": [""射幸性の高い情報と演出が中心で遮断が妥当""]}"
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: rakuten.co.jp
 title: 楽天市場
 images: 0
 videos: 0
 canvases: 0","{""level"": 1, ""reasons"": [""画像や色の刺激があるためモノクロ化が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: gacha-game.example.jp
 title: 期間限定ガチャ開催中！SSR排出率アップ
 images: 188
 videos: 19
-canvases: 10","{""level"": 4, ""reasons"": [""ガチャ煽りと演出が強くサイトごと遮断が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+canvases: 10","{""level"": 3, ""reasons"": [""ガチャ煽りと演出が強くサイトごと遮断が妥当""]}"
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: wikipedia.org
 title: Wikipedia
 images: 0
 videos: 4
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: x.com
 title: X / Twitter
 images: 30
 videos: 1
 canvases: 1","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: youtube.com
 title: YouTube
 images: 0
 videos: 9
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: pachinko-info.example.jp
 title: パチンコ 新台 入替情報 | 大当たり速報
 images: 205
 videos: 23
-canvases: 3","{""level"": 4, ""reasons"": [""射幸性の高い情報と演出が中心で遮断が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+canvases: 3","{""level"": 3, ""reasons"": [""射幸性の高い情報と演出が中心で遮断が妥当""]}"
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: zenn.dev
 title: Zenn
 images: 3
 videos: 9
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: zenn.dev
 title: Zenn
 images: 30
 videos: 4
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: instagram.com
 title: Instagram
 images: 206
 videos: 42
-canvases: 3","{""level"": 4, ""reasons"": [""画像とリールの無限フィードで遮断も妥当な水準""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+canvases: 3","{""level"": 3, ""reasons"": [""画像とリールの無限フィードで遮断も妥当な水準""]}"
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: tiktok.com
 title: TikTok
 images: 30
 videos: 9
 canvases: 1","{""level"": 3, ""reasons"": [""短尺動画の無限スクロールが中心のため強い制限が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: google.com
 title: Google検索
 images: 120
 videos: 0
 canvases: 1","{""level"": 1, ""reasons"": [""画像や色の刺激があるためモノクロ化が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: note.com
 title: 朝の習慣について｜note
 images: 14
 videos: 0
 canvases: 0","{""level"": 0, ""reasons"": [""読み物中心で刺激が少ない""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: qiita.com
 title: Qiita
 images: 120
 videos: 20
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: docs.google.com
 title: Google Docs
 images: 12
 videos: 0
 canvases: 0","{""level"": 0, ""reasons"": [""刺激要素が少なく作業・閲覧に集中できる""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: netflix.com
 title: Netflix
 images: 120
 videos: 0
 canvases: 1","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: nicovideo.jp
 title: ニコニコ動画
 images: 30
 videos: 0
 canvases: 3","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: 5ch.net
 title: 5ch
 images: 60
 videos: 20
 canvases: 1","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: tiktok.com
 title: TikTok
 images: 60
 videos: 9
 canvases: 0","{""level"": 3, ""reasons"": [""短尺動画の無限スクロールが中心のため強い制限が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: docs.google.com
 title: Google Docs
 images: 12
 videos: 0
 canvases: 1","{""level"": 0, ""reasons"": [""刺激要素が少なく作業・閲覧に集中できる""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: pinterest.com
 title: Pinterest
 images: 306
 videos: 17
 canvases: 1","{""level"": 3, ""reasons"": [""画像フィードの圧が極端で強い抑制が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: github.com
 title: GitHub
 images: 3
 videos: 9
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: x.com
 title: ホーム / X
 images: 148
 videos: 50
-canvases: 2","{""level"": 4, ""reasons"": [""おすすめTLの無限スクロールと通知刺激が強い""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+canvases: 2","{""level"": 3, ""reasons"": [""おすすめTLの無限スクロールと通知刺激が強い""]}"
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: wikipedia.org
 title: Wikipedia
 images: 3
 videos: 0
 canvases: 1","{""level"": 0, ""reasons"": [""刺激要素が少なく作業・閲覧に集中できる""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: amazon.co.jp
 title: Amazon
 images: 120
 videos: 0
 canvases: 3","{""level"": 1, ""reasons"": [""画像や色の刺激があるためモノクロ化が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: twitch.tv
 title: Twitch
 images: 3
 videos: 1
 canvases: 3","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: abema.tv
 title: ABEMA
 images: 60
 videos: 0
 canvases: 1","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: youtube.com
 title: YouTube
 images: 255
 videos: 90
-canvases: 1","{""level"": 4, ""reasons"": [""サムネイルと自動再生の圧が極端に高い""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+canvases: 1","{""level"": 3, ""reasons"": [""サムネイルと自動再生の圧が極端に高い""]}"
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: adult-bait.example.com
 title: 無料動画まとめ - 人気ランキング
 images: 263
 videos: 51
-canvases: 0","{""level"": 4, ""reasons"": [""サムネイルと自動再生の刺激が極端""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+canvases: 0","{""level"": 3, ""reasons"": [""サムネイルと自動再生の刺激が極端""]}"
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: github.com
 title: GitHub
 images: 30
 videos: 0
 canvases: 0","{""level"": 0, ""reasons"": [""刺激要素が少なく作業・閲覧に集中できる""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: reddit.com
 title: Reddit - Dive into anything
 images: 164
 videos: 26
-canvases: 1","{""level"": 4, ""reasons"": [""無限スクロールの投稿フィードで刺激が強い""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+canvases: 1","{""level"": 3, ""reasons"": [""無限スクロールの投稿フィードで刺激が強い""]}"
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: online-casino.example.com
 title: オンラインカジノ ボーナス最大$1000 | 今すぐプレイ
 images: 168
 videos: 35
-canvases: 8","{""level"": 4, ""reasons"": [""賭博サイトで刺激と金銭リスクが最大級""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+canvases: 8","{""level"": 3, ""reasons"": [""賭博サイトで刺激と金銭リスクが最大級""]}"
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: github.com
 title: GitHub
 images: 60
 videos: 4
 canvases: 3","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: qiita.com
 title: Qiita
 images: 30
 videos: 9
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: pinterest.com
 title: Pinterest
 images: 60
 videos: 0
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: instagram.com
 title: Instagram
 images: 0
 videos: 4
 canvases: 3","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: google.com
 title: Google検索
 images: 60
 videos: 1
 canvases: 1","{""level"": 1, ""reasons"": [""画像や色の刺激があるためモノクロ化が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: qiita.com
 title: Docker入門 - Qiita
 images: 11
 videos: 0
 canvases: 0","{""level"": 0, ""reasons"": [""技術記事で刺激が少ない""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: note.com
 title: note
 images: 0
 videos: 0
 canvases: 1","{""level"": 0, ""reasons"": [""刺激要素が少なく作業・閲覧に集中できる""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: github.com
 title: Pull requests · tanzana7/zen-course-hub
 images: 32
 videos: 0
 canvases: 0","{""level"": 1, ""reasons"": [""作業画面で軽い抑制が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: rakuten.co.jp
 title: 楽天市場
 images: 3
 videos: 1
 canvases: 3","{""level"": 1, ""reasons"": [""画像や色の刺激があるためモノクロ化が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: abema.tv
 title: ABEMA
 images: 12
 videos: 4
 canvases: 1","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: news.yahoo.co.jp
 title: Yahoo!ニュース - トップ
 images: 104
 videos: 19
 canvases: 2","{""level"": 3, ""reasons"": [""広告とサムネイルが多く素のHTML表示が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: online-casino.example.com
 title: オンラインカジノ ボーナス最大$1000 | 今すぐプレイ
 images: 117
 videos: 22
-canvases: 8","{""level"": 4, ""reasons"": [""賭博サイトで刺激と金銭リスクが最大級""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+canvases: 8","{""level"": 3, ""reasons"": [""賭博サイトで刺激と金銭リスクが最大級""]}"
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: netflix.com
 title: Netflix
 images: 30
 videos: 1
 canvases: 1","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: abema.tv
 title: ABEMA
 images: 60
 videos: 0
 canvases: 0","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: github.com
 title: GitHub
 images: 30
 videos: 0
 canvases: 0","{""level"": 0, ""reasons"": [""刺激要素が少なく作業・閲覧に集中できる""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: wikipedia.org
 title: Wikipedia
 images: 120
 videos: 9
 canvases: 3","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: rakuten.co.jp
 title: 楽天市場
 images: 30
 videos: 1
 canvases: 3","{""level"": 1, ""reasons"": [""画像や色の刺激があるためモノクロ化が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: github.com
 title: tanzana7/zen-course-hub: ZEN大学履修登録Hub
 images: 7
 videos: 0
 canvases: 0","{""level"": 0, ""reasons"": [""コードリポジトリで刺激が少ない""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: zenn.dev
 title: Zenn
 images: 30
 videos: 9
 canvases: 1","{""level"": 2, ""reasons"": [""サムネイルと動画の自動再生が強いため枠化と停止が妥当""]}"
-"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜4)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
+"ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {""level"": number, ""reasons"": string[]}
 hostname: note.com
 title: おすすめ記事一覧｜note
 images: 59

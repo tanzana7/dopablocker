@@ -4,52 +4,81 @@
   <meta charset="UTF-8" />
   <title>Dopamine Blocker</title>
   <style>
-    body { font-family: system-ui, sans-serif; width: 260px; padding: 12px; margin: 0; }
+    body { font-family: system-ui, sans-serif; width: 320px; padding: 12px; margin: 0; }
     h1 { font-size: 14px; margin: 0 0 10px; }
-    label { display: block; font-size: 12px; margin: 8px 0 4px; }
-    select, button { width: 100%; padding: 6px; font-size: 12px; }
+    h2 { font-size: 12px; margin: 12px 0 6px; color: #333; }
     .row { margin-bottom: 8px; }
     .site { font-size: 11px; color: #555; word-break: break-all; }
     .hint { font-size: 11px; color: #666; margin-top: 4px; line-height: 1.35; }
     .hint.warn { color: #a33; font-weight: 600; }
     button { cursor: pointer; }
+    .levels { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .level-btn { padding: 10px 6px; font-size: 12px; border: 1px solid #ccc; background: #fff; border-radius: 6px; }
+    .level-btn.active { background: #222; color: #fff; border-color: #222; }
+    .toggle-row { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+    select, input[type=text] { width: 100%; padding: 6px; font-size: 12px; box-sizing: border-box; }
+    .badge { display: inline-block; padding: 2px 6px; border-radius: 4px; background: #eee; font-size: 11px; margin-left: 4px; }
   </style>
 </head>
 <body>
   <h1>Dopamine Blocker</h1>
-  <div class="row">
+  <div class="row toggle-row">
     <label><input type="checkbox" id="enabled" /> 有効</label>
+    <span id="modeBadge" class="badge">レベル</span>
+  </div>
+
+  <h2>今のサイト</h2>
+  <div class="site" id="siteHost"></div>
+  <div class="hint" id="siteState"></div>
+  <div class="hint" id="classifierInfo"></div>
+
+  <h2>レベル（0 / 1 / 2 / MAX）</h2>
+  <div class="levels" id="levelButtons">
+    <button class="level-btn" data-level="0">0 オフ</button>
+    <button class="level-btn" data-level="1">1 軽い</button>
+    <button class="level-btn" data-level="2">2 中</button>
+    <button class="level-btn" data-level="3">MAX</button>
+  </div>
+  <div class="hint" id="levelHint">レベルを押すとこのサイトに適用されます。</div>
+
+  <h2>このサイトの上書き</h2>
+  <select id="siteOverride">
+    <option value="">グローバルに従う</option>
+    <option value="0">0 オフ</option>
+    <option value="1">1 軽い</option>
+    <option value="2">2 中</option>
+    <option value="3">MAX</option>
+  </select>
+
+  <h2>カスタムモード</h2>
+  <div class="toggle-row">
+    <label><input type="checkbox" id="customModeToggle" /> カスタムモードを使う</label>
+  </div>
+  <div id="customPanel" style="display:none;">
+    <label class="toggle-row"><input type="checkbox" data-feat="mono" /> モノクロ</label>
+    <label class="toggle-row"><input type="checkbox" data-feat="favicon" /> ファビコン排除</label>
+    <label class="toggle-row"><input type="checkbox" data-feat="animStop" /> アニメーション停止</label>
+    <label class="toggle-row"><input type="checkbox" data-feat="imageFrame" /> 画像テキスト枠</label>
+    <label class="toggle-row"><input type="checkbox" data-feat="imageRemove" /> 画像削除</label>
+    <label class="toggle-row"><input type="checkbox" data-feat="mediaMute" /> 自動再生停止＋ミュート</label>
+    <label class="toggle-row"><input type="checkbox" data-feat="shortsBlock" /> Shorts遷移阻止</label>
+    <label class="toggle-row"><input type="checkbox" data-feat="videoCanvasBlock" /> 動画・Canvasブロック</label>
+    <label class="toggle-row"><input type="checkbox" data-feat="webglDisable" /> WebGL無効化</label>
+    <button id="saveCustomBtn" style="margin-top:6px;width:100%;">カスタム設定を保存</button>
+  </div>
+
+  <h2>リーディングモード</h2>
+  <button id="readingBtn" style="width:100%;">記事を静かに読む</button>
+  <div class="hint">もう一度押すと元に戻ります。記事でないページでは「記事が見つかりません」と表示します。</div>
+  <div class="toggle-row" style="margin-top:6px;">
+    <label><input type="checkbox" id="readingImages" checked /> 画像を表示</label>
+  </div>
+
+  <div class="row" style="margin-top:10px;">
+    <button id="reloadTabBtn" style="width:100%;">このタブをリロード</button>
   </div>
   <div class="row">
-    <label>グローバルレベル</label>
-    <select id="globalLevel">
-      <option value="0">0 オフ</option>
-      <option value="1">1 軽い</option>
-      <option value="2">2 中</option>
-      <option value="3">3 強い</option>
-      <option value="4">4 MAX</option>
-    </select>
-  </div>
-  <div class="row">
-    <div class="site" id="siteHost"></div>
-    <div class="hint" id="classifierInfo"></div>
-    <div class="hint" id="monoInfo"></div>
-    <label>このサイトの上書き</label>
-    <select id="siteOverride">
-      <option value="">グローバルに従う</option>
-      <option value="0">0 オフ</option>
-      <option value="1">1 軽い</option>
-      <option value="2">2 中</option>
-      <option value="3">3 強い</option>
-      <option value="4">4 MAX</option>
-    </select>
-  </div>
-  <div class="row">
-    <div class="hint" id="reloadHint">レベルを下げた場合は反映にリロードが必要なことがあります。</div>
-    <button id="reloadTabBtn">このタブをリロード</button>
-  </div>
-  <div class="row">
-    <button id="optionsBtn">設定を開く</button>
+    <button id="optionsBtn" style="width:100%;">設定を開く</button>
   </div>
   <script src="shared.js"></script>
   <script src="popup.js"></script>

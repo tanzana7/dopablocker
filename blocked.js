@@ -55,7 +55,7 @@
   }
 
   // Lower the level for this site only. Writing globalLevel here used to drop
-  // every other site to Level 3 as well.
+  // every other site to Level 2 as well.
   document.getElementById("lower").addEventListener("click", function () {
     const host = hostOf(orig);
     if (!host) {
@@ -64,7 +64,7 @@
     }
     chrome.storage.local.get(["siteOverrides"], function (data) {
       const overrides = normalizeOverrides(data && data.siteOverrides);
-      overrides[host] = 3;
+      overrides[host] = 2;
       chrome.storage.local.set({ siteOverrides: overrides }, function () {
         // The DNR rules are rebuilt asynchronously. Navigating now can hit the
         // old rule and land back here, so wait for the rebuild to finish.
