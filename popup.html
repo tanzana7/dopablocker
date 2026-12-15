@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <title>Dopamine Blocker</title>
+  <style>
+    body { font-family: system-ui, sans-serif; width: 260px; padding: 12px; margin: 0; }
+    h1 { font-size: 14px; margin: 0 0 10px; }
+    label { display: block; font-size: 12px; margin: 8px 0 4px; }
+    select, button { width: 100%; padding: 6px; font-size: 12px; }
+    .row { margin-bottom: 8px; }
+    .site { font-size: 11px; color: #555; word-break: break-all; }
+    .hint { font-size: 11px; color: #666; margin-top: 4px; line-height: 1.35; }
+    .hint.warn { color: #a33; font-weight: 600; }
+    button { cursor: pointer; }
+  </style>
+</head>
+<body>
+  <h1>Dopamine Blocker</h1>
+  <div class="row">
+    <label><input type="checkbox" id="enabled" /> 有効</label>
+  </div>
+  <div class="row">
+    <label>グローバルレベル</label>
+    <select id="globalLevel">
+      <option value="0">0 オフ</option>
+      <option value="1">1 軽い</option>
+      <option value="2">2 中</option>
+      <option value="3">3 強い</option>
+      <option value="4">4 MAX</option>
+    </select>
+  </div>
+  <div class="row">
+    <div class="site" id="siteHost"></div>
+    <div class="hint" id="classifierInfo"></div>
+    <div class="hint" id="monoInfo"></div>
+    <label>このサイトの上書き</label>
+    <select id="siteOverride">
+      <option value="">グローバルに従う</option>
+      <option value="0">0 オフ</option>
+      <option value="1">1 軽い</option>
+      <option value="2">2 中</option>
+      <option value="3">3 強い</option>
+      <option value="4">4 MAX</option>
+    </select>
+  </div>
+  <div class="row">
+    <div class="hint" id="reloadHint">レベルを下げた場合は反映にリロードが必要なことがあります。</div>
+    <button id="reloadTabBtn">このタブをリロード</button>
+  </div>
+  <div class="row">
+    <button id="optionsBtn">設定を開く</button>
+  </div>
+  <script src="shared.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

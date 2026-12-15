@@ -1,0 +1,142 @@
+// shared.js - one place for host normalisation and level range rules.
+// Loaded as a content script (before early.js / content.js), imported by
+// background.js, and included by popup.html and blocked.html.
+// Before this file, the popup saved "www.youtube.com" while the blocked-domain
+// list stored "youtube.com", so a MAX override on a www host never matched.
+(function (root) {
+  "use strict";
+
+  function clampLevel(value, fallback) {
+    const fb = typeof fallback === "number" ? fallback : 0;
+    const n = typeof value === "number" ? value : parseInt(value, 10);
+    if (!isFinite(n)) return Math.min(4, Math.max(0, fb));
+    return Math.min(4, Math.max(0, Math.round(n)));
+  }
+
+  // Host name only: lower case, no scheme, user info, port, path, query,
+  // trailing dot, or "www." prefix. Site overrides and the blocked domain list
+  // both use this key, so the two always agree.
+  function normalizeHost(input) {
+    let s = input === null || input === undefined ? "" : String(input);
+    s = s.trim().toLowerCase();
+    if (!s) return "";
+    s = s.replace(/^[a-z][a-z0-9+.-]*:\/\//, "");
+    s = s.split("#")[0].split("?")[0].split("/")[0];
+    const at = s.lastIndexOf("@");
+    if (at !== -1) s = s.slice(at + 1);
+    s = s.replace(/:\d+$/, "").replace(/\.+$/, "").replace(/^www\./, "");
+    return s;
+  }
+
+  function normalizeDomain(input) {
+    const s = normalizeHost(input);
+    if (!s) return null;
+    if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(s)) return null;
+    return s;
+  }
+
+  function normalizeDomains(list) {
+    const out = [];
+    const seen = new Set();
+    for (const item of list || []) {
+      const d = normalizeDomain(item);
+      if (!d || seen.has(d)) continue;
+      seen.add(d);
+      out.push(d);
+    }
+    return out;
+  }
+
+  // Split a list into accepted and rejected rows, so the options page can tell
+  // the user which lines were dropped.
+  function splitDomains(list) {
+    const valid = [];
+    const invalid = [];
+    const seen = new Set();
+    for (const item of list || []) {
+      const raw = String(item === null || item === undefined ? "" : item).trim();
+      if (!raw) continue;
+      const d = normalizeDomain(raw);
+      if (!d) {
+        invalid.push(raw);
+      } else if (!seen.has(d)) {
+        seen.add(d);
+        valid.push(d);
+      }
+    }
+    return { valid, invalid };
+  }
+
+  // Rebuild the override map with normalised keys and levels in 0..4.
+  function normalizeOverrides(map) {
+    const out = {};
+    if (!map || typeof map !== "object") return out;
+    for (const key of Object.keys(map)) {
+      const host = normalizeHost(key);
+      if (!host) continue;
+      const v = map[key];
+      const n = typeof v === "number" ? v : parseInt(v, 10);
+      if (!isFinite(n)) continue;
+      out[host] = clampLevel(n, 0);
+    }
+    return out;
+  }
+
+  function levelFor(overrides, host, globalLevel) {
+    const key = normalizeHost(host);
+    const v = overrides ? overrides[key] : undefined;
+    if (typeof v === "number") return clampLevel(v, 0);
+    return clampLevel(globalLevel, 0);
+  }
+
+  // A blocked domain covers its subdomains: "youtube.com" matches
+  // "music.youtube.com". The DNR filter "||youtube.com^" already works that
+  // way, so every other path uses the same rule.
+  function hostMatchesDomain(host, domain) {
+    const h = normalizeHost(host);
+    const d = normalizeHost(domain);
+    if (!h || !d) return false;
+    return h === d || h.slice(-(d.length + 1)) === "." + d;
+  }
+
+  // Public suffixes with two labels. An override on "co.jp" or "com.au" must
+  // never apply to every site under it.
+  const MULTI_LABEL_SUFFIXES = new Set([
+    "co.jp", "ne.jp", "or.jp", "ac.jp", "go.jp", "ed.jp", "gr.jp",
+    "co.uk", "org.uk", "ac.uk", "gov.uk", "me.uk",
+    "com.au", "net.au", "org.au", "co.nz", "co.kr", "or.kr",
+    "com.br", "com.cn", "com.tw", "com.hk", "com.sg", "com.mx",
+    "co.in", "co.za", "com.tr", "com.ar", "com.pl", "co.id",
+    "co.th", "com.vn", "com.my", "com.ph", "co.il",
+  ]);
+
+  // Overrides are inherited from parent domains, the same way blocking is.
+  // The walk stops at the registrable domain (eTLD+1): a single label ("com")
+  // and a two-label public suffix ("co.jp") are never looked up.
+  function levelForHost(overrides, host, globalLevel) {
+    let key = normalizeHost(host);
+    while (key) {
+      if (key.indexOf(".") === -1) break;
+      if (MULTI_LABEL_SUFFIXES.has(key)) break;
+      const v = overrides ? overrides[key] : undefined;
+      if (typeof v === "number") return clampLevel(v, 0);
+      key = key.slice(key.indexOf(".") + 1);
+    }
+    return clampLevel(globalLevel, 0);
+  }
+
+  const api = {
+    clampLevel,
+    normalizeHost,
+    normalizeDomain,
+    normalizeDomains,
+    splitDomains,
+    normalizeOverrides,
+    levelFor,
+    hostMatchesDomain,
+    levelForHost,
+  };
+
+  root.DBShared = api;
+  if (typeof globalThis !== "undefined") globalThis.DBShared = api;
+})(typeof self !== "undefined" ? self : this);

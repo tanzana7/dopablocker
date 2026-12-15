@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <title>Blocked</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 520px; margin: 60px auto; padding: 0 16px; text-align: center; }
+    h1 { font-size: 22px; }
+    p { color: #444; line-height: 1.6; }
+    button { padding: 10px 16px; margin: 8px; cursor: pointer; }
+    a { display: inline-block; margin-top: 12px; }
+    .muted { color: #888; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <h1>このサイトはブロックされました</h1>
+  <p>MAXモードにより、刺激の強いサイトへのアクセスを制限しています。</p>
+  <p id="orig" class="muted"></p>
+  <button id="lower">このサイトだけレベル 3（強い）にして戻る</button>
+  <br />
+  <a href="#" id="opts">設定を開く</a>
+  <script src="shared.js"></script>
+  <script src="blocked.js"></script>
+</body>
+</html>

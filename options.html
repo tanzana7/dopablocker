@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <title>Dopamine Blocker 設定</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 640px; margin: 24px auto; padding: 0 16px; }
+    h1 { font-size: 18px; }
+    label { display: block; font-size: 13px; margin: 12px 0 4px; }
+    textarea { width: 100%; height: 160px; font-family: monospace; font-size: 12px; }
+    .row { margin-bottom: 16px; }
+    button { padding: 8px 14px; cursor: pointer; }
+    .hint { font-size: 11px; color: #666; }
+  </style>
+</head>
+<body>
+  <h1>設定</h1>
+  <div class="row">
+    <label>ブロック対象ドメイン（1行1ドメイン）</label>
+    <textarea id="domains"></textarea>
+    <div class="hint">例: youtube.com, twitter.com。https:// や www. やパスは保存時に正規化されます。</div>
+    <div class="hint">ブロックは、そのサイトの有効レベルが MAX（4）のときだけ発動します。</div>
+  </div>
+  <div class="row">
+    <label>判定モード</label>
+    <label><input type="radio" name="mode" value="rule" checked /> ルール</label>
+    <label><input type="radio" name="mode" value="model" /> モデル（Adaption API）</label>
+    <div class="hint" id="modelNote"></div>
+  </div>
+  <div class="row">
+    <label>モデル ID（Adaption のモデルを直接指定）</label>
+    <input id="model" type="text" style="width:100%;padding:6px;font-size:12px;" />
+    <div class="hint">例: gemma-4-31b-it。空欄なら gemma-4-31b-it を使います。</div>
+  </div>
+  <div class="row">
+    <label>スタック ID（推論スタックを使う場合）</label>
+    <input id="stackId" type="text" style="width:100%;padding:6px;font-size:12px;" />
+    <div class="hint">スタック ID がある場合はモデル ID より優先されます。</div>
+  </div>
+  <div class="row">
+    <label>Adaption API キー（モデル判定を使う場合）</label>
+    <input id="apiKey" type="password" style="width:100%;padding:6px;font-size:12px;" />
+    <div class="hint">キーはこの端末の chrome.storage.local に保存されます。空欄ならルール判定にフォールバックします。</div>
+  </div>
+  <div class="row">
+    <button id="save">保存</button>
+    <span id="status"></span>
+  </div>
+  <script src="options.js"></script>
+</body>
+</html>
