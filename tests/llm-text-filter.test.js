@@ -51,12 +51,73 @@ test("score schema, output extraction, and parsing match the Responses score con
   assert.deepEqual(filter.parseScoreOutput('{"scores":[{"label":1},3]}', 2), [1, 3]);
 });
 
-test("Pacer serializes requests at the configured interval", async () => {
+test("v14_fast is the default preset and sends gemma without reasoning at threshold 2", async () => {
+  assert.equal(filter.DEFAULT_PRESET, "v14_fast");
+  assert.deepEqual(filter.TEXT_FILTER_PRESETS.v14_fast, {
+    rule: "or",
+    batchSize: 10,
+    members: [
+      { model: "gemma-4-31b-it", prompt: "ja_v3", format: "score", effort: null, threshold: 2 },
+      { model: "gemma-4-31b-it", prompt: "lab_v6", format: "score", effort: null, threshold: 2 },
+    ],
+  });
+  assert.ok(filter.TEXT_FILTER_PRESETS.v13 && filter.TEXT_FILTER_PRESETS.v14_ja);
+
+  const bodies = [];
+  const run = (scores) => filter.classifyTextBatch(["刺激的な見出しの文章です"], { apiKey: "k", fetch: async (_url, init) => {
+    const body = JSON.parse(init.body);
+    bodies.push(body);
+    const n = JSON.parse(body.input).length;
+    return { ok: true, json: async () => ({ output_text: JSON.stringify({ scores: Array(n).fill(scores[body.instructions.includes(filter.JA_V3) ? "ja" : "lab"]) }) }) };
+  } });
+
+  // Default preset (no `preset` option) and threshold 2 OR semantics.
+  assert.deepEqual(await run({ ja: 1, lab: 1 }), [{ label: 0 }]);
+  assert.deepEqual(await run({ ja: 2, lab: 0 }), [{ label: 1 }]);
+  assert.deepEqual(await run({ ja: 0, lab: 3 }), [{ label: 1 }]);
+
+  assert.deepEqual(bodies.map((body) => body.model), Array(6).fill("gemma-4-31b-it"));
+  bodies.forEach((body) => {
+    assert.equal(Object.hasOwn(body, "reasoning"), false);
+    assert.equal(body.temperature, 0);
+    assert.equal(body.text.format.name, "scores");
+  });
+  const prompts = bodies.slice(0, 2).map((body) => body.instructions);
+  assert.equal(prompts.filter((p) => p.startsWith(filter.JA_V3)).length, 1);
+  assert.equal(prompts.filter((p) => p.startsWith(filter.LAB_V6)).length, 1);
+});
+
+test("Pacer allows the window cap without waiting and delays only past it", async () => {
   let now = 0;
   const waits = [];
-  const pacer = new filter.Pacer({ rpm: 60, now: () => now, sleep: async (ms) => { waits.push(ms); now += ms; } });
-  await Promise.all([pacer.wait(), pacer.wait(), pacer.wait()]);
-  assert.deepEqual(waits, [1000, 1000]);
+  const pacer = new filter.Pacer({ rpm: 3, windowMs: 1000, now: () => now, sleep: async (ms) => { waits.push(ms); now += ms; } });
+  await pacer.wait();
+  await pacer.wait();
+  await pacer.wait();
+  assert.deepEqual(waits, []);
+  await pacer.wait();
+  assert.deepEqual(waits, [1000]);
+  // The window has rolled past the first three sends by now.
+  now = 1200;
+  await pacer.wait();
+  assert.deepEqual(waits, [1000]);
+});
+
+test("Pacer defaults to 22 requests per 60s and skips waiting below the cap", async () => {
+  let now = 0;
+  const waits = [];
+  const pacer = new filter.Pacer({ now: () => now, sleep: async (ms) => { waits.push(ms); now += ms; } });
+  assert.equal(pacer.rpm, 22);
+  assert.equal(pacer.windowMs, 60000);
+  const none = new filter.Pacer();
+  assert.equal(none.rpm, 22);
+  assert.equal(none.windowMs, 60000);
+  await Promise.all(Array.from({ length: 22 }, () => pacer.wait()));
+  assert.deepEqual(waits, []);
+  await pacer.wait();
+  assert.deepEqual(waits, [60000]);
+  // Sends older than the window are dropped, so only the fresh one remains.
+  assert.deepEqual(pacer.timestamps, [60000]);
 });
 
 test("Responses API retries 429 and 500 but stops on 401", async () => {
@@ -138,6 +199,48 @@ test("judgeBatch doubles output tokens and splits malformed batches", async () =
   let gemmaBody;
   await filter.judgeBatch(["hello"], member, "k", { fetch: async (_url, init) => { gemmaBody = JSON.parse(init.body); return { ok: true, json: async () => ({ output_text: '{"scores":[1]}' }) }; } });
   assert.equal(Object.hasOwn(gemmaBody, "reasoning"), false);
+});
+
+test("classifyTextBatch sends all chunks in parallel without awaiting each other", async () => {
+  const texts = Array.from({ length: 25 }, (_value, index) => "見出しの文章その" + (index + 1));
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const started = [];
+  const batchSizes = [];
+  const results = await filter.classifyTextBatch(texts, { preset: "v14_fast", apiKey: "k", fetch: async (_url, init) => {
+    const body = JSON.parse(init.body);
+    const n = JSON.parse(body.input).length;
+    batchSizes.push(n);
+    started.push(n);
+    inFlight++;
+    maxInFlight = Math.max(maxInFlight, inFlight);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    inFlight--;
+    return { ok: true, json: async () => ({ output_text: JSON.stringify({ scores: Array(n).fill(0) }) }) };
+  } });
+  // 25 texts split into 10 + 10 + 5, each sent for both members -> 6 requests.
+  assert.deepEqual(started.sort((a, b) => a - b), [5, 5, 10, 10, 10, 10]);
+  assert.equal(batchSizes.length, 6);
+  // A serial loop would never have more than two requests in flight at once.
+  assert.ok(maxInFlight > 2, "expected concurrent chunks, saw " + maxInFlight);
+  assert.deepEqual(results, Array(25).fill({ label: 0 }));
+});
+
+test("classifyTextBatch keeps input order and empty-text handling across parallel chunks", async () => {
+  // 25 texts -> 3 chunks (10 + 10 + 5) filling concurrently; the positives live
+  // in different chunks so a mis-ordered merge would show up as a wrong index.
+  const texts = Array.from({ length: 25 }, (_value, index) => (index === 3 || index === 7 ? "" : "並列判定の対象文章" + (index + 1)));
+  const results = await filter.classifyTextBatch(texts, { preset: "v14_fast", apiKey: "k", fetch: async (_url, init) => {
+    const body = JSON.parse(init.body);
+    const batch = JSON.parse(body.input);
+    return { ok: true, json: async () => ({ output_text: JSON.stringify({ scores: batch.map((text) => /の対象文章(13|24)$/.test(text) ? 3 : 0) }) }) };
+  } });
+  assert.equal(results.length, 25);
+  assert.deepEqual(results[3], { label: null, error: "empty text" });
+  assert.deepEqual(results[7], { label: null, error: "empty text" });
+  assert.deepEqual(results[12], { label: 1 });
+  assert.deepEqual(results[23], { label: 1 });
+  assert.deepEqual(results.filter((_value, index) => ![3, 7, 12, 23].includes(index)), Array(21).fill({ label: 0 }));
 });
 
 test("classifyTextBatch applies preset thresholds and fail-open OR semantics", async () => {

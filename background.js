@@ -40,7 +40,7 @@ importScripts("shared.js", "llm-text-filter.js");
     readingImages: true,
     siteBlockerEnabled: true,
     textFilterEnabled: true,
-    textFilterPreset: "v13",
+    textFilterPreset: LLM.DEFAULT_PRESET,
   };
 
   const RULE_KEYS = ["enabled", "globalLevel", "siteOverrides", "siteCustomSettings", "blockedDomains", "siteBlockerEnabled", "mode", "customSettings", "classifierMode"];
@@ -418,7 +418,7 @@ importScripts("shared.js", "llm-text-filter.js");
         if (data.enabled === false || data.textFilterEnabled === false) { sendResponse({ ok: false, reason: "disabled" }); return; }
         if (!apiKey) { sendResponse({ ok: false, reason: "no key" }); return; }
         const preset = LLM.TEXT_FILTER_PRESETS[msg.preset] ? msg.preset :
-          (LLM.TEXT_FILTER_PRESETS[data.textFilterPreset] ? data.textFilterPreset : "v13");
+          (LLM.TEXT_FILTER_PRESETS[data.textFilterPreset] ? data.textFilterPreset : LLM.DEFAULT_PRESET);
         const texts = Array.isArray(msg.texts) ? msg.texts : [];
         const requestApiKeyGeneration = apiKeyGeneration;
         const keys = texts.map((text) => textCacheKey(preset, LLM.sanitizeText(text)));

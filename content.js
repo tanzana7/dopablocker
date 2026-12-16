@@ -1636,7 +1636,7 @@
     for (let i = 0; i < key.length; i++) keyTag = Math.imul(keyTag ^ key.charCodeAt(i), 16777619);
     window.DBTextFilter.configure({
       enabled: settings.enabled !== false && settings.textFilterEnabled !== false && !paused && isTopFrame(),
-      preset: settings.textFilterPreset || "v13",
+      preset: settings.textFilterPreset || window.DBTextFilter.DEFAULT_PRESET,
       hasApiKey: !!key,
       apiKeyTag: keyTag >>> 0,
       url: location.href,

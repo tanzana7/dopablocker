@@ -4,13 +4,15 @@
   const CANDIDATES = "h1,h2,h3,h4,h5,h6,[role='heading'],a,figcaption,[data-testid='tweetText']";
   const CARD = "article,[role='article'],li,ytd-rich-item-renderer,ytd-video-renderer,ytd-compact-video-renderer,ytd-grid-video-renderer,[data-testid='tweet'],[data-testid='cellInnerDiv']";
   const FORBIDDEN = "script,style,noscript,svg,template,iframe,head,input,textarea,select,[contenteditable],nav,footer,[role='navigation'],[role='menubar'],[role='toolbar'],button";
+  // Keep in step with llm-text-filter.js DEFAULT_PRESET; this file loads without it.
+  const DEFAULT_PRESET = "v14_fast";
   let processed = new WeakMap();
   let targetStates = new WeakMap();
   let sourceTexts = new WeakMap();
   const queued = new Set();
   let enabled = false;
   let active = false;
-  let preset = "v13";
+  let preset = DEFAULT_PRESET;
   let hasApiKey = false;
   let apiKeyTag = "";
   let currentUrl = "";
@@ -279,7 +281,7 @@
   function configure(config) {
     config = config || {};
     const nextEnabled = !!config.enabled;
-    const nextPreset = config.preset || "v13";
+    const nextPreset = config.preset || DEFAULT_PRESET;
     const nextKey = !!config.hasApiKey;
     const nextUrl = config.url || (root.location && root.location.href) || "";
     const nextKeyTag = String(config.apiKeyTag || "");
@@ -343,7 +345,7 @@
     };
   }
 
-  const api = { isClassifiableText, resolveHideTarget, configure, observeNodes, getStats, flush };
+  const api = { DEFAULT_PRESET, isClassifiableText, resolveHideTarget, configure, observeNodes, getStats, flush };
   root.DBTextFilter = api;
   if (typeof globalThis !== "undefined") globalThis.DBTextFilter = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;

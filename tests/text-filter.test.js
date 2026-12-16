@@ -301,6 +301,24 @@ test("heading priority keeps the headline when a later card link is scanned", as
   delete globalThis.document; delete globalThis.location; delete globalThis.chrome;
 });
 
+test("configure without a preset falls back to the default v14_fast", async () => {
+  const target = new MockElement("h2", "既定のプリセットで判定する見出しです");
+  const style = { isConnected: true, setAttribute() {}, textContent: "" };
+  const sent = [];
+  globalThis.document = { documentElement: { appendChild() {} }, head: { appendChild() {} }, createElement: () => style, querySelectorAll: () => [target] };
+  globalThis.location = { href: "https://example.test/default-preset" };
+  globalThis.chrome = { runtime: { sendMessage(message, callback) { sent.push(message); callback({ ok: true, results: message.texts.map(() => ({ label: 0 })) }); } } };
+  assert.equal(filter.DEFAULT_PRESET, "v14_fast");
+  filter.configure({ enabled: true, hasApiKey: true, url: location.href });
+  assert.equal(filter.getStats().preset, "v14_fast");
+  await filter.flush();
+  assert.equal(sent[0].preset, "v14_fast");
+  filter.configure({ enabled: true, preset: "v13", hasApiKey: true, url: location.href });
+  assert.equal(filter.getStats().preset, "v13");
+  filter.configure({ enabled: false });
+  delete globalThis.document; delete globalThis.location; delete globalThis.chrome;
+});
+
 test("batch responses hide only positive labels and restore on disable or preset change", async () => {
   const hidden = new Map();
   const candidate = {
