@@ -8,6 +8,7 @@
   const normalizeHost = (h) => (S.normalizeHost ? S.normalizeHost(h) : String(h || "").toLowerCase());
   const normalizeOverrides = (m) => (S.normalizeOverrides ? S.normalizeOverrides(m) : (m || {}));
   const normalizeCustomSettings = (o) => (S.normalizeCustomSettings ? S.normalizeCustomSettings(o) : (o || {}));
+  const normalizeSiteCustomSettings = (m) => (S.normalizeSiteCustomSettings ? S.normalizeSiteCustomSettings(m) : (m || {}));
 
   // Ignore any ?url= parameter: it could be attacker-supplied. Always ask
   // the background for the stored original URL.
@@ -63,16 +64,18 @@
       el.textContent = "元のURLが分からないため、このサイトだけの設定を変更できません。ブラウザの戻るボタンで戻ってください。";
       return;
     }
-    chrome.storage.local.get(["siteOverrides", "mode", "customSettings"], function (data) {
+    chrome.storage.local.get(["siteOverrides", "mode", "customSettings", "siteCustomSettings"], function (data) {
       const mode = data && data.mode === "custom" ? "custom" : "level";
       if (mode === "custom") {
-        // Custom mode ignores site overrides: drop the MAX-level features so
-        // the effective level falls below 3 and the site is no longer blocked.
-        const cs = normalizeCustomSettings ? normalizeCustomSettings(data.customSettings) : (data.customSettings || {});
-        cs.imageRemove = false;
-        cs.videoCanvasBlock = false;
-        cs.webglDisable = false;
-        chrome.storage.local.set({ customSettings: cs }, function () {
+        // Custom mode has no per-site level override: disable only the MAX-level
+        // features for this host, so other sites keep their settings.
+        const siteCustom = normalizeSiteCustomSettings(data.siteCustomSettings);
+        const override = siteCustom[host] || {};
+        override.imageRemove = false;
+        override.videoCanvasBlock = false;
+        override.webglDisable = false;
+        siteCustom[host] = override;
+        chrome.storage.local.set({ siteCustomSettings: siteCustom }, function () {
           finishEscape();
         });
         return;

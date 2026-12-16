@@ -146,6 +146,32 @@
 
   const CUSTOM_FEATURES = ["mono", "favicon", "animStop", "imageFrame", "imageRemove", "mediaMute", "shortsBlock", "videoCanvasBlock", "webglDisable"];
 
+  function mergeCustomSettings(globalObj, siteObj) {
+    const base = normalizeCustomSettings(globalObj);
+    const site = siteObj && typeof siteObj === "object" ? siteObj : {};
+    for (const f of CUSTOM_FEATURES) {
+      if (Object.prototype.hasOwnProperty.call(site, f)) base[f] = !!site[f];
+    }
+    return base;
+  }
+
+  function normalizeSiteCustomSettings(map) {
+    const out = {};
+    if (!map || typeof map !== "object") return out;
+    for (const key of Object.keys(map)) {
+      const host = normalizeHost(key);
+      if (!host) continue;
+      const v = map[key];
+      if (!v || typeof v !== "object") continue;
+      const partial = {};
+      for (const f of CUSTOM_FEATURES) {
+        if (Object.prototype.hasOwnProperty.call(v, f)) partial[f] = !!v[f];
+      }
+      if (Object.keys(partial).length) out[host] = partial;
+    }
+    return out;
+  }
+
   function normalizeCustomSettings(obj) {
     const out = {};
     for (const f of CUSTOM_FEATURES) out[f] = !!(obj && obj[f]);
@@ -175,6 +201,8 @@
     findOverrideForHost,
     hostMatchesDomain,
     normalizeCustomSettings,
+    mergeCustomSettings,
+    normalizeSiteCustomSettings,
     syntheticLevelFromFeatures,
     CUSTOM_FEATURES,
   };

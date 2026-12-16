@@ -13,6 +13,8 @@ importScripts("shared.js");
   const levelForHost = S.levelForHost;
   const hostMatchesDomain = S.hostMatchesDomain;
   const normalizeCustomSettings = S.normalizeCustomSettings || ((o) => (o || {}));
+  const mergeCustomSettings = S.mergeCustomSettings || ((g, s) => Object.assign({}, normalizeCustomSettings(g), s || {}));
+  const normalizeSiteCustomSettings = S.normalizeSiteCustomSettings || ((m) => (m || {}));
   const findOverrideForHost = S.findOverrideForHost || ((o, h) => {
     const k = normalizeHost(h);
     if (o && typeof o[k] === "number") return { key: k, level: clampLevel(o[k], 0) };
@@ -38,8 +40,8 @@ importScripts("shared.js");
     siteBlockerEnabled: true,
   };
 
-  const RULE_KEYS = ["enabled", "globalLevel", "siteOverrides", "blockedDomains", "siteBlockerEnabled", "mode", "customSettings", "classifierMode"];
-  const SETTINGS_KEYS = ["enabled", "globalLevel", "siteOverrides", "blockedDomains", "siteBlockerEnabled", "mode", "customSettings", "classifierMode"];
+  const RULE_KEYS = ["enabled", "globalLevel", "siteOverrides", "siteCustomSettings", "blockedDomains", "siteBlockerEnabled", "mode", "customSettings", "classifierMode"];
+  const SETTINGS_KEYS = ["enabled", "globalLevel", "siteOverrides", "siteCustomSettings", "blockedDomains", "siteBlockerEnabled", "mode", "customSettings", "classifierMode"];
 
   // Model results are cached per host by content.js (modelCap_<host>). The
   // model only lowers the effective level, so the blocker must use the same cap.
@@ -69,6 +71,7 @@ importScripts("shared.js");
       mode: data.mode === "custom" ? "custom" : "level",
       classifierMode: data.classifierMode === "model" ? "model" : "rule",
       customSettings: data.customSettings,
+      siteCustomSettings: normalizeSiteCustomSettings(data.siteCustomSettings),
     };
   }
 
@@ -76,7 +79,10 @@ importScripts("shared.js");
   // level mode uses overrides, and model mode is capped by the model result.
   function effectiveLevelForHost(settings, host, overrides, globalLevel, caps) {
     if (!settings.enabled) return 0;
-    if (settings.mode === "custom") return syntheticLevelFromFeatures(settings.customSettings);
+    if (settings.mode === "custom") {
+      const merged = mergeCustomSettings(settings.customSettings, settings.siteCustomSettings && settings.siteCustomSettings[host]);
+      return syntheticLevelFromFeatures(merged);
+    }
     const base = levelForHost(overrides, host, globalLevel);
     if (settings.classifierMode === "model" && caps) {
       const found = findOverrideForHost(caps, host);
