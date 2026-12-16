@@ -90,6 +90,10 @@
   // Changes that survive a lower level; the popup warns that a reload is needed.
   let maxAppliedLevel = 0;
 
+  function isTopFrame() {
+    try { return window.top === window.self; } catch (e) { return false; }
+  }
+
   function hostname() {
     if (!isTopFrame()) return "";
     return normalizeHost(location.hostname || "");
