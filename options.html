@@ -75,6 +75,7 @@
     <label><input type="radio" name="mode" value="rule" checked /> ルール</label>
     <label><input type="radio" name="mode" value="model" /> モデル（Adaption API）</label>
     <div class="hint" id="modelNote">モデル判定は Adaption API を使います。失敗時はルール判定にフォールバックします。</div>
+    <div class="hint">モデル判定モードでは、現在のページのホスト名・タイトル・画像/動画/Canvasの要素数を Adaption API に送信します。API キー未設定時は送信しません。</div>
   </div>
   <div class="row">
     <label>モデル ID</label>

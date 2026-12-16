@@ -109,7 +109,7 @@
     const apiKey = $("apiKey").value.trim();
     const modelId = $("model").value.trim();
     const stackId = $("stackId").value.trim();
-    await setStorage({
+    const ok = await setStorage({
       classifierMode: mode,
       adaptionApiKey: apiKey,
       adaptionModel: modelId,
@@ -117,7 +117,7 @@
       adaptionStackId: stackId,
       stackId: stackId,
     });
-    $("modelStatus").textContent = "保存しました";
+    $("modelStatus").textContent = ok ? "保存しました" : "保存できませんでした";
     setTimeout(() => { $("modelStatus").textContent = ""; }, 3000);
   });
 

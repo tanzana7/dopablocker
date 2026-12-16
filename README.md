@@ -103,3 +103,10 @@ MAX のとき、記事ページ（Readability で本文を抽出でき、本文�
 ## 診断
 
 DevTools のコンソールで `__dopamineDebug()` を実行すると、hostname、userLevel、classifierLevel、effectiveLevel、mode、overlayInDom、overlayParent、overlayBackdropFilter、rootFilterFallback、mediaElements、再追加回数、placeholders、readingMode、maxAppliedLevel、reasons を返します。
+
+## プロンプト26 での追加事項
+
+- レベル 0 なのにモノクロが出る経路を修正しました。iframe はトップフレームのホスト名を基準にレベルを判定し、ポップアップの診断取得はトップフレーム（frameId: 0）に限定します。
+- Shadow DOM 内の要素は未対応です（MAIN world での `attachShadow` 捕捉は未実装）。
+- モデル判定モードでは、ホスト名・タイトル・画像/動画/Canvas の要素数を Adaption API に送信します。API キー未設定時は送信しません。
+- `localhost` のサイト別上書きに対応しました。

@@ -94,11 +94,17 @@
     return normalizeHost(location.hostname || "");
   }
 
+  let storageLastError = null;
   function storageGet(keys) {
     return new Promise((resolve) => {
       try {
-        chrome.storage.local.get(keys, (res) => resolve(res || {}));
+        chrome.storage.local.get(keys, (res) => {
+          if (chrome.runtime.lastError) { storageLastError = chrome.runtime.lastError.message || String(chrome.runtime.lastError); resolve({}); return; }
+          storageLastError = null;
+          resolve(res || {});
+        });
       } catch (e) {
+        storageLastError = String(e && e.message ? e.message : e);
         resolve({});
       }
     });
@@ -1129,6 +1135,7 @@
       placeholders: createdPlaceholders.size,
       readingMode: readingMode,
       maxAppliedLevel: maxAppliedLevel,
+      storageError: storageLastError,
       reasons: classifierResult.reasons,
     };
   }
@@ -1316,7 +1323,7 @@
       }
       transformedElements.clear();
       imagePlaceholdersRemoved = false;
-      modifiedElements.clear();
+      for (const el of Array.from(modifiedElements)) { if (el && el.isConnected) modifiedElements.delete(el); }
       maxAppliedLevel = newLevel;
     } catch (e) {}
   }
