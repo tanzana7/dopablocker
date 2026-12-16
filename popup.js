@@ -21,8 +21,19 @@
   let currentLevel = 0;
   let host = "";
 
+  // Ask the content script in the active tab to apply settings at once.
+  // The storage listener in content.js also fires, but a direct message makes
+  // the change immediate even if the storage event is missed.
+  async function applyToActiveTab() {
+    const tab = await activeTab();
+    if (!tab || typeof tab.id !== "number") return;
+    try {
+      chrome.tabs.sendMessage(tab.id, { type: "db-apply-settings" }, () => { void chrome.runtime.lastError; });
+    } catch (e) {}
+  }
+
   async function init() {
-    const data = await getStorage(["enabled","globalLevel","siteOverrides","classifierMode","mode","customSettings","readingImages"]);
+    const data = await getStorage(["enabled","globalLevel","siteOverrides","classifierMode","mode","customSettings","readingImages","siteBlockerEnabled"]);
     const enabled = data.enabled !== false;
     $("enabled").checked = enabled;
     currentMode = data.mode === "custom" ? "custom" : "level";
@@ -32,6 +43,7 @@
     const cs = normalizeCustomSettings(data.customSettings);
     document.querySelectorAll("[data-feat]").forEach((cb) => { cb.checked = !!cs[cb.getAttribute("data-feat")]; });
     $("readingImages").checked = (data.readingImages !== false);
+    $("siteBlocker").checked = (data.siteBlockerEnabled !== false);
 
     const tab = await activeTab();
     try { host = normalizeHost(new URL(tab.url).hostname); } catch (e) { host = ""; }
@@ -66,7 +78,7 @@
       return;
     }
     const suffix = currentMode === "custom" ? "（カスタムモード）" : (dataMode() === "model" ? "（モデル推奨を上限として適用）" : "（分類器は表示のみ）");
-    $("siteState").textContent = "有効レベル: " + info.effectiveLevel + " / ユーザー: " + info.userLevel + " / 判定: " + info.classifierLevel;
+    $("siteState").textContent = "有効レベル: " + info.effectiveLevel + " / ユーザー: " + info.userLevel + " / 判定: " + info.classifierLevel + (info.readingMode ? " / リーディング表示" : "");
     $("classifierInfo").textContent = "判定理由: " + ((info.reasons && info.reasons.join(", ")) || "-") + " " + suffix;
   }
 
@@ -78,13 +90,15 @@
       const lvl = parseInt(b.getAttribute("data-level"), 10);
       await setStorage({ globalLevel: clampLevel(lvl, 1) });
       highlightLevel(lvl);
-      setTimeout(refreshDebug, 500);
+      await applyToActiveTab();
+      setTimeout(refreshDebug, 300);
     });
   });
 
   $("enabled").addEventListener("change", async (e) => {
     await setStorage({ enabled: e.target.checked });
-    setTimeout(refreshDebug, 500);
+    await applyToActiveTab();
+    setTimeout(refreshDebug, 300);
   });
 
   $("siteOverride").addEventListener("change", async (e) => {
@@ -96,7 +110,8 @@
     const v = e.target.value;
     if (v === "") delete overrides[host]; else overrides[host] = clampLevel(parseInt(v, 10), 0);
     await setStorage({ siteOverrides: overrides });
-    setTimeout(refreshDebug, 500);
+    await applyToActiveTab();
+    setTimeout(refreshDebug, 300);
   });
 
   $("customModeToggle").addEventListener("change", async (e) => {
@@ -105,27 +120,27 @@
     $("customPanel").style.display = on ? "block" : "none";
     $("modeBadge").textContent = on ? "カスタム" : "レベル";
     currentMode = on ? "custom" : "level";
-    setTimeout(refreshDebug, 500);
+    await applyToActiveTab();
+    setTimeout(refreshDebug, 300);
   });
 
   $("saveCustomBtn").addEventListener("click", async () => {
     const cs = {};
     document.querySelectorAll("[data-feat]").forEach((cb) => { cs[cb.getAttribute("data-feat")] = cb.checked; });
     await setStorage({ customSettings: normalizeCustomSettings(cs) });
-    setTimeout(refreshDebug, 500);
+    await applyToActiveTab();
+    setTimeout(refreshDebug, 300);
   });
 
-  $("readingBtn").addEventListener("click", async () => {
-    const tab = await activeTab();
-    if (!tab || !tab.id) return;
-    chrome.tabs.sendMessage(tab.id, { type: "db-toggle-reading" }, (res) => {
-      const on = res && res.readingMode;
-      $("readingBtn").textContent = on ? "元のページに戻す" : "記事を静かに読む";
-    });
+  $("siteBlocker").addEventListener("change", async (e) => {
+    await setStorage({ siteBlockerEnabled: e.target.checked });
+    await applyToActiveTab();
+    setTimeout(refreshDebug, 300);
   });
 
   $("readingImages").addEventListener("change", async (e) => {
     await setStorage({ readingImages: e.target.checked });
+    await applyToActiveTab();
   });
 
   $("reloadTabBtn").addEventListener("click", () => {

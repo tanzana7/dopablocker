@@ -27,6 +27,10 @@
   let features = { mono:false, favicon:false, animStop:false, imageFrame:false, imageRemove:false, mediaMute:false, shortsBlock:false, videoCanvasBlock:false, webglDisable:false };
   let readingMode = false;
   let readingImages = true;
+  let readingImagesApplied = true;
+  let readingUrl = "";
+  let readingAttemptKey = "";
+  let lastFeatures = { mono:false, favicon:false, animStop:false, imageFrame:false, imageRemove:false, mediaMute:false, shortsBlock:false, videoCanvasBlock:false, webglDisable:false };
 
   let currentLevel = 0;
   let userLevel = 0;
@@ -68,7 +72,14 @@
   const mediaOriginalAutoplay = new WeakMap();
   const mediaOriginalPaused = new WeakMap();
   const faviconOriginals = new Map();
+  // Every element whose processedLevels entry was set. A WeakMap cannot be
+  // iterated, so this Set lets a level/feature drop clear all records.
   const transformedElements = new Set();
+  function markProcessed(el, level) {
+    if (!el) return;
+    processedLevels.set(el, level);
+    transformedElements.add(el);
+  }
 
   let monoReAdds = 0;
   let lastMonoReAddAt = 0;
@@ -168,6 +179,10 @@
         display: none !important;
       }
       html.db-max * { background-image: none !important; }
+      /* Reading view built inside MAX keeps its images visible. */
+      html.db-max #db-reading img, html.db-max #db-reading svg {
+        display: inline-block !important;
+      }
     `;
     (document.head || document.documentElement).appendChild(s);
   }
@@ -225,6 +240,9 @@
     let el = document.getElementById(id);
     if (level < 1) {
       if (el) el.remove();
+      // A deliberate removal is not a self-heal attempt.
+      monoReAdds = 0;
+      lastMonoReAddAt = 0;
       return;
     }
     if (el) return;
@@ -332,16 +350,20 @@
     return processedLevels.get(el) || 0;
   }
 
+  function insideReading(el) {
+    return !!(readingMode && readingContainer && el && readingContainer.contains(el));
+  }
+
   function collectCandidates(root) {
     const sel = selectorFor();
     if (!sel) return [];
     const lvl = currentLevelSynthetic();
     const out = [];
     try {
-      if (root.matches && root.matches(sel) && !isInternal(root) && doneLevel(root) < lvl) out.push(root);
+      if (root.matches && root.matches(sel) && !isInternal(root) && !insideReading(root) && doneLevel(root) < lvl) out.push(root);
       if (root.querySelectorAll) {
         root.querySelectorAll(sel).forEach((el) => {
-          if (!isInternal(el) && doneLevel(el) < lvl) out.push(el);
+          if (!isInternal(el) && !insideReading(el) && doneLevel(el) < lvl) out.push(el);
         });
       }
     } catch (e) {}
@@ -499,7 +521,7 @@
       } else if (level >= 2) {
         // Never insert a second box for the same image (Level 2 -> 3 -> 2).
         if (placeholderOf.get(el)) {
-          processedLevels.set(el, level);
+          markProcessed(el, level);
           return;
         }
         try {
@@ -513,7 +535,7 @@
 
           // Icons: hide, do not add text. A tiny box with a label breaks the layout.
           if (w > 0 && h > 0 && w <= SMALL_IMG_PX && h <= SMALL_IMG_PX) {
-            processedLevels.set(el, level);
+            markProcessed(el, level);
             return;
           }
 
@@ -612,8 +634,8 @@
       }
     }
 
-    transformedElements.add(el);
-    if (level > done) processedLevels.set(el, level);
+    if (level > done) markProcessed(el, level);
+    else transformedElements.add(el);
   }
 
   // ---------- Process pending roots ----------
@@ -886,6 +908,7 @@
       monoReAdds: monoReAdds,
       styleReAdds: styleReAdds,
       placeholders: createdPlaceholders.size,
+      readingMode: readingMode,
       maxAppliedLevel: maxAppliedLevel,
       // Effects are restored on level drop now, so no reload is required.
       needsReload: false,
@@ -962,12 +985,15 @@
         } catch (e) {}
         faviconsDone = false;
         faviconAttempts = 0;
+        monoReAdds = 0;
+        lastMonoReAddAt = 0;
       }
       // Reset processed levels so raising again re-applies.
       for (const el of Array.from(transformedElements)) {
         try { processedLevels.delete(el); } catch (e) {}
       }
       transformedElements.clear();
+      imagePlaceholdersRemoved = false;
       modifiedElements.clear();
       maxAppliedLevel = newLevel;
     } catch (e) {}
@@ -1010,7 +1036,17 @@
     features = f;
   }
 
-  async function applySettings() {
+  async function invalidateClassifierCache() {
+    try {
+      const cacheId = "clsCache_" + cacheKey();
+      await new Promise((resolve) => {
+        try { chrome.storage.session.remove([cacheId], () => resolve()); } catch (e) { resolve(); }
+      });
+    } catch (e) {}
+  }
+
+  async function applySettings(opts) {
+    const fromUser = !!(opts && opts.invalidateClassifier);
     const gen = ++activeApplyGen;
     const data = await storageGet(["enabled", "globalLevel", "siteOverrides", "classifierMode", "blockedDomains", "mode", "customSettings", "readingImages"]);
     if (gen !== activeApplyGen) return;
@@ -1029,6 +1065,8 @@
 
     // Run classifier for display (and model cap in model mode). Only in level mode.
     if (mode === "level" && enabled && baseUserLevel > 0) {
+      // A settings change must not reuse an old cached level.
+      if (fromUser) await invalidateClassifierCache();
       await runClassifier(gen);
       if (gen !== activeApplyGen) return;
     } else {
@@ -1041,10 +1079,7 @@
     if (mode === "level" && enabled && baseUserLevel > 0 && classifierMode === "model" && modelRequestOk) {
       effectiveLevel = Math.min(baseUserLevel, clampLevel(classifierResult.level, 0));
     }
-    // For feature derivation in level mode, use effectiveLevel? 
-    // Features should reflect user intent; model only lowers. Use effectiveLevel for features.
     if (mode === "level") {
-      // temporarily set userLevel to effectiveLevel for deriveFeatures
       userLevel = effectiveLevel;
     } else {
       userLevel = 0;
@@ -1052,7 +1087,42 @@
     deriveFeatures();
     // restore userLevel display to base for debug
     userLevel = baseUserLevel;
-    applyBaseline(currentLevelSynthetic());
+
+    const synth = currentLevelSynthetic();
+    // Reading mode is part of MAX, in level mode only.
+    const maxActive = enabled && mode === "level" && effectiveLevel >= 3;
+
+    if (readingMode) {
+      if (!maxActive || readingUrl !== location.href || readingImagesApplied !== readingImages) {
+        exitReadingMode();
+      }
+    }
+    if (!maxActive) readingAttemptKey = "";
+
+    // Any effect that turns off: restore everything once, then apply again.
+    let featureDecreased = false;
+    for (const k of Object.keys(features)) {
+      if (lastFeatures[k] && !features[k]) { featureDecreased = true; break; }
+    }
+    if (featureDecreased || synth < currentLevel) {
+      restoreTo(0);
+      currentLevel = 0;
+    }
+
+    // MAX on an article page: build the reading view from a clean DOM, then
+    // apply the MAX classes. Non-article pages keep the normal MAX effects.
+    if (maxActive && !readingMode) {
+      const attemptKey = location.href + "\n" + (document.title || "");
+      if (readingAttemptKey !== attemptKey) {
+        readingAttemptKey = attemptKey;
+        restoreTo(0);
+        currentLevel = 0;
+        enterReadingMode(true);
+      }
+    }
+
+    lastFeatures = Object.assign({}, features);
+    applyBaseline(synth);
   }
 
   function setupScrollTracking() {
@@ -1111,15 +1181,24 @@
       setTimeout(() => { try { t.remove(); } catch (e) {} }, 2500);
     } catch (e) {}
   }
-  function enterReadingMode() {
-    if (readingMode) return;
+  function enterReadingMode(silent) {
+    if (readingMode) return true;
     try {
-      if (!document.body) { showReadingToast("記事が見つかりません"); return; }
-      if (typeof Readability === "undefined") { showReadingToast("記事が見つかりません"); return; }
+      if (!document.body) { if (!silent) showReadingToast("記事が見つかりません"); return false; }
+      if (typeof Readability === "undefined") { if (!silent) showReadingToast("記事が見つかりません"); return false; }
       const clone = document.cloneNode(true);
+      // Drop our own injected nodes so Readability sees the clean page.
+      try { clone.querySelectorAll('[data-db-internal="1"]').forEach((n) => { try { n.remove(); } catch (e) {} }); } catch (e) {}
       const reader = new Readability(clone);
       const article = reader.parse();
-      if (!article || !article.content) { showReadingToast("記事が見つかりません"); return; }
+      if (!article || !article.content) { if (!silent) showReadingToast("記事が見つかりません"); return false; }
+      // Non-article pages (video sites, SNS feeds, search results) often give a
+      // tiny or empty parse. Treat only real body text as an article.
+      let plain = "";
+      try {
+        plain = String(article.textContent || String(article.content).replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
+      } catch (e) { plain = ""; }
+      if (plain.length < 200) { if (!silent) showReadingToast("記事が見つかりません"); return false; }
       const container = document.createElement("div");
       container.id = "db-reading";
       container.setAttribute("data-db-internal", "1");
@@ -1148,10 +1227,14 @@
       readingContainer = container;
       document.documentElement.classList.add("db-reading-mode");
       readingMode = true;
+      readingImagesApplied = readingImages;
+      readingUrl = location.href;
       window.scrollTo(0, 0);
+      return true;
     } catch (e) {
       restoreReadingNodes();
-      showReadingToast("記事が見つかりません");
+      if (!silent) showReadingToast("記事が見つかりません");
+      return false;
     }
   }
 
@@ -1172,11 +1255,8 @@
     restoreReadingNodes();
     document.documentElement.classList.remove("db-reading-mode");
     readingMode = false;
+    readingUrl = "";
     try { window.scrollTo(0, readingScrollY); } catch (e) {}
-  }
-  function toggleReadingMode() {
-    if (readingMode) exitReadingMode(); else enterReadingMode();
-    return readingMode;
   }
 
   // ---------- Init ----------
@@ -1239,9 +1319,12 @@
         try { sendResponse({ ok: true, info: getDebugInfo(), url: location.href, readingMode: readingMode }); } catch (e) { sendResponse({ ok: false, error: String(e && e.message ? e.message : e) }); }
         return;
       }
-      if (msg.type === "db-toggle-reading") {
-        try { const r = toggleReadingMode(); sendResponse({ ok: true, readingMode: r }); } catch (e) { sendResponse({ ok: false, error: String(e && e.message ? e.message : e) }); }
-        return;
+      if (msg.type === "db-apply-settings") {
+        applySettings({ invalidateClassifier: true }).then(
+          () => { try { sendResponse({ ok: true, info: getDebugInfo(), readingMode: readingMode }); } catch (e) { sendResponse({ ok: true }); } },
+          (e) => sendResponse({ ok: false, error: String(e && e.message ? e.message : e) })
+        );
+        return true;
       }
       if (msg.type === "db-reading-state") {
         sendResponse({ ok: true, readingMode: readingMode });
@@ -1254,7 +1337,7 @@
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== "local") return;
       if (changes.enabled || changes.globalLevel || changes.siteOverrides || changes.blockedDomains || changes.classifierMode || changes.mode || changes.customSettings || changes.readingImages) {
-        applySettings();
+        applySettings({ invalidateClassifier: true });
       }
     });
   } catch (e) {}

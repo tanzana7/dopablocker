@@ -67,9 +67,14 @@
     <button id="saveCustomBtn" style="margin-top:6px;width:100%;">カスタム設定を保存</button>
   </div>
 
-  <h2>リーディングモード</h2>
-  <button id="readingBtn" style="width:100%;">記事を静かに読む</button>
-  <div class="hint">もう一度押すと元に戻ります。記事でないページでは「記事が見つかりません」と表示します。</div>
+  <h2>サイトブロッカー</h2>
+  <div class="toggle-row">
+    <label><input type="checkbox" id="siteBlocker" checked /> サイトブロッカー</label>
+  </div>
+  <div class="hint">ONのときだけ、ブロック対象ドメインがMAXのときにブロックページへリダイレクトします。OFFでもレベルの効果は効きます。</div>
+
+  <h2>リーディング</h2>
+  <div class="hint">MAXのとき、記事ページは自動でリーディング表示になります。</div>
   <div class="toggle-row" style="margin-top:6px;">
     <label><input type="checkbox" id="readingImages" checked /> 画像を表示</label>
   </div>

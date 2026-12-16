@@ -23,9 +23,10 @@ importScripts("shared.js");
     mode: "level",
     customSettings: {},
     readingImages: true,
+    siteBlockerEnabled: true,
   };
 
-  const RULE_KEYS = ["enabled", "globalLevel", "siteOverrides", "blockedDomains"];
+  const RULE_KEYS = ["enabled", "globalLevel", "siteOverrides", "blockedDomains", "siteBlockerEnabled"];
 
   async function getStorage(keys) {
     return new Promise((resolve) => {
@@ -51,8 +52,9 @@ importScripts("shared.js");
   }
 
   async function rebuildRules() {
-    const data = await getStorage(["enabled", "globalLevel", "siteOverrides", "blockedDomains"]);
+    const data = await getStorage(["enabled", "globalLevel", "siteOverrides", "blockedDomains", "siteBlockerEnabled"]);
     const enabled = data.enabled !== false;
+    const blockerOn = data.siteBlockerEnabled !== false;
     const globalLevel = clampLevel(data.globalLevel, 1);
     // Override keys are normalised here, so "www.youtube.com" and "youtube.com"
     // both match the normalised blocked domain.
@@ -67,7 +69,7 @@ importScripts("shared.js");
 
     const overrideKeys = Object.keys(overrides);
     const addRules = [];
-    if (enabled) {
+    if (enabled && blockerOn) {
       let id = 1;
       for (const domain of blockedDomains) {
         const eff = levelForHost(overrides, domain, globalLevel);
@@ -163,7 +165,58 @@ importScripts("shared.js");
     // Content scripts and the popup touch other keys; only rebuild for ours.
     if (!RULE_KEYS.some((k) => Object.prototype.hasOwnProperty.call(changes, k))) return;
     queueRebuild();
+    if (changes.siteBlockerEnabled) {
+      const on = changes.siteBlockerEnabled.newValue !== false;
+      queueBlockerTabs(on);
+    }
   });
+
+  // Apply the site blocker toggle to tabs that are already open.
+  let blockerChain = Promise.resolve();
+  function queueBlockerTabs(on) {
+    blockerChain = blockerChain.then(() => applyBlockerToTabs(on), () => applyBlockerToTabs(on));
+    return blockerChain;
+  }
+
+  async function applyBlockerToTabs(on) {
+    try {
+      await queueRebuild();
+      const data = await getStorage(["enabled", "globalLevel", "siteOverrides", "blockedDomains", "siteBlockerEnabled"]);
+      const blockedUrl = chrome.runtime.getURL("blocked.html");
+      const tabs = await new Promise((resolve) => {
+        try { chrome.tabs.query({}, (list) => resolve(list || [])); } catch (e) { resolve([]); }
+      });
+      if (!on) {
+        // Send tabs stuck on blocked.html back to their original URL.
+        for (const tab of tabs) {
+          if (!tab || typeof tab.id !== "number" || typeof tab.url !== "string") continue;
+          if (tab.url.indexOf(blockedUrl) !== 0) continue;
+          const res = await sessionGet([blockedKey(tab.id)]);
+          const orig = res[blockedKey(tab.id)];
+          if (!orig) continue;
+          try { chrome.tabs.update(tab.id, { url: orig }, () => { void chrome.runtime.lastError; }); } catch (e) {}
+        }
+        return;
+      }
+      if (data.enabled === false || data.siteBlockerEnabled === false) return;
+      const blockedDomains = normalizeDomains(data.blockedDomains || []);
+      if (!blockedDomains.length) return;
+      const overrides = normalizeOverrides(data.siteOverrides);
+      const globalLevel = clampLevel(data.globalLevel, 1);
+      for (const tab of tabs) {
+        if (!tab || typeof tab.id !== "number" || typeof tab.url !== "string") continue;
+        if (!/^https?:\/\//i.test(tab.url)) continue;
+        if (tab.url.indexOf(blockedUrl) === 0) continue;
+        let host = "";
+        try { host = normalizeHost(new URL(tab.url).hostname); } catch (e) { continue; }
+        if (!host) continue;
+        if (!blockedDomains.some((d) => hostMatchesDomain(host, d))) continue;
+        if (levelForHost(overrides, host, globalLevel) < 3) continue;
+        await sessionSet({ [blockedKey(tab.id)]: tab.url });
+        try { chrome.tabs.update(tab.id, { url: blockedUrl }, () => { void chrome.runtime.lastError; }); } catch (e) {}
+      }
+    } catch (e) {}
+  }
 
   // Store the original URL before the DNR redirect replaces it.
   try {
@@ -173,7 +226,8 @@ importScripts("shared.js");
       try { host = normalizeHost(new URL(details.url).hostname); } catch (e) {}
       if (!host) return;
       if (details.url.indexOf(chrome.runtime.getURL("blocked.html")) === 0) return;
-      getStorage(["enabled", "globalLevel", "siteOverrides", "blockedDomains"]).then((data) => {
+      getStorage(["enabled", "globalLevel", "siteOverrides", "blockedDomains", "siteBlockerEnabled"]).then((data) => {
+        if (data.siteBlockerEnabled === false) return;
         const blockedDomains = normalizeDomains(data.blockedDomains || []);
         // The DNR filter also covers subdomains, so match them here too.
         if (!blockedDomains.some((d) => hostMatchesDomain(host, d))) return;
