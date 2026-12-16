@@ -43,8 +43,8 @@ importScripts("shared.js", "llm-text-filter.js");
     textFilterPreset: LLM.DEFAULT_PRESET,
   };
 
-  const RULE_KEYS = ["enabled", "globalLevel", "siteOverrides", "siteCustomSettings", "blockedDomains", "siteBlockerEnabled", "mode", "customSettings", "classifierMode"];
-  const SETTINGS_KEYS = ["enabled", "globalLevel", "siteOverrides", "siteCustomSettings", "blockedDomains", "siteBlockerEnabled", "mode", "customSettings", "classifierMode"];
+  const RULE_KEYS = ["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "siteCustomSettings", "blockedDomains", "siteBlockerEnabled", "mode", "customSettings", "classifierMode"];
+  const SETTINGS_KEYS = ["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "siteCustomSettings", "blockedDomains", "siteBlockerEnabled", "mode", "customSettings", "classifierMode"];
 
   // Model results are cached per host by content.js (modelCap_<host>). The
   // model only lowers the effective level, so the blocker must use the same cap.
@@ -56,13 +56,27 @@ importScripts("shared.js", "llm-text-filter.js");
   }
   async function readModelCaps() {
     const all = await new Promise((resolve) => {
-      try { chrome.storage.session.get(null, (r) => resolve(r || {})); } catch (e) { resolve({}); }
+      try {
+        chrome.storage.session.get(null, (r) => {
+          if (chrome.runtime.lastError) {
+            try { DBLog.log("error", "", { where: "session.get", message: chrome.runtime.lastError.message }); } catch (e) {}
+            resolve({});
+            return;
+          }
+          resolve(r || {});
+        });
+      } catch (e) {
+        try { DBLog.log("error", "", { where: "session.get", message: String(e && e.message ? e.message : e) }); } catch (e2) {}
+        resolve({});
+      }
     });
     const caps = {};
     const now = Date.now();
     for (const k of Object.keys(all)) {
       if (k.indexOf("modelCap_") !== 0) continue;
-      const host = decodeURIComponent(k.slice("modelCap_".length));
+      let host = "";
+      try { host = decodeURIComponent(k.slice("modelCap_".length)); } catch (e) { continue; }
+      if (!host) continue;
       const v = all[k];
       if (!v || typeof v.level !== "number" || typeof v.at !== "number") continue;
       if (now - v.at > MODEL_CAP_TTL_MS) continue;
@@ -100,7 +114,19 @@ importScripts("shared.js", "llm-text-filter.js");
 
   async function getStorage(keys) {
     return new Promise((resolve) => {
-      chrome.storage.local.get(keys, (res) => resolve(res || {}));
+      try {
+        chrome.storage.local.get(keys, (res) => {
+          if (chrome.runtime.lastError) {
+            try { DBLog.log("error", "", { where: "storage.get", message: chrome.runtime.lastError.message }); } catch (e) {}
+            resolve({});
+            return;
+          }
+          resolve(res || {});
+        });
+      } catch (e) {
+        try { DBLog.log("error", "", { where: "storage.get", message: String(e && e.message ? e.message : e) }); } catch (e2) {}
+        resolve({});
+      }
     });
   }
 
@@ -110,7 +136,15 @@ importScripts("shared.js", "llm-text-filter.js");
     for (const k of Object.keys(DEFAULTS)) {
       if (data[k] === undefined) patch[k] = DEFAULTS[k];
     }
-    if (Object.keys(patch).length) chrome.storage.local.set(patch);
+    if (Object.keys(patch).length) {
+      try {
+        chrome.storage.local.set(patch, () => {
+          if (chrome.runtime.lastError) try { DBLog.log("error", "", { where: "storage.set", message: chrome.runtime.lastError.message }); } catch (e) {}
+        });
+      } catch (e) {
+        try { DBLog.log("error", "", { where: "storage.set", message: String(e && e.message ? e.message : e) }); } catch (e2) {}
+      }
+    }
   }
 
   // One rebuild at a time: the storage listener and the blocked page can both
@@ -127,9 +161,20 @@ importScripts("shared.js", "llm-text-filter.js");
     const enabled = settings.enabled;
     const blockerOn = data.siteBlockerEnabled !== false;
     const globalLevel = clampLevel(data.globalLevel, 0);
-    // Override keys are normalised here, so "www.youtube.com" and "youtube.com"
-    // both match the normalised blocked domain.
-    const overrides = normalizeOverrides(data.siteOverrides);
+    const expiryMap = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
+    const now = Date.now();
+    const rawOverrides = normalizeOverrides(data.siteOverrides);
+    const overrides = {};
+    for (const k of Object.keys(rawOverrides)) {
+      if (expiryMap[k] && now > expiryMap[k]) continue;
+      overrides[k] = rawOverrides[k];
+    }
+    const filteredSiteCustom = {};
+    for (const k of Object.keys(settings.siteCustomSettings || {})) {
+      if (expiryMap[k] && now > expiryMap[k]) continue;
+      filteredSiteCustom[k] = settings.siteCustomSettings[k];
+    }
+    settings.siteCustomSettings = filteredSiteCustom;
     const blockedDomains = normalizeDomains(data.blockedDomains || []);
     const caps = settings.classifierMode === "model" ? await readModelCaps() : null;
     const effLevel = (host) => effectiveLevelForHost(settings, host, overrides, globalLevel, caps);
@@ -140,7 +185,11 @@ importScripts("shared.js", "llm-text-filter.js");
     } catch (e) {}
     const removeIds = existing.map((r) => r.id);
 
-    const overrideKeys = Object.keys(overrides);
+    const candidateKeys = Array.from(new Set([
+      ...Object.keys(overrides),
+      ...Object.keys(settings.siteCustomSettings || {}),
+      ...(caps ? Object.keys(caps) : []),
+    ]));
     const addRules = [];
     const seenTargets = new Set();
     if (enabled && blockerOn) {
@@ -152,7 +201,7 @@ importScripts("shared.js", "llm-text-filter.js");
         if (effLevel(domain) >= 3) {
           targets.push(domain);
         } else {
-          for (const key of overrideKeys) {
+          for (const key of candidateKeys) {
             if (key === domain) continue;
             if (!hostMatchesDomain(key, domain)) continue;
             if (effLevel(key) >= 3) targets.push(key);
@@ -163,7 +212,7 @@ importScripts("shared.js", "llm-text-filter.js");
           seenTargets.add(target);
           // A subdomain with a lower effective level must escape the rule,
           // or the user is sent back to blocked.html in a loop.
-          const excluded = overrideKeys.filter((key) =>
+          const excluded = candidateKeys.filter((key) =>
             key !== target && hostMatchesDomain(key, target) && effLevel(key) < 3
           );
           const condition = {
@@ -193,19 +242,17 @@ importScripts("shared.js", "llm-text-filter.js");
     } catch (e) {
       console.error("DNR update failed", e);
       try { chrome.storage.local.set({ dnrError: String(e && e.message ? e.message : e) }); } catch (e2) {}
+      try { DBLog.log("error", "", { where: "dnr.update", message: String(e && e.message ? e.message : e) }); } catch (e3) {}
     }
   }
 
   // ---------- Original URL of a blocked tab ----------
-  // chrome.storage.session survives a sleeping service worker; a memory Map does not.
-  // Keep an in-memory cache too, so blocked.html can read the URL before the
-  // async session write finishes.
-  const blockedUrlMemory = new Map();
+  // chrome.storage.session is the source of truth. An in-memory cache was
+  // removed because it could disagree with session after a worker restart.
   function blockedKey(tabId) {
     return "blockedUrl_" + tabId;
   }
   function rememberBlockedUrl(tabId, url) {
-    blockedUrlMemory.set(tabId, url);
     sessionSet({ [blockedKey(tabId)]: url });
   }
 
@@ -298,6 +345,15 @@ importScripts("shared.js", "llm-text-filter.js");
     if (Object.prototype.hasOwnProperty.call(changes, "adaptionApiKey")) apiKeyGeneration++;
     // Content scripts and the popup touch other keys; only rebuild for ours.
     if (!RULE_KEYS.some((k) => Object.prototype.hasOwnProperty.call(changes, k))) return;
+    try {
+      const tracked = ["globalLevel", "siteOverrides", "mode", "customSettings", "siteBlockerEnabled", "classifierMode"];
+      const changed = tracked.filter((k) => Object.prototype.hasOwnProperty.call(changes, k));
+      if (changed.length) {
+        const details = {};
+        for (const k of changed) details[k] = changes[k].newValue;
+        DBLog.log("settings_change", "", details);
+      }
+    } catch (e) {}
     queueBlockerTabs();
   });
 
@@ -311,71 +367,82 @@ importScripts("shared.js", "llm-text-filter.js");
     return blockerChain;
   }
 
+  let reconcileGen = 0;
   async function reconcileBlockerTabs() {
+    const myGen = ++reconcileGen;
     try {
       await queueRebuild();
+      if (myGen !== reconcileGen) return;
       const data = await getStorage(SETTINGS_KEYS);
+      if (myGen !== reconcileGen) return;
       const settings = settingsOf(data);
+      const expiryMap = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
+      const now = Date.now();
+      const rawOverrides = normalizeOverrides(data.siteOverrides);
+      const overrides = {};
+      for (const k of Object.keys(rawOverrides)) {
+        if (expiryMap[k] && now > expiryMap[k]) continue;
+        overrides[k] = rawOverrides[k];
+      }
+      const filteredSiteCustom = {};
+      for (const k of Object.keys(settings.siteCustomSettings || {})) {
+        if (expiryMap[k] && now > expiryMap[k]) continue;
+        filteredSiteCustom[k] = settings.siteCustomSettings[k];
+      }
+      settings.siteCustomSettings = filteredSiteCustom;
       const active = settings.enabled && data.siteBlockerEnabled !== false;
       const blockedUrl = chrome.runtime.getURL("blocked.html");
       const blockedDomains = normalizeDomains(data.blockedDomains || []);
-      const overrides = normalizeOverrides(data.siteOverrides);
       const globalLevel = clampLevel(data.globalLevel, 0);
       const caps = settings.classifierMode === "model" ? await readModelCaps() : null;
+      if (myGen !== reconcileGen) return;
       const shouldBlock = (host) => {
         if (!active || !host) return false;
         if (!blockedDomains.some((d) => hostMatchesDomain(host, d))) return false;
         return effectiveLevelForHost(settings, host, overrides, globalLevel, caps) >= 3;
-      };
-      const data0 = await getStorage(SETTINGS_KEYS);
-      const settings0 = settingsOf(data0);
-      const active0 = settings0.enabled && data0.siteBlockerEnabled !== false;
-      const blockedDomains0 = normalizeDomains(data0.blockedDomains || []);
-      const overrides0 = normalizeOverrides(data0.siteOverrides);
-      const globalLevel0 = clampLevel(data0.globalLevel, 0);
-      const caps0 = settings0.classifierMode === "model" ? await readModelCaps() : null;
-      const shouldBlock0 = (host) => {
-        if (!active0 || !host) return false;
-        if (!blockedDomains0.some((d) => hostMatchesDomain(host, d))) return false;
-        return effectiveLevelForHost(settings0, host, overrides0, globalLevel0, caps0) >= 3;
       };
 
       const tabs = await new Promise((resolve) => {
         try { chrome.tabs.query({}, (list) => resolve(list || [])); } catch (e) { resolve([]); }
       });
       for (const tab of tabs) {
+        if (myGen !== reconcileGen) return;
         if (!tab || typeof tab.id !== "number") continue;
-        let currentUrl = tab.url;
-        try {
-          const t = await new Promise((resolve) => { try { chrome.tabs.get(tab.id, (r) => resolve(r || null)); } catch (e) { resolve(null); } });
-          if (t && typeof t.url === "string") currentUrl = t.url;
-        } catch (e) {}
+        // tabs.get failure: skip this tab.
+        let tabInfo = null;
+        try { tabInfo = await new Promise((resolve) => { try { chrome.tabs.get(tab.id, (r) => resolve(r || null)); } catch (e) { resolve(null); } }); } catch (e) { tabInfo = null; }
+        if (!tabInfo) continue;
+        let currentUrl = (typeof tabInfo.url === "string") ? tabInfo.url : tab.url;
         if (typeof currentUrl !== "string") continue;
 
         if (currentUrl.indexOf(blockedUrl) === 0) {
-          let orig = blockedUrlMemory.get(tab.id);
-          if (!orig) {
-            const res = await sessionGet([blockedKey(tab.id)]);
-            orig = res[blockedKey(tab.id)];
-            if (orig) blockedUrlMemory.set(tab.id, orig);
-          }
+          const res = await sessionGet([blockedKey(tab.id)]);
+          if (myGen !== reconcileGen) return;
+          const orig = res[blockedKey(tab.id)];
           if (!orig) continue;
           let host = "";
-          try { host = normalizeHost(new URL(orig).hostname); } catch (e) {}
-          if (shouldBlock0(host)) continue;
+          try { host = normalizeHost(new URL(orig).hostname); } catch (e) { continue; }
+          if (shouldBlock(host)) continue;
+          // Re-check URL immediately before updating.
+          let latest = null;
+          try { latest = await new Promise((resolve) => { try { chrome.tabs.get(tab.id, (r) => resolve(r || null)); } catch (e) { resolve(null); } }); } catch (e) { latest = null; }
+          if (!latest || latest.url !== currentUrl) continue;
           await sessionRemove([blockedKey(tab.id)]);
-          blockedUrlMemory.delete(tab.id);
           try { chrome.tabs.update(tab.id, { url: orig }, () => { void chrome.runtime.lastError; }); } catch (e) {}
-        } else if (active0 && new RegExp('^https?://').test(currentUrl)) {
+        } else if (active && new RegExp('^https?://').test(currentUrl)) {
           let host = "";
           try { host = normalizeHost(new URL(currentUrl).hostname); } catch (e) { continue; }
-          if (!shouldBlock0(host)) continue;
+          if (!shouldBlock(host)) continue;
+          let latest = null;
+          try { latest = await new Promise((resolve) => { try { chrome.tabs.get(tab.id, (r) => resolve(r || null)); } catch (e) { resolve(null); } }); } catch (e) { latest = null; }
+          if (!latest || latest.url !== currentUrl) continue;
           await sessionSet({ [blockedKey(tab.id)]: currentUrl });
-          blockedUrlMemory.set(tab.id, currentUrl);
           try { chrome.tabs.update(tab.id, { url: blockedUrl }, () => { void chrome.runtime.lastError; }); } catch (e) {}
         }
       }
-    } catch (e) {}
+    } catch (e) {
+      try { DBLog.log("error", "", { where: "reconcileBlockerTabs", message: String(e && e.message ? e.message : e) }); } catch (e2) {}
+    }
   }
 
   // Store the original URL before the DNR redirect replaces it.
@@ -392,8 +459,15 @@ importScripts("shared.js", "llm-text-filter.js");
         const blockedDomains = normalizeDomains(data.blockedDomains || []);
         // The DNR filter also covers subdomains, so match them here too.
         if (!blockedDomains.some((d) => hostMatchesDomain(host, d))) return;
+        const expiryMap = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
+        const now = Date.now();
+        const rawOverrides = normalizeOverrides(data.siteOverrides);
+        const overrides = {};
+        for (const k of Object.keys(rawOverrides)) {
+          if (expiryMap[k] && now > expiryMap[k]) continue;
+          overrides[k] = rawOverrides[k];
+        }
         const globalLevel = clampLevel(data.globalLevel, 0);
-        const overrides = normalizeOverrides(data.siteOverrides);
         const caps = settings.classifierMode === "model" ? await readModelCaps() : null;
         if (effectiveLevelForHost(settings, host, overrides, globalLevel, caps) < 3) return;
         rememberBlockedUrl(details.tabId, details.url);
@@ -402,7 +476,6 @@ importScripts("shared.js", "llm-text-filter.js");
   } catch (e) {}
 
   chrome.tabs.onRemoved.addListener((tabId) => {
-    blockedUrlMemory.delete(tabId);
     sessionRemove([blockedKey(tabId)]);
   });
 
@@ -507,10 +580,11 @@ importScripts("shared.js", "llm-text-filter.js");
     // Model classification runs here so page CSP/CORS do not affect it.
     if (msg.type === "classifyPage") {
       (async () => {
+        const classifyStartedAt = Date.now();
         try {
           const d = await getStorage(["enabled", "classifierMode", "adaptionApiKey", "adaptionModel", "adaptionStackId", "stackId", "model"]);
           const key = d.adaptionApiKey;
-          if (!key) { sendResponse({ ok: false, reason: "no key" }); return; }
+          if (!key) { try { DBLog.log("model_classify", normalizeHost((() => { try { return new URL(msg.url || "").hostname; } catch (e) { return ""; } })()), { ok: false, reason: "no key", durationMs: Date.now() - classifyStartedAt }); } catch (e) {} sendResponse({ ok: false, reason: "no key" }); return; }
           let model = "gemma-4-31b-it";
           const stackId = d.adaptionStackId || d.stackId;
           const modelInput = d.adaptionModel || d.model;
@@ -527,10 +601,10 @@ importScripts("shared.js", "llm-text-filter.js");
           try { host = normalizeHost(new URL(msg.url || "").hostname); } catch (e) {}
           const prompt = "ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {\"level\": number, \"reasons\": string[]}\n" +
             "hostname: " + host + "\n" +
-            "title: " + String(msg.title || "").slice(0, 200) + "\n" +
-            "images: " + (((msg.counts && msg.counts.images) || 0)) + "\n" +
-            "videos: " + (((msg.counts && msg.counts.videos) || 0)) + "\n" +
-            "canvases: " + (((msg.counts && msg.counts.canvases) || 0));
+            "title: " + JSON.stringify(String(msg.title || "").slice(0, 200)) + "\n" +
+            "images: " + Number((msg.counts && msg.counts.images) || 0) + "\n" +
+            "videos: " + Number((msg.counts && msg.counts.videos) || 0) + "\n" +
+            "canvases: " + Number((msg.counts && msg.counts.canvases) || 0);
 
           if (d.enabled === false || d.classifierMode !== "model") { sendResponse({ ok: false, reason: "disabled" }); return; }
           const apiResult = await LLM.callResponsesApi(key, { model, input: prompt, max_output_tokens: 200, temperature: 0 }, {
@@ -540,6 +614,7 @@ importScripts("shared.js", "llm-text-filter.js");
           const res = apiResult.response;
           if (apiResult.requestFailed) { sendResponse({ ok: false, reason: String(apiResult.error && apiResult.error.message || "request failed") }); return; }
           if (!res.ok) {
+            try { DBLog.log("model_classify", host, { ok: false, reason: "http " + res.status, durationMs: Date.now() - classifyStartedAt }); } catch (e) {}
             sendResponse({ ok: false, reason: "http " + res.status });
             return;
           }
@@ -561,12 +636,15 @@ importScripts("shared.js", "llm-text-filter.js");
             if (/^\s*[0-3]\s*$/.test(raw)) level = parseInt(raw.trim(), 10);
           }
           if (!isFinite(level)) {
+            try { DBLog.log("model_classify", host, { ok: false, reason: "no level in response", durationMs: Date.now() - classifyStartedAt }); } catch (e) {}
             sendResponse({ ok: false, reason: "no level in response" });
             return;
           }
           level = clampLevel(level, 0);
+          try { DBLog.log("model_classify", host, { ok: true, level: level, durationMs: Date.now() - classifyStartedAt }); } catch (e) {}
           sendResponse({ ok: true, level: level, reason: String(text).slice(0, 200) });
         } catch (e) {
+          try { DBLog.log("model_classify", normalizeHost((() => { try { return new URL(msg.url || "").hostname; } catch (err) { return ""; } })()), { ok: false, reason: String(e && e.message ? e.message : e), durationMs: Date.now() - classifyStartedAt }); } catch (e2) {}
           sendResponse({ ok: false, reason: String(e && e.message ? e.message : e) });
         }
       })();
@@ -579,14 +657,12 @@ importScripts("shared.js", "llm-text-filter.js");
         sendResponse({ url: null });
         return true;
       }
-      if (blockedUrlMemory.has(tabId)) {
-        sendResponse({ url: blockedUrlMemory.get(tabId) });
-        return true;
-      }
-      sessionGet([blockedKey(tabId)]).then((res) => {
-        const u = res[blockedKey(tabId)] || null;
-        if (u) blockedUrlMemory.set(tabId, u);
-        sendResponse({ url: u });
+      chrome.storage.session.get([blockedKey(tabId)], (res) => {
+        if (chrome.runtime.lastError) {
+          sendResponse({ url: null, error: chrome.runtime.lastError.message || String(chrome.runtime.lastError) });
+          return;
+        }
+        sendResponse({ url: (res && res[blockedKey(tabId)]) || null });
       });
       return true;
     }

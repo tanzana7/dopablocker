@@ -64,8 +64,15 @@
       el.textContent = "元のURLが分からないため、このサイトだけの設定を変更できません。ブラウザの戻るボタンで戻ってください。";
       return;
     }
-    chrome.storage.local.get(["siteOverrides", "mode", "customSettings", "siteCustomSettings"], function (data) {
+    chrome.storage.local.get(["siteOverrides", "mode", "customSettings", "siteCustomSettings", "escapeOverrides"], function (data) {
+      if (chrome.runtime.lastError) {
+        el.textContent = "保存できませんでした: " + (chrome.runtime.lastError.message || chrome.runtime.lastError);
+        return;
+      }
       const mode = data && data.mode === "custom" ? "custom" : "level";
+      const expiresAt = Date.now() + 24 * 60 * 60 * 1000;
+      const escapeOverrides = (data && data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : {};
+      escapeOverrides[host] = { expiresAt: expiresAt };
       if (mode === "custom") {
         // Custom mode has no per-site level override: disable only the MAX-level
         // features for this host, so other sites keep their settings.
@@ -75,14 +82,22 @@
         override.videoCanvasBlock = false;
         override.webglDisable = false;
         siteCustom[host] = override;
-        chrome.storage.local.set({ siteCustomSettings: siteCustom }, function () {
+        chrome.storage.local.set({ siteCustomSettings: siteCustom, escapeOverrides: escapeOverrides }, function () {
+          if (chrome.runtime.lastError) {
+            el.textContent = "保存できませんでした: " + (chrome.runtime.lastError.message || chrome.runtime.lastError);
+            return;
+          }
           finishEscape();
         });
         return;
       }
       const overrides = normalizeOverrides(data && data.siteOverrides);
       overrides[host] = 2;
-      chrome.storage.local.set({ siteOverrides: overrides }, function () {
+      chrome.storage.local.set({ siteOverrides: overrides, escapeOverrides: escapeOverrides }, function () {
+        if (chrome.runtime.lastError) {
+          el.textContent = "保存できませんでした: " + (chrome.runtime.lastError.message || chrome.runtime.lastError);
+          return;
+        }
         finishEscape();
       });
     });

@@ -8,6 +8,7 @@
   const normalizeOverrides = (m) => (S.normalizeOverrides ? S.normalizeOverrides(m) : (m || {}));
   const levelForHost = (o, h, g) => (S.levelForHost ? S.levelForHost(o, h, g) : g);
   const normalizeCustomSettings = (o) => (S.normalizeCustomSettings ? S.normalizeCustomSettings(o) : (o || {}));
+  const normalizeSiteCustomSettings = (m) => (S.normalizeSiteCustomSettings ? S.normalizeSiteCustomSettings(m) : (m || {}));
 
   function getStorage(keys) { return new Promise((resolve) => chrome.storage.local.get(keys, (r) => resolve(r || {}))); }
   function setStorage(obj) { return new Promise((resolve) => { try { chrome.storage.local.set(obj, () => { if (chrome.runtime.lastError) { resolve(false); return; } resolve(true); }); } catch (e) { resolve(false); } }); }
@@ -21,6 +22,7 @@
   let currentClassifierMode = "rule";
   let currentLevel = 0;
   let host = "";
+  let debugPollId = null;
 
   // Ask the content script in the active tab to apply settings at once.
   // The storage listener in content.js also fires, but a direct message makes
@@ -62,13 +64,36 @@
     renderTextFilterStatus(data.adaptionApiKey, null);
 
     const tab = await activeTab();
-    try { host = normalizeHost(new URL(tab.url).hostname); } catch (e) { host = ""; }
+    let tabUrl = "";
+    try { tabUrl = tab && tab.url ? tab.url : ""; } catch (e) { tabUrl = ""; }
+    const isHttp = /^https?:\/\//i.test(tabUrl);
+    try { host = normalizeHost(new URL(tabUrl).hostname); } catch (e) { host = ""; }
     $("siteHost").textContent = host || "(不明なページ)";
 
     const overrides = normalizeOverrides(data.siteOverrides);
     const ov = overrides[host];
-    $("siteOverride").value = (typeof ov === "number") ? String(ov) : "";
+    const sel = $("siteOverride");
+    if (sel) {
+      sel.disabled = !isHttp;
+      sel.value = (typeof ov === "number") ? String(ov) : "";
+    }
     renderOverrideHint(overrides, clampLevel(data.globalLevel, 0));
+    if (!isHttp) {
+      const h = $("overrideHint");
+      if (h) h.textContent = "http(s) ページでのみ上書きできます。";
+    }
+
+    // Block target badge
+    const badge = $("blockBadge");
+    if (badge) {
+      const blockedDomains = (S.normalizeDomains ? S.normalizeDomains(data.blockedDomains || []) : (data.blockedDomains || []));
+      const isBlocked = host && blockedDomains.some((d) => (S.hostMatchesDomain ? S.hostMatchesDomain(host, d) : host === d));
+      badge.textContent = isBlocked ? "ブロック対象" : "";
+      badge.style.display = isBlocked ? "inline-block" : "none";
+    }
+
+    // Override residual warning
+    updateOverrideResidual(data, host);
 
     // global level buttons active state
     const gl = clampLevel(data.globalLevel, 0);
@@ -94,6 +119,24 @@
       return;
     }
     hint.textContent = "グローバル設定（レベル " + globalLevel + "）に従います。";
+  }
+
+  function updateOverrideResidual(data, currentHost) {
+    const el = $("overrideResidual");
+    const btn = $("clearOverrideResidualBtn");
+    if (!el || !btn) return;
+    const escapeOverrides = (data && data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : {};
+    const now = Date.now();
+    const entry = escapeOverrides[currentHost];
+    const activeEscape = !!(entry && (!entry.expiresAt || now <= entry.expiresAt));
+    if (activeEscape) {
+      el.style.display = "block";
+      el.textContent = "このサイトはブロック脱出設定が残っています。期限後に元のレベルへ戻ります。";
+      btn.style.display = "inline-block";
+    } else {
+      el.style.display = "none";
+      btn.style.display = "none";
+    }
   }
 
   function highlightLevel(level) {
@@ -164,7 +207,9 @@
   });
 
   $("enabled").addEventListener("change", async (e) => {
-    await setStorage({ enabled: e.target.checked });
+    const prev = !e.target.checked;
+    const ok = await setStorage({ enabled: e.target.checked });
+    if (!ok) { e.target.checked = prev; const h = $("levelHint"); if (h) h.textContent = "保存できませんでした。"; return; }
     await applyToActiveTab();
     setTimeout(refreshDebug, 300);
   });
@@ -175,19 +220,45 @@
     if (!host) return;
     const data = await getStorage(["siteOverrides", "globalLevel"]);
     const overrides = normalizeOverrides(data.siteOverrides);
+    const previousValue = (typeof ov === "number") ? String(ov) : "";
     const v = e.target.value;
     if (v === "") delete overrides[host]; else overrides[host] = clampLevel(parseInt(v, 10), 0);
         const ok = await setStorage({ siteOverrides: overrides });
-    if (!ok) { const h = $("overrideHint"); if (h) h.textContent = "保存できませんでした。"; return; }
+    if (!ok) { e.target.value = previousValue; const h = $("overrideHint"); if (h) h.textContent = "保存できませんでした。"; return; }
     renderOverrideHint(overrides, clampLevel(data.globalLevel, 0));
     await applyToActiveTab();
     setTimeout(refreshDebug, 300);
   });
 
+  const clearResidualBtn = $("clearOverrideResidualBtn");
+  if (clearResidualBtn) {
+    clearResidualBtn.addEventListener("click", async () => {
+      const tab = await activeTab();
+      try { host = normalizeHost(new URL(tab.url).hostname); } catch (e2) {}
+      if (!host) return;
+      const data = await getStorage(["siteOverrides", "siteCustomSettings", "escapeOverrides"]);
+      const overrides = normalizeOverrides(data.siteOverrides);
+      delete overrides[host];
+      const siteCustom = normalizeSiteCustomSettings ? normalizeSiteCustomSettings(data.siteCustomSettings) : (data.siteCustomSettings || {});
+      delete siteCustom[host];
+      const escapeOverrides = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : {};
+      delete escapeOverrides[host];
+      const ok = await setStorage({ siteOverrides: overrides, siteCustomSettings: siteCustom, escapeOverrides: escapeOverrides });
+      if (!ok) { const h = $("overrideHint"); if (h) h.textContent = "保存できませんでした。"; return; }
+      $("overrideResidual").style.display = "none";
+      clearResidualBtn.style.display = "none";
+      const sel = $("siteOverride");
+      if (sel) sel.value = "";
+      await applyToActiveTab();
+      setTimeout(refreshDebug, 300);
+    });
+  }
+
   $("customModeToggle").addEventListener("change", async (e) => {
     const on = e.target.checked;
+    const prev = !on;
     const okMode = await setStorage({ mode: on ? "custom" : "level" });
-    if (!okMode) { $("levelHint").textContent = "保存できませんでした。"; return; }
+    if (!okMode) { e.target.checked = prev; $("levelHint").textContent = "保存できませんでした。"; return; }
     $("customPanel").style.display = on ? "block" : "none";
     const toggleData = on ? await getStorage(["customSettings"]) : {};
     const toggleSynth = on ? (S.syntheticLevelFromFeatures ? S.syntheticLevelFromFeatures(normalizeCustomSettings(toggleData.customSettings)) : 0) : 0;
@@ -202,7 +273,13 @@
     const cs = {};
     document.querySelectorAll("[data-feat]").forEach((cb) => { cs[cb.getAttribute("data-feat")] = cb.checked; });
     const okSave = await setStorage({ customSettings: normalizeCustomSettings(cs) });
-    if (!okSave) { $("levelHint").textContent = "保存できませんでした。"; return; }
+    if (!okSave) {
+      const d = await getStorage(["customSettings"]);
+      const prevCs = normalizeCustomSettings(d.customSettings);
+      document.querySelectorAll("[data-feat]").forEach((cb) => { cb.checked = !!prevCs[cb.getAttribute("data-feat")]; });
+      $("levelHint").textContent = "保存できませんでした。";
+      return;
+    }
     if (currentMode === "custom") {
       const saveSynth = S.syntheticLevelFromFeatures ? S.syntheticLevelFromFeatures(normalizeCustomSettings(cs)) : 0;
       $("modeBadge").textContent = "カスタム（実効レベル " + saveSynth + "）";
@@ -213,13 +290,17 @@
   });
 
   $("siteBlocker").addEventListener("change", async (e) => {
-    await setStorage({ siteBlockerEnabled: e.target.checked });
+    const prev = !e.target.checked;
+    const ok = await setStorage({ siteBlockerEnabled: e.target.checked });
+    if (!ok) { e.target.checked = prev; $("levelHint").textContent = "保存できませんでした。"; return; }
     await applyToActiveTab();
     setTimeout(refreshDebug, 300);
   });
 
   $("readingImages").addEventListener("change", async (e) => {
-    await setStorage({ readingImages: e.target.checked });
+    const prev = !e.target.checked;
+    const ok = await setStorage({ readingImages: e.target.checked });
+    if (!ok) { e.target.checked = prev; return; }
     await applyToActiveTab();
   });
 
@@ -238,6 +319,8 @@
     });
   });
   $("optionsBtn").addEventListener("click", () => { chrome.runtime.openOptionsPage(); });
+
+  try { window.addEventListener("beforeunload", () => { if (debugPollId) clearInterval(debugPollId); }); } catch (e) {}
 
   init();
 })();

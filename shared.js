@@ -199,6 +199,26 @@
     return v;
   }
 
+  function logEvent(type, host, details) {
+    try {
+      if (!chrome || !chrome.storage || !chrome.storage.local) return;
+      const entry = {
+        t: new Date().toISOString(),
+        type: String(type || ""),
+        host: normalizeHost(host),
+        details: (details && typeof details === "object" && !Array.isArray(details)) ? details : (details === undefined ? {} : { value: details }),
+      };
+      chrome.storage.local.get(["dbLogs"], (res) => {
+        try {
+          const list = (res && Array.isArray(res.dbLogs)) ? res.dbLogs : [];
+          list.push(entry);
+          const trimmed = list.length > 500 ? list.slice(list.length - 500) : list;
+          chrome.storage.local.set({ dbLogs: trimmed }, () => { void (chrome.runtime && chrome.runtime.lastError); });
+        } catch (e) {}
+      });
+    } catch (e) {}
+  }
+
   const api = {
     MAX_LEVEL,
     clampLevel,
@@ -217,8 +237,12 @@
     findSiteCustomSettingsForHost,
     syntheticLevelFromFeatures,
     CUSTOM_FEATURES,
+    log: logEvent,
   };
 
   root.DBShared = api;
   if (typeof globalThis !== "undefined") globalThis.DBShared = api;
+  const logApi = { log: logEvent, key: "dbLogs", max: 500 };
+  root.DBLog = logApi;
+  if (typeof globalThis !== "undefined") globalThis.DBLog = logApi;
 })(typeof self !== "undefined" ? self : this);

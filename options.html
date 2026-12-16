@@ -19,6 +19,7 @@
 </head>
 <body>
   <h1>設定</h1>
+  <div id="currentState" class="hint" style="margin-bottom:12px;"></div>
 
   <h2>全体設定</h2>
   <div class="row">
@@ -41,6 +42,7 @@
     <div id="overrideList" class="list"></div>
     <button id="clearOverridesBtn" style="margin-top:6px;">すべてのサイト別設定を削除</button>
     <div class="hint" style="margin-top:8px;">サイト別カスタム設定（blocked脱出で作成されたものを含む）</div>
+    <div class="hint">保存ボタンを押すまでチェックは反映されません。</div>
     <div id="siteCustomList" class="list"></div>
     <button id="clearSiteCustomBtn" style="margin-top:6px;">すべてのサイト別カスタム設定を削除</button>
   </div>
@@ -105,6 +107,18 @@
   <div class="row">
     <button id="saveModel">保存</button>
     <span id="modelStatus"></span>
+  </div>
+
+  <h2>ログ</h2>
+  <div class="row">
+    <div class="hint">端末内のみ保存（最大500件）。直近100件を新しい順に表示します。APIキーやページ本文は記録しません。</div>
+    <div id="logList" class="list" style="max-height:320px;"></div>
+    <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;">
+      <button id="copyLogsBtn">コピー</button>
+      <button id="clearLogsBtn">クリア</button>
+      <button id="downloadLogsBtn">JSONダウンロード</button>
+    </div>
+    <span id="logStatus" class="hint"></span>
   </div>
 
   <script src="shared.js"></script>
