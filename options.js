@@ -6,6 +6,7 @@
   const clampLevel = (v, fb) => (S.clampLevel ? S.clampLevel(v, fb) : fb);
   const normalizeHost = (h) => (S.normalizeHost ? S.normalizeHost(h) : String(h || "").toLowerCase());
   const normalizeOverrides = (m) => (S.normalizeOverrides ? S.normalizeOverrides(m) : (m || {}));
+  const normalizeSiteCustomSettings = (m) => (S.normalizeSiteCustomSettings ? S.normalizeSiteCustomSettings(m) : (m || {}));
   const normalizeCustomSettings = (o) => (S.normalizeCustomSettings ? S.normalizeCustomSettings(o) : (o || {}));
   const CUSTOM_FEATURES = S.CUSTOM_FEATURES || [];
 
@@ -23,9 +24,22 @@
     });
   }
 
+  function updateCurrentState(data) {
+    const el = $("currentState");
+    if (!el) return;
+    const enabled = data && data.enabled !== false;
+    const blocker = data && data.siteBlockerEnabled !== false;
+    const appMode = (data && data.mode === "custom") ? "カスタム" : "レベル";
+    el.textContent = "現在: " + (enabled ? "有効" : "無効") + " / モード: " + appMode + " / サイトブロッカー: " + (blocker ? "ON" : "OFF");
+  }
+
   async function renderOverrides() {
-    const data = await getStorage(["siteOverrides"]);
-    const overrides = normalizeOverrides(data.siteOverrides);
+    const data = await getStorage(["siteOverrides", "siteOverrideExpiry"]);
+    const expiry = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
+    const now = Date.now();
+    const raw = normalizeOverrides(data.siteOverrides);
+    const overrides = {};
+    for (const k of Object.keys(raw)) { if (expiry[k] && now > expiry[k]) continue; overrides[k] = raw[k]; }
     const list = $("overrideList");
     list.innerHTML = "";
     const keys = Object.keys(overrides).sort();
@@ -40,7 +54,8 @@
         const fresh = await getStorage(["siteOverrides"]);
         const ov = normalizeOverrides(fresh.siteOverrides);
         delete ov[k];
-        await setStorage({ siteOverrides: ov });
+        const ok = await setStorage({ siteOverrides: ov });
+        if (!ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
         renderOverrides();
       });
       div.appendChild(span);
@@ -49,9 +64,31 @@
     });
   }
 
+  async function renderLogs() {
+    const data = await getStorage(["dbLogs"]);
+    const list = Array.isArray(data.dbLogs) ? data.dbLogs : [];
+    const el = $("logList");
+    if (!el) return;
+    el.innerHTML = "";
+    const recent = list.slice(-100).reverse();
+    if (!recent.length) { el.textContent = "（ログはありません）"; return; }
+    recent.forEach((e) => {
+      const div = document.createElement("div");
+      div.style.cssText = "white-space:pre-wrap;border-bottom:1px solid #eee;padding:4px 0;font-size:11px;";
+      let detail = "";
+      try { detail = JSON.stringify(e.details || {}); } catch (err) { detail = String(e.details || ""); }
+      div.textContent = (e.t || "") + " [" + (e.type || "") + "] " + (e.host || "") + " " + detail;
+      el.appendChild(div);
+    });
+  }
+
   async function renderSiteCustomSettings() {
-    const data = await getStorage(["siteCustomSettings"]);
-    const map = normalizeSiteCustomSettings ? normalizeSiteCustomSettings(data.siteCustomSettings) : (data.siteCustomSettings || {});
+    const data = await getStorage(["siteCustomSettings", "siteOverrideExpiry"]);
+    const expiry = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
+    const now = Date.now();
+    const raw = normalizeSiteCustomSettings ? normalizeSiteCustomSettings(data.siteCustomSettings) : (data.siteCustomSettings || {});
+    const map = {};
+    for (const k of Object.keys(raw)) { if (expiry[k] && now > expiry[k]) continue; map[k] = raw[k]; }
     const list = $("siteCustomList");
     if (!list) return;
     list.innerHTML = "";
@@ -67,7 +104,8 @@
         const fresh = await getStorage(["siteCustomSettings"]);
         const m = normalizeSiteCustomSettings ? normalizeSiteCustomSettings(fresh.siteCustomSettings) : (fresh.siteCustomSettings || {});
         delete m[k];
-        await setStorage({ siteCustomSettings: m });
+        const ok = await setStorage({ siteCustomSettings: m });
+        if (!ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
         renderSiteCustomSettings();
       });
       div.appendChild(span);
@@ -77,7 +115,7 @@
   }
 
   async function init() {
-    const data = await getStorage(["enabled","globalLevel","blockedDomains","classifierMode","adaptionApiKey","adaptionModel","adaptionStackId","customSettings","mode"]);
+    const data = await getStorage(["enabled","globalLevel","blockedDomains","classifierMode","adaptionApiKey","adaptionModel","adaptionStackId","model","stackId","customSettings","mode","siteBlockerEnabled","mode"]);
     $("enabled").checked = data.enabled !== false;
     $("globalLevel").value = String(clampLevel(data.globalLevel, 0));
     const domains = data.blockedDomains || [];
@@ -85,12 +123,14 @@
     const mode = data.classifierMode || "rule";
     document.querySelectorAll('input[name="mode"]').forEach((r) => { r.checked = (r.value === mode); });
     $("apiKey").value = data.adaptionApiKey || "";
-    $("model").value = data.adaptionModel || "";
-    $("stackId").value = data.adaptionStackId || "";
+    $("model").value = data.adaptionModel || data.model || "";
+    $("stackId").value = data.adaptionStackId || data.stackId || "";
+    updateCurrentState(data);
     const cs = normalizeCustomSettings(data.customSettings);
     document.querySelectorAll("[data-feat]").forEach((cb) => { cb.checked = !!cs[cb.getAttribute("data-feat")]; });
     renderOverrides();
     renderSiteCustomSettings();
+    renderLogs();
   }
 
   // global level / enabled save on change
@@ -107,7 +147,8 @@
     const lines = $("domains").value.split("\n");
     const res = await normalizeDomains(lines);
     if (!res.ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
-    await setStorage({ blockedDomains: res.valid });
+    const okDomains = await setStorage({ blockedDomains: res.valid });
+    if (!okDomains) { $("domainStatus").textContent = "保存できませんでした。"; return; }
     $("domains").value = res.valid.join("\n");
     let msg = "保存しました";
     if (res.invalid.length) msg += "（無効な行を除外: " + res.invalid.join(", ") + "）";
@@ -125,16 +166,49 @@
     renderSiteCustomSettings();
   });
 
+  const copyLogsBtn = $("copyLogsBtn");
+  if (copyLogsBtn) copyLogsBtn.addEventListener("click", async () => {
+    const data = await getStorage(["dbLogs"]);
+    const text = JSON.stringify(Array.isArray(data.dbLogs) ? data.dbLogs : [], null, 2);
+    try {
+      await navigator.clipboard.writeText(text);
+      $("logStatus").textContent = "コピーしました";
+    } catch (e) {
+      $("logStatus").textContent = "コピーできませんでした";
+    }
+    setTimeout(() => { const s = $("logStatus"); if (s) s.textContent = ""; }, 3000);
+  });
+  const clearLogsBtn = $("clearLogsBtn");
+  if (clearLogsBtn) clearLogsBtn.addEventListener("click", async () => {
+    await setStorage({ dbLogs: [] });
+    renderLogs();
+  });
+  const downloadLogsBtn = $("downloadLogsBtn");
+  if (downloadLogsBtn) downloadLogsBtn.addEventListener("click", async () => {
+    const data = await getStorage(["dbLogs"]);
+    const blob = new Blob([JSON.stringify(Array.isArray(data.dbLogs) ? data.dbLogs : [], null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "dopamine-blocker-logs.json";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  });
+
   $("saveCustom").addEventListener("click", async () => {
     const cs = {};
     document.querySelectorAll("[data-feat]").forEach((cb) => { cs[cb.getAttribute("data-feat")] = cb.checked; });
     const ok = await setStorage({ customSettings: normalizeCustomSettings(cs), mode: "custom" });
     $("customStatus").textContent = ok ? "保存しました（カスタムモードを有効にしました）" : "保存できませんでした";
+    if (!ok) return;
     setTimeout(() => { $("customStatus").textContent = ""; }, 3000);
   });
   $("disableCustom").addEventListener("click", async () => {
     const ok = await setStorage({ mode: "level" });
     $("customStatus").textContent = ok ? "カスタムモードをオフにしました" : "保存できませんでした";
+    if (!ok) return;
     setTimeout(() => { $("customStatus").textContent = ""; }, 3000);
   });
 
@@ -148,13 +222,20 @@
       classifierMode: mode,
       adaptionApiKey: apiKey,
       adaptionModel: modelId,
-      model: modelId,
       adaptionStackId: stackId,
-      stackId: stackId,
     });
+    if (ok) {
+      try { chrome.storage.local.remove(["model", "stackId"], () => { void chrome.runtime.lastError; }); } catch (e) {}
+    }
     $("modelStatus").textContent = ok ? "保存しました" : "保存できませんでした";
     setTimeout(() => { $("modelStatus").textContent = ""; }, 3000);
   });
+
+  try {
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === "local" && changes.dbLogs) renderLogs();
+    });
+  } catch (e) {}
 
   init();
 })();

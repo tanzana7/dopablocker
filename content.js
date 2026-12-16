@@ -13,6 +13,16 @@
   const normalizeCustomSettings = (o) => (S.normalizeCustomSettings ? S.normalizeCustomSettings(o) : (o || {}));
   const normalizeSiteCustomSettings = (m) => (S.normalizeSiteCustomSettings ? S.normalizeSiteCustomSettings(m) : (m || {}));
   const mergeCustomSettings = (g, s) => (S.mergeCustomSettings ? S.mergeCustomSettings(g, s) : (Object.assign({}, normalizeCustomSettings(g), s || {})));
+  const DBLog = (self.DBLog && typeof self.DBLog.log === "function") ? self.DBLog : { log: function () {} };
+  function logEvent(type, host, details) { try { DBLog.log(type, host, details); } catch (e) {} }
+  function logReading(action, reason, extra) {
+    try {
+      const d = { action: String(action || "") };
+      if (reason) d.reason = String(reason);
+      if (extra && typeof extra === "object") Object.assign(d, extra);
+      logEvent("reading", hostname(), d);
+    } catch (e) {}
+  }
 
   const CHUNK_SIZE = 120;
   const THROTTLE_MS = 120;
@@ -41,6 +51,7 @@
   let userLevel = 0;
   let appliedEffectiveLevel = 0;
   let lastSettingsSignature = "";
+  let lastAppliedUrl = "";
   let classifierResult = { level: 0, reasons: ["not run"] };
   let modelRequestOk = false;
   let activeApplyGen = 0;
@@ -119,12 +130,13 @@
     return new Promise((resolve) => {
       try {
         chrome.storage.local.get(keys, (res) => {
-          if (chrome.runtime.lastError) { storageLastError = chrome.runtime.lastError.message || String(chrome.runtime.lastError); resolve({}); return; }
+          if (chrome.runtime.lastError) { storageLastError = chrome.runtime.lastError.message || String(chrome.runtime.lastError); logEvent("error", hostname(), { where: "storage.get", message: storageLastError }); resolve({}); return; }
           storageLastError = null;
           resolve(res || {});
         });
       } catch (e) {
         storageLastError = String(e && e.message ? e.message : e);
+        logEvent("error", hostname(), { where: "storage.get", message: storageLastError });
         resolve({});
       }
     });
@@ -203,13 +215,19 @@
         color: #888;
       }
       html.db-max img, html.db-max svg,
-      html.db-max [class*="icon"], html.db-max i[class*="fa"] {
+      html.db-max [class~="icon"], html.db-max i[class~="fa"],
+      html.db-max [class*=" icon "], html.db-max [class*="icon-"] {
         display: none !important;
       }
-      /* Keep controls usable: do not hide icons inside buttons/links. */
-      html.db-max button img, html.db-max button svg,
-      html.db-max a img, html.db-max a svg,
-      html.db-max [role="button"] img, html.db-max [role="button"] svg {
+      /* Keep controls usable: restore icons and descendants inside interactive elements. */
+      html.db-max button img, html.db-max button svg, html.db-max button i,
+      html.db-max button [class~="icon"], html.db-max button [class*="icon-"],
+      html.db-max a img, html.db-max a svg, html.db-max a i,
+      html.db-max a [class~="icon"], html.db-max a [class*="icon-"],
+      html.db-max [role="button"] img, html.db-max [role="button"] svg,
+      html.db-max [role="button"] i, html.db-max [role="button"] [class~="icon"],
+      html.db-max [role="button"] [class*="icon-"],
+      html.db-max input, html.db-max select, html.db-max textarea {
         display: inline !important;
       }
       /* Limit background-image removal to non-control elements. */
@@ -265,9 +283,11 @@
         faviconOriginals.set(link, { snapshot: snapshot, originalHref: currentHref });
       }
     }
+    const wasBlank = (function () { try { return link.getAttribute("href") === BLANK_FAVICON; } catch (e) { return false; } })();
     try {
-      if (link.getAttribute("href") !== BLANK_FAVICON) link.href = BLANK_FAVICON;
+      if (!wasBlank) link.href = BLANK_FAVICON;
     } catch (e) {}
+    if (!wasBlank) logEvent("favicon", hostname(), { action: "blank" });
   }
 
   // Runs on every pass while the favicon feature is on: a SPA can swap the
@@ -284,6 +304,7 @@
         l.href = BLANK_FAVICON;
         (document.head || document.documentElement).appendChild(l);
         insertedFaviconLink = l;
+        logEvent("favicon", hostname(), { action: "blank", inserted: true });
       }
     } catch (e) {}
   }
@@ -346,9 +367,35 @@
   // a wrapper of it) is user playback. Everything else is stopped.
   const GESTURE_WINDOW_MS = 1500;
   const GESTURE_ANCESTOR_DEPTH = 3;
+  const PLAYBACK_KEYS = new Set([" ", "Spacebar", "k", "K", "Enter", "MediaPlayPause", "ArrowRight", "ArrowLeft", "j", "J", "l", "L", "f", "F", "m", "M"]);
   let gestureTarget = null;
   let gestureAt = 0;
   let lastKeydownAt = 0;
+  let playbackKeyTarget = null;
+  let playbackKeyAt = 0;
+
+  function isPlaybackKey(e) {
+    const key = (e && (e.key || e.code)) || "";
+    return PLAYBACK_KEYS.has(String(key));
+  }
+
+  function nearMedia(media, node) {
+    if (!media || !node || node.nodeType !== 1) return false;
+    try {
+      const tag = (node.tagName || "").toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select") return false;
+      if (node.isContentEditable) return false;
+      if (node === media) return true;
+      if (media.contains(node)) return true;
+      let n = media.parentElement;
+      for (let i = 0; n && i < GESTURE_ANCESTOR_DEPTH; i++, n = n.parentElement) {
+        const nt = (n.tagName || "").toLowerCase();
+        if (nt === "body" || nt === "html") break;
+        if (n.contains(node)) return true;
+      }
+    } catch (e) {}
+    return false;
+  }
 
   function markGesture(e) {
     const t = e && e.target;
@@ -357,10 +404,15 @@
     // Ignore input fields: typing there must not allow autoplay.
     if (tag === "input" || tag === "textarea" || tag === "select") return;
     if (t.isContentEditable) return;
+    const type = e && e.type;
+    if (type === "keydown" && !isPlaybackKey(e)) return;
+    if (type === "keydown") {
+      playbackKeyTarget = t;
+      playbackKeyAt = Date.now();
+      lastKeydownAt = Date.now();
+    }
     gestureTarget = t;
     gestureAt = Date.now();
-    const type = e && e.type;
-    if (type === "keydown") lastKeydownAt = Date.now();
   }
 
   function setupMediaInteraction() {
@@ -374,22 +426,17 @@
   // the page background or a key press on <body> allowed autoplay. Now the walk
   // starts at the media and stops after a few levels.
   function isUserPlayback(media) {
-    if (Date.now() - lastKeydownAt < GESTURE_WINDOW_MS) return true;
-    if (!gestureTarget || !gestureAt) return false;
-    if (Date.now() - gestureAt > GESTURE_WINDOW_MS) return false;
-    try {
-      const tag = (gestureTarget.tagName || "").toLowerCase();
-      if (tag === "input" || tag === "textarea" || tag === "select") return false;
-      if (gestureTarget.isContentEditable) return false;
-      if (gestureTarget === media) return true;
-      if (media.contains(gestureTarget)) return true;
-      let node = media.parentElement;
-      for (let i = 0; node && i < GESTURE_ANCESTOR_DEPTH; i++, node = node.parentElement) {
-        const ntag = (node.tagName || "").toLowerCase();
-        if (ntag === "body" || ntag === "html") break;
-        if (node.contains(gestureTarget)) return true;
-      }
-    } catch (e) {}
+    // Click / pointer gesture on the player or its controls.
+    if (gestureTarget && gestureAt && Date.now() - gestureAt <= GESTURE_WINDOW_MS) {
+      if (nearMedia(media, gestureTarget)) return true;
+    }
+    // Playback key, limited to player focus / nearby controls.
+    if (playbackKeyTarget && playbackKeyAt && Date.now() - playbackKeyAt <= GESTURE_WINDOW_MS) {
+      if (nearMedia(media, playbackKeyTarget)) return true;
+      try {
+        if (nearMedia(media, document.activeElement)) return true;
+      } catch (e) {}
+    }
     return false;
   }
 
@@ -581,6 +628,8 @@
   }
 
   // The Set holds strong references. Drop boxes that a SPA threw away.
+  // When a placeholder disappears, forget that we processed its owner so it
+  // gets queued again instead of staying frozen in its hidden state.
   function prunePlaceholders() {
     for (const ph of Array.from(createdPlaceholders)) {
       if (ph.isConnected) continue;
@@ -588,6 +637,12 @@
       createdPlaceholders.delete(ph);
       placeholderOwner.delete(ph);
       if (owner && placeholderOf.get(owner) === ph) placeholderOf.delete(owner);
+      if (owner) {
+        try { processedLevels.delete(owner); } catch (e) {}
+        if (owner.isConnected) {
+          try { pendingRoots.add(owner.parentNode || owner); } catch (e) {}
+        }
+      }
       // If the site removed our placeholder but the owner is still hidden,
       // restore its style so it does not stay invisible.
       if (owner && owner.isConnected && originalStyle.has(owner) && !features.imageFrame && !features.imageRemove && !features.videoCanvasBlock) {
@@ -599,27 +654,12 @@
   function pruneAll() {
     try {
       // Keep restore info (hiddenBy*, mutedElements, modifiedElements,
-      // transformedElements, mediaOriginal*) for disconnected elements until
-      // they reconnect. Only drop pending roots and placeholders here.
+      // transformedElements, mediaOriginal*, faviconOriginals) for disconnected
+      // elements until they reconnect. Only drop pending roots here.
       for (const el of Array.from(pendingRoots)) {
         if (!el || !el.isConnected) pendingRoots.delete(el);
       }
-      for (const ph of Array.from(createdPlaceholders)) {
-        if (!ph || !ph.isConnected) {
-          createdPlaceholders.delete(ph);
-          placeholderOwner.delete(ph);
-        }
-      }
-      for (const [link, entry] of Array.from(faviconOriginals)) {
-        if (!link || !link.isConnected) faviconOriginals.delete(link);
-      }
       if (insertedFaviconLink && !insertedFaviconLink.isConnected) insertedFaviconLink = null;
-      for (const el of Array.from(transformedElements)) {
-        if (!el || !el.isConnected) transformedElements.delete(el);
-      }
-      for (const el of Array.from(modifiedElements)) {
-        if (!el || !el.isConnected) modifiedElements.delete(el);
-      }
     } catch (e) {}
   }
 
@@ -657,7 +697,13 @@
   // ---------- Transform one element ----------
   const lastPlaceholderKey = new WeakMap();
   function placeholderKey(el) {
-    try { return (el.getAttribute("src") || "") + "\n" + (el.getAttribute("alt") || "") + "\n" + (el.getAttribute("aria-label") || ""); } catch (e) { return ""; }
+    try {
+      const w = el.getAttribute("width") || "";
+      const h = el.getAttribute("height") || "";
+      let heading = "";
+      try { heading = labelFromAncestors(el) || ""; } catch (e) {}
+      return (el.getAttribute("src") || "") + "\n" + (el.getAttribute("alt") || "") + "\n" + (el.getAttribute("aria-label") || "") + "\n" + w + "x" + h + "\n" + heading;
+    } catch (e) { return ""; }
   }
   function updatePlaceholder(el) {
     const ph = placeholderOf.get(el);
@@ -841,6 +887,8 @@
       return;
     }
     try {
+      restoreDisconnected();
+      prunePlaceholders();
       ensureStyle();
       applyClasses();
 
@@ -1015,7 +1063,7 @@
   // ---------- Classifier ----------
   const classifierInflight = new Map();
   function cacheKey() {
-    try { return hostname() + "\u0000" + (document.title || ""); } catch (e) { return hostname(); }
+    try { return location.href + "\u0000" + hostname() + "\u0000" + (document.title || ""); } catch (e) { return hostname(); }
   }
   async function sessionGet(keys) {
     return new Promise((resolve) => {
@@ -1034,6 +1082,7 @@
   }
   async function runClassifier(gen) {
     const myGen = (typeof gen === "number") ? gen : activeApplyGen;
+    const startedAt = Date.now();
     try {
       const counts = {
         images: document.querySelectorAll("img").length,
@@ -1050,7 +1099,9 @@
           if (myGen !== activeApplyGen) return;
           classifierResult = { level: c.level, reasons: ["cached model result"] };
           modelRequestOk = true;
-          try { await sessionSet({ ["modelCap_" + hostname()]: { level: c.level, at: c.at } }); } catch (e) {}
+          if (myGen !== activeApplyGen) return;
+          try { await sessionSet({ ["modelCap_" + encodeURIComponent(hostname())]: { level: c.level, at: c.at } }); } catch (e) {}
+          logEvent("model_classify", hostname(), { ok: true, cached: true, level: c.level, durationMs: Date.now() - startedAt });
           return;
         }
         // Dedup concurrent requests for the same key.
@@ -1075,24 +1126,30 @@
           p.finally(() => classifierInflight.delete(key));
         }
         const r = await classifierInflight.get(key);
-        if (r && r.ok) {
+                  if (r && r.ok) {
           if (myGen !== activeApplyGen) return;
           const lvl = clampLevel(r.level, 0);
           classifierResult = { level: lvl, reasons: [r.reason || "model"] };
           modelRequestOk = true;
+          logEvent("model_classify", hostname(), { ok: true, cached: false, level: lvl, durationMs: Date.now() - startedAt });
           // Cache only on success. Also keep a per-host cap so the site
           // blocker can match the effective (capped) level.
             try {
+            if (myGen !== activeApplyGen) return;
             const at = Date.now();
             const cacheKeyStorage = "clsCache_" + encodeURIComponent(key);
             await sessionSet({ [cacheKeyStorage]: { level: lvl, at: at } });
-            await sessionSet({ ["modelCap_" + hostname()]: { level: lvl, at: at } });
+            if (myGen !== activeApplyGen) return;
+            await sessionSet({ ["modelCap_" + encodeURIComponent(hostname())]: { level: lvl, at: at } });
           } catch (e) {}
+
           try { chrome.runtime.sendMessage({ type: "rebuildRules" }, () => { void chrome.runtime.lastError; }); } catch (e) {}
           return;
         }
         // Failure (including no key): fall back to rule judgment, do not cache.
         modelRequestOk = false;
+        try { await sessionRemove(["modelCap_" + encodeURIComponent(hostname())]); } catch (e) {}
+        logEvent("model_classify", hostname(), { ok: false, reason: (r && r.reason) || "failed", durationMs: Date.now() - startedAt });
         const ctx = { url: location.href, hostname: hostname(), counts, blockedDomains };
         const cls = (window.DopamineClassifier && window.DopamineClassifier.getClassifier)
           ? window.DopamineClassifier.getClassifier("rule")
@@ -1126,6 +1183,8 @@
       if (myGen !== activeApplyGen) return;
       classifierResult = { level: 0, reasons: ["classifier error: " + (e && e.message ? e.message : e)] };
       modelRequestOk = false;
+      try { sessionRemove(["modelCap_" + encodeURIComponent(hostname())]); } catch (e2) {}
+      logEvent("model_classify", hostname(), { ok: false, reason: String(e && e.message ? e.message : e), durationMs: Date.now() - startedAt });
     }
   }
 
@@ -1215,6 +1274,7 @@
           document.querySelectorAll('link[data-db-internal="1"][rel*="icon"]').forEach((el) => { try { el.remove(); } catch (e) {} });
         } catch (e) {}
         faviconOriginals.clear();
+        logEvent("favicon", hostname(), { action: "restore" });
         // Append new links after a short delay so the browser re-fetches.
         setTimeout(() => {
           try {
@@ -1299,10 +1359,19 @@
   function restoreTo(newLevel) {
     try {
       if (newLevel < 3) {
+        const remainingHidden4 = new Set();
         for (const el of Array.from(hiddenByLevel4)) {
-          if (el && el.isConnected) restoreStyle(el);
+          if (!el || !el.isConnected) continue;
+          if (features.imageFrame && (el.tagName || "").toUpperCase() === "IMG") {
+            // MAX -> 2: keep the image hidden, but regenerate its text placeholder.
+            try { processedLevels.delete(el); } catch (e) {}
+            try { pendingRoots.add(el.parentNode || el); } catch (e) {}
+            remainingHidden4.add(el);
+          } else {
+            restoreStyle(el);
+          }
         }
-        hiddenByLevel4.clear();
+        hiddenByLevel4 = remainingHidden4;
         for (const ph of Array.from(createdPlaceholders)) {
           const owner = placeholderOwner.get(ph);
           if (owner && (owner.tagName === "VIDEO" || owner.tagName === "CANVAS")) {
@@ -1311,6 +1380,7 @@
           }
         }
         hiddenByLevel3.clear();
+        imagePlaceholdersRemoved = false;
       }
       if (newLevel < 2) {
         for (const ph of Array.from(createdPlaceholders)) {
@@ -1378,6 +1448,7 @@
           document.querySelectorAll('link[data-db-internal="1"][rel*="icon"]').forEach((n) => { try { n.remove(); } catch (e) {} });
         } catch (e) {}
         faviconOriginals.clear();
+        logEvent("favicon", hostname(), { action: "restore" });
         // Append new links after a short delay so the browser re-fetches.
         setTimeout(() => {
           try {
@@ -1458,11 +1529,12 @@
     try {
       const key = cacheKey();
       const host = hostname();
-      await sessionRemove(["clsCache_" + encodeURIComponent(key), "modelCap_" + host]);
+      await sessionRemove(["clsCache_" + encodeURIComponent(key), "modelCap_" + encodeURIComponent(host)]);
     } catch (e) {}
   }
 
-  function applyEffectiveLevel(baseUserLevel, effectiveLevel, gen, immediate) {
+  function applyEffectiveLevel(baseUserLevel, effectiveLevel, gen, immediate, reason) {
+    const previousApplied = appliedEffectiveLevel;
     userLevel = baseUserLevel;
     const oldFeatures = Object.assign({}, lastFeatures);
     deriveFeatures(effectiveLevel);
@@ -1522,9 +1594,10 @@
         const ok = enterReadingMode(true);
         if (!ok) {
           readingAttemptKey = "";
+          const retryUrl = location.href;
           setTimeout(() => {
             try {
-              if (gen === activeApplyGen && enabled && mode === "level" && (levelForHost(siteOverrides, hostname(), globalLevel) >= 3)) {
+              if (gen === activeApplyGen && enabled && mode === "level" && appliedEffectiveLevel >= 3 && location.href === retryUrl) {
                 const k2 = location.href + "\n" + (readingImages ? "1" : "0");
                 if (readingAttemptKey !== k2 && !readingMode) {
                   readingAttemptKey = k2;
@@ -1545,6 +1618,10 @@
 
     lastFeatures = Object.assign({}, features);
     applyBaseline(synth, immediate);
+    if (effectiveLevel !== previousApplied) {
+      logEvent("level_change", hostname(), { from: previousApplied, to: effectiveLevel, reason: reason || "auto" });
+    }
+    logEvent("apply", hostname(), { userLevel: baseUserLevel, effectiveLevel: effectiveLevel, features: Object.assign({}, features), mode: mode });
     appliedEffectiveLevel = effectiveLevel;
   }
 
@@ -1553,22 +1630,38 @@
     if (!isTopFrame()) return;
     const fromUser = !!(opts && (opts.fromUser || opts.invalidateClassifier));
     const immediate = !!(opts && (opts.immediate || opts.fromUser));
-    const data = await storageGet(["enabled", "globalLevel", "siteOverrides", "classifierMode", "blockedDomains", "mode", "customSettings", "siteCustomSettings", "readingImages", "adaptionApiKey", "adaptionModel", "adaptionStackId"]);
+    const data = await storageGet(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "classifierMode", "blockedDomains", "mode", "customSettings", "siteCustomSettings", "readingImages", "adaptionApiKey", "adaptionModel", "adaptionStackId", "model", "stackId"]);
     // Dedupe identical consecutive applies (e.g. storage event + direct message).
     // Judge before advancing the generation counter. Include URL/title/API key so
     // SPA navigations, title changes and API key changes re-run the classifier.
-    const sig = JSON.stringify([data.enabled, data.globalLevel, data.siteOverrides, data.classifierMode, data.blockedDomains, data.mode, data.customSettings, data.siteCustomSettings, data.readingImages, data.adaptionApiKey, data.adaptionModel, data.adaptionStackId, location.href, document.title]);
+    const sig = JSON.stringify([data.enabled, data.globalLevel, data.siteOverrides, data.siteOverrideExpiry, data.classifierMode, data.blockedDomains, data.mode, data.customSettings, data.siteCustomSettings, data.readingImages, data.adaptionApiKey, data.adaptionModel, data.adaptionStackId, data.model, data.stackId, location.href, document.title]);
     const bypassDedupe = !!(opts && (opts.fromUser || opts.immediate || opts.invalidateClassifier));
     if (!bypassDedupe && sig === lastSettingsSignature) return;
     const gen = ++activeApplyGen;
     enabled = data.enabled !== false;
     globalLevel = clampLevel(data.globalLevel, 0);
-    siteOverrides = normalizeOverrides(data.siteOverrides);
+    const expiryMap = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
+    const nowTs = Date.now();
+    const filteredOverrides = {};
+    const rawOverrides = normalizeOverrides(data.siteOverrides);
+    for (const k of Object.keys(rawOverrides)) {
+      const exp = expiryMap[k];
+      if (exp && nowTs > exp) continue;
+      filteredOverrides[k] = rawOverrides[k];
+    }
+    siteOverrides = filteredOverrides;
     classifierMode = data.classifierMode || "rule";
     blockedDomains = data.blockedDomains || [];
     mode = data.mode === "custom" ? "custom" : "level";
     customSettings = normalizeCustomSettings(data.customSettings);
-    siteCustomSettings = normalizeSiteCustomSettings(data.siteCustomSettings);
+    const rawSiteCustom = normalizeSiteCustomSettings(data.siteCustomSettings);
+    const filteredSiteCustom = {};
+    for (const k of Object.keys(rawSiteCustom)) {
+      const exp = expiryMap[k];
+      if (exp && nowTs > exp) continue;
+      filteredSiteCustom[k] = rawSiteCustom[k];
+    }
+    siteCustomSettings = filteredSiteCustom;
     readingImages = data.readingImages !== false;
 
     // A parent-domain override applies to subdomains, like the blocked list.
@@ -1587,20 +1680,35 @@
     // Apply the user level at once. The model result only lowers it later, so
     // the page is never left unprotected while the request is in flight.
     // On SPA re-classification, do not jump up to the user level: keep the
-    // previous effective level until the classifier finishes.
+    // previous effective level until the classifier finishes. Explicit user
+    // changes always apply the requested level immediately.
     let initialEffective = baseUserLevel;
-    if (wantsClassifier && appliedEffectiveLevel > 0 && baseUserLevel > appliedEffectiveLevel) {
+    if (!fromUser && wantsClassifier && appliedEffectiveLevel > 0 && baseUserLevel > appliedEffectiveLevel) {
       initialEffective = appliedEffectiveLevel;
     }
-    applyEffectiveLevel(baseUserLevel, initialEffective, gen, immediate);
+    const urlChanged = !!lastAppliedUrl && lastAppliedUrl !== location.href;
+    if (urlChanged) {
+      try { await sessionRemove(["modelCap_" + encodeURIComponent(hostname())]); } catch (e) {}
+    }
+    const initialReason = fromUser ? "user" : "auto";
+    applyEffectiveLevel(baseUserLevel, initialEffective, gen, immediate, initialReason);
     lastSettingsSignature = sig;
 
     if (wantsClassifier) {
       (async () => {
+        let modelTimer = null;
         try {
           // A settings change must not reuse an old cached level.
           if (fromUser) await invalidateClassifierCache();
+          // Do not leave the user level waiting forever for the model.
+          modelTimer = setTimeout(() => {
+            if (gen !== activeApplyGen || !enabled || mode !== "level") return;
+            if (baseUserLevel > appliedEffectiveLevel) {
+              applyEffectiveLevel(baseUserLevel, baseUserLevel, gen, false, "model timeout");
+            }
+          }, 3000);
           await runClassifier(gen);
+          if (modelTimer) { clearTimeout(modelTimer); modelTimer = null; }
           if (gen !== activeApplyGen) return;
           if (mode !== "level" || !enabled) return;
           let effective = baseUserLevel;
@@ -1609,11 +1717,14 @@
           }
           if (gen !== activeApplyGen) return;
           if (effective !== appliedEffectiveLevel) {
-            applyEffectiveLevel(baseUserLevel, effective, gen);
+            const reason = (classifierMode === "model" && modelRequestOk) ? "model" : "fallback";
+            applyEffectiveLevel(baseUserLevel, effective, gen, false, reason);
           }
         } catch (e) {}
+        finally { if (modelTimer) clearTimeout(modelTimer); }
       })();
     }
+    lastAppliedUrl = location.href;
   }
 
   function applySettings(opts) {
@@ -1681,27 +1792,27 @@
   function enterReadingMode(silent) {
     if (readingMode) return true;
     try {
-      if (!document.body) { if (!silent) showReadingToast("記事が見つかりません"); return false; }
-      if (typeof Readability === "undefined") { if (!silent) showReadingToast("記事が見つかりません"); return false; }
+      if (!document.body) { if (!silent) showReadingToast("記事が見つかりません"); logReading("fail", "no body"); return false; }
+      if (typeof Readability === "undefined") { if (!silent) showReadingToast("記事が見つかりません"); logReading("fail", "readability missing"); return false; }
       // Reject non-article pages before cloning/parsing, so YouTube feeds do
       // not freeze the tab.
       try {
         const url = location.href || "";
-        if (/youtube\.com\/(watch|shorts|embed)|youtu\.be\//i.test(url)) { if (!silent) showReadingToast("記事が見つかりません"); return false; }
+        if (/youtube\.com\/(watch|shorts|embed|live|clip)|youtu\.be\//i.test(url)) { if (!silent) showReadingToast("記事が見つかりません"); logReading("fail", "youtube url"); return false; }
         try {
           const host = (location.hostname || "").toLowerCase().replace(/^www\./, "");
           if (host === "youtube.com" || host.endsWith(".youtube.com")) {
             const path = location.pathname || "/";
             if (path === "/" || path === "" || /^\/(results|feed|channel|c\/|@|playlist)/i.test(path)) {
-              if (!silent) showReadingToast("記事が見つかりません"); return false;
+              if (!silent) showReadingToast("記事が見つかりません"); logReading("fail", "youtube feed page"); return false;
             }
           }
         } catch (e) {}
         try {
           const thumbCount = document.querySelectorAll('a[href*="/watch"], ytd-thumbnail, a#thumbnail').length;
-          if (thumbCount >= 8) { if (!silent) showReadingToast("記事が見つかりません"); return false; }
+          if (thumbCount >= 8) { if (!silent) showReadingToast("記事が見つかりません"); logReading("fail", "many thumbnails"); return false; }
           const ytImgs = document.querySelectorAll('img[src*="ytimg.com"], img[src*="youtube.com"]').length;
-          if (ytImgs >= 12) { if (!silent) showReadingToast("記事が見つかりません"); return false; }
+          if (ytImgs >= 12) { if (!silent) showReadingToast("記事が見つかりません"); logReading("fail", "many youtube images"); return false; }
         } catch (e) {}
       } catch (e) {}
       const clone = document.cloneNode(true);
@@ -1711,21 +1822,21 @@
       try { clone.querySelectorAll('[data-db-internal="1"]').forEach((n) => { try { n.remove(); } catch (e) {} }); } catch (e) {}
       const reader = new Readability(clone);
       const article = reader.parse();
-      if (!article || !article.content) { if (!silent) showReadingToast("記事が見つかりません"); return false; }
+      if (!article || !article.content) { if (!silent) showReadingToast("記事が見つかりません"); logReading("fail", "no article content"); return false; }
       // Non-article pages (video sites, SNS feeds, search results) often give a
       // tiny or empty parse. Treat only real body text as an article.
       let plain = "";
       try {
         plain = String(article.textContent || String(article.content).replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
       } catch (e) { plain = ""; }
-      if (plain.length < 200) { if (!silent) showReadingToast("記事が見つかりません"); return false; }
+      if (plain.length < 200) { if (!silent) showReadingToast("記事が見つかりません"); logReading("fail", "article too short"); return false; }
       // Reject non-article pages (video sites, feeds, search results).
       try {
         const videoCount = document.querySelectorAll("video").length;
-        if (videoCount > 0 && plain.length < 1000) { if (!silent) showReadingToast("記事が見つかりません"); return false; }
+        if (videoCount > 0 && plain.length < 1000) { if (!silent) showReadingToast("記事が見つかりません"); logReading("fail", "video page"); return false; }
         const bodyText = ((document.body && document.body.innerText) || "").replace(/\s+/g, " ").trim();
         const ratio = bodyText.length ? (plain.length / bodyText.length) : 0;
-        if (bodyText.length > 500 && ratio < 0.15) { if (!silent) showReadingToast("記事が見つかりません"); return false; }
+        if (bodyText.length > 500 && ratio < 0.15) { if (!silent) showReadingToast("記事が見つかりません"); logReading("fail", "low article ratio"); return false; }
       } catch (e) {}
       const container = document.createElement("div");
       container.id = "db-reading";
@@ -1758,10 +1869,12 @@
       readingImagesApplied = readingImages;
       readingUrl = location.href;
       window.scrollTo(0, 0);
+      logReading("start", "ok");
       return true;
     } catch (e) {
       restoreReadingNodes();
       if (!silent) showReadingToast("記事が見つかりません");
+      logReading("fail", "exception: " + (e && e.message ? e.message : e));
       return false;
     }
   }
@@ -1787,6 +1900,16 @@
         const nodes = readingSavedNodes;
         readingSavedNodes = null;
         for (const n of nodes) { try { document.body.appendChild(n); } catch (e) {} }
+      } else if (discard && readingSavedNodes) {
+        // Prefer the current body when an SPA navigation happened; fall back to
+        // the saved nodes only when the body would otherwise stay empty.
+        const nodes = readingSavedNodes;
+        readingSavedNodes = null;
+        try {
+          if (!document.body || document.body.childElementCount === 0) {
+            for (const n of nodes) { try { document.body.appendChild(n); } catch (e) {} }
+          }
+        } catch (e) {}
       } else {
         readingSavedNodes = null;
       }
@@ -1794,6 +1917,7 @@
     document.documentElement.classList.remove("db-reading-mode");
     readingMode = false;
     readingUrl = "";
+    logReading("end", discard ? "discard" : "restore");
     readingAttemptKey = "";
     try { if (!discard) window.scrollTo(0, readingScrollY); } catch (e) {}
   }

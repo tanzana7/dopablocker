@@ -66,6 +66,10 @@ MAX のとき、記事ページ（Readability で本文を抽出でき、本文�
 ポップアップの「このサイトの上書き」でドメインごとのレベルを設定できます。親ドメインの設定はサブドメインに継承されます。ポップアップには、直接の上書き・親ドメインからの継承・グローバル設定のどれが適用されているかを表示します。
 `www.` の有無やスキーマ・パスは正規化され、同じドメインとして扱われます。
 
+## サイト別カスタム設定
+
+設定ページでサイトごとのカスタム機能セットを管理できます。blocked.html の「このサイトだけレベル2にして戻る」で作成された設定もここに表示されます。脱出設定には期限があり、期限後は元のレベル判定に戻ります。設定ページの「サイト別カスタム設定」から個別に削除できます。
+
 ## ポップアップのレベルボタン
 
 ポップアップのレベルボタン（0 / 1 / 2 / MAX）は全体レベル（すべてのサイトに適用される基本レベル）を変更します。特定のサイトだけ変える場合は「このサイトの上書き」を使います。
@@ -95,7 +99,7 @@ MAX のとき、記事ページ（Readability で本文を抽出でき、本文�
 - `z-index` が非常に高い要素はモノクロ膜の対象外になる場合があります。
 - モノクロ膜や `db-style` がサイト側に削除された場合の再追加は、上限 5 回・最短 1 秒間隔に制限しています。
 - 全画面のグレースケールは CSS の `:fullscreen` に依存します。サイト独自の全画面実装では漏れる場合があります。
-- 自動再生の許可判定は、操作対象のメディア要素またはその再生 UI への操作から 1500ms 以内の再生だけです。ページ背景や入力欄への操作では許可されません。
+- 自動再生の許可判定は、再生系キー（Space / k / Enter など）またはメディア要素・その再生 UI への操作から 1500ms 以内の再生だけです。ページ背景や入力欄への操作では許可されません。
 - `early.js` の非同期読み取りに間に合わない早期の WebGL 生成は防げません。確実に止めたい場合は MAX でページをリロードしてください。
 - WebGL 無効化はトップフレームのホスト名を基準に判定します（iframe 内の判定もトップフレームに従います）。
 - サイトブロック時の `blocked.html` は、background が `chrome.storage.session` に保存した元 URL を表示します。取得できない場合はブラウザの戻るボタンを案内します。
@@ -103,7 +107,31 @@ MAX のとき、記事ページ（Readability で本文を抽出でき、本文�
 
 ## 診断
 
-DevTools のコンソールで `__dopamineDebug()` を実行すると、hostname、userLevel、classifierLevel、effectiveLevel、mode、overlayInDom、overlayParent、overlayBackdropFilter、rootFilterFallback、mediaElements、再追加回数、placeholders、readingMode、maxAppliedLevel、reasons を返します。
+拡張機能の isolated world のコンソールで `__dopamineDebug()` を実行すると、hostname、userLevel、classifierLevel、effectiveLevel、mode、overlayInDom、overlayParent、overlayBackdropFilter、rootFilterFallback、mediaElements、再追加回数、placeholders、readingMode、maxAppliedLevel、reasons を返します。
+
+## ログ機能
+
+診断用に、端末内のみのログを `chrome.storage.local` にリングバッファ（最大500件）で保存します。外部送信はしません。
+
+記録する内容:
+
+- 設定変更（globalLevel、siteOverrides、mode、customSettings、siteBlockerEnabled、classifierMode）
+- applySettings の適用結果（hostname、userLevel、effectiveLevel、features、mode）
+- レベル変化の理由（ユーザー操作／モデル判定／フォールバック）
+- モデル判定の成否と所要時間
+- ファビコン空白化・復元の実行
+- リーディング表示の開始・終了・失敗理由
+- エラー（例外、storage 失敗、DNR エラー）
+
+各エントリには時刻（ISO）、種別、ホスト名、詳細が含まれます。
+
+記録しない内容:
+
+- API キー
+- ページ本文
+
+設定ページ（options）にログ表示欄があり、直近100件を新しい順に表示します。コピーボタン、クリアボタン、JSONダウンロードが利用できます。ポップアップの診断には直近のレベル変化1行を表示します。
+ログ記録が失敗しても拡張本体は動作を続けます。
 
 ## プロンプト26 での追加事項
 

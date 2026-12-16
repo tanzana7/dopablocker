@@ -29,8 +29,10 @@
 
   <h2>今のサイト</h2>
   <div class="site" id="siteHost"></div>
+  <div class="hint" id="blockBadge"></div>
   <div class="hint" id="siteState"></div>
   <div class="hint" id="classifierInfo"></div>
+  <div class="hint" id="levelChangeInfo"></div>
 
   <h2>レベル（0 / 1 / 2 / MAX）</h2>
   <div class="levels" id="levelButtons">
@@ -50,6 +52,8 @@
     <option value="3">MAX</option>
   </select>
   <div class="hint" id="overrideHint"></div>
+  <div class="hint warn" id="overrideResidual" style="display:none;"></div>
+  <button id="clearOverrideResidualBtn" style="display:none;margin-top:4px;">脱出設定を解除</button>
 
   <h2>カスタムモード</h2>
   <div class="toggle-row">
@@ -65,6 +69,7 @@
     <label class="toggle-row"><input type="checkbox" data-feat="shortsBlock" /> Shorts遷移阻止</label>
     <label class="toggle-row"><input type="checkbox" data-feat="videoCanvasBlock" /> 動画・Canvasブロック</label>
     <label class="toggle-row"><input type="checkbox" data-feat="webglDisable" /> WebGL無効化</label>
+    <div class="hint">チェックは保存ボタンを押すまで反映されません。</div>
     <button id="saveCustomBtn" style="margin-top:6px;width:100%;">カスタム設定を保存</button>
   </div>
 
