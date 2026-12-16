@@ -19,7 +19,7 @@
 
 ## レベル（0 / 1 / 2 / MAX、内部値は 0〜3）
 
-- Level 0: オフ（何もしません）
+- Level 0: オフ（レベルによる画面抑制は行いません。文章フィルターは独立して動作します）
 - Level 1 (軽い): モノクロ表示、ファビコン排除、メディア要素とインライン指定のアニメーション停止
 - Level 2 (中): Level 1 + 画像を alt テキスト等のプレースホルダ枠に置換、音声/動画のミュートと自動再生停止、Shorts への遷移阻止
 - MAX (Level 3): Level 2 + 画像・アイコン削除（テキスト枠なし）、動画・Canvas ブロック、WebGL 無効化、記事ページの自動リーディング表示
@@ -76,10 +76,16 @@ MAX のとき、記事ページ（Readability で本文を抽出でき、本文�
 オプションページで判定モード（ルール / モデル）と Adaption API の設定を編集できます。
 
 - モデル判定は Adaption API を使います。API キーは端末内（`chrome.storage.local`）に保存し、ページの CSP や CORS の影響を受けないよう background service worker 経由で呼び出します。
-- 外部通信はモデル判定モード使用時のみ行います。キーが未設定のときは通信しません。
+- ページレベルのモデル判定による外部通信はモデル判定モード使用時のみ行います。文章フィルターが ON の場合は判定モードに関わらず Adaption API と通信します。キーが未設定のときは通信しません。
 - 適用はモデル判定を待ちません。先にユーザーレベルで効果を適用し、モデル判定が返ったら必要に応じて下げます（モデル判定は有効レベルの上限として働きます）。
 - 失敗時はルール判定にフォールバックします。
 - 判定結果はホスト名＋タイトル単位で 10 分間 `chrome.storage.session` にキャッシュされます。設定変更時はキャッシュを破棄して再判定します。
+
+## 文章フィルター（LLM）
+
+文章フィルターは既定で ON です。設定ページで Adaption API キーを入力して保存すると、見出し・リンクタイトル・キャプション・識別できる SNS 投稿本文を Adaption Responses API で判定し、刺激的と判定した要素だけを非表示にします。モデルは DeepSeek V4.1 Flash と Gemma 4 31B、プロンプトは `lab_v6` の調査記録にある採用構成（v13）が自動適用されるため、モデル ID・スタック ID の入力は不要です。一般記事の本文段落全体は送信しません。10 件ずつ判定し、API のレート制限に合わせて送信します。
+
+通信失敗や判定不能は表示したままにし、設定変更・無効化時は隠した要素を即時復元します。SPA 遷移時は遷移検知後に復元・再判定します。Level 0 でも単独で動作し、リーディング表示中は一時停止して終了後に再開します。API キー未設定時は文章フィルターが ON でも外部通信しません。
 
 ## 復元と再取得
 
@@ -103,7 +109,7 @@ MAX のとき、記事ページ（Readability で本文を抽出でき、本文�
 
 ## 診断
 
-DevTools のコンソールで `__dopamineDebug()` を実行すると、hostname、userLevel、classifierLevel、effectiveLevel、mode、overlayInDom、overlayParent、overlayBackdropFilter、rootFilterFallback、mediaElements、再追加回数、placeholders、readingMode、maxAppliedLevel、reasons を返します。
+DevTools のコンソールで `__dopamineDebug()` を実行すると、hostname、userLevel、classifierLevel、effectiveLevel、mode、overlayInDom、overlayParent、overlayBackdropFilter、rootFilterFallback、mediaElements、再追加回数、placeholders、readingMode、maxAppliedLevel、reasons、textFilter を返します。
 
 ## プロンプト26 での追加事項
 

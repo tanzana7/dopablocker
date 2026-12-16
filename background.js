@@ -1,10 +1,11 @@
 // background.js - service worker
-importScripts("shared.js");
+importScripts("shared.js", "llm-text-filter.js");
 
 (function () {
   "use strict";
 
   const S = self.DBShared;
+  const LLM = self.DBLLMTextFilter;
   const clampLevel = S.clampLevel;
   const normalizeHost = S.normalizeHost;
   const normalizeDomains = S.normalizeDomains;
@@ -38,6 +39,8 @@ importScripts("shared.js");
     customSettings: {},
     readingImages: true,
     siteBlockerEnabled: true,
+    textFilterEnabled: true,
+    textFilterPreset: "v13",
   };
 
   const RULE_KEYS = ["enabled", "globalLevel", "siteOverrides", "siteCustomSettings", "blockedDomains", "siteBlockerEnabled", "mode", "customSettings", "classifierMode"];
@@ -226,6 +229,52 @@ importScripts("shared.js");
     });
   }
 
+  const textCacheMemory = new Map();
+  const textInFlight = new Map();
+  let apiKeyGeneration = 0;
+  let textFilterCacheEpoch = 0;
+  let textCacheWriteChain = Promise.resolve();
+  const TEXT_CACHE_TTL_MS = 30 * 60 * 1000;
+  const TEXT_CACHE_LIMIT = 1000;
+  const textPacer = new LLM.Pacer({ rpm: 22 });
+
+  function textCacheKey(preset, text) { return preset + "\n" + text; }
+  async function hydrateTextCache() {
+    const data = await sessionGet(["textFilterCache"]);
+    const stored = data.textFilterCache || {};
+    const now = Date.now();
+    for (const [key, value] of Object.entries(stored)) {
+      if (value && (value.label === 0 || value.label === 1) && typeof value.at === "number" && now - value.at < TEXT_CACHE_TTL_MS) {
+        textCacheMemory.set(key, value);
+      }
+    }
+    pruneTextCache();
+  }
+  function pruneTextCache() {
+    const now = Date.now();
+    for (const [key, value] of textCacheMemory) {
+      if (!value || now - value.at >= TEXT_CACHE_TTL_MS) textCacheMemory.delete(key);
+    }
+    while (textCacheMemory.size > TEXT_CACHE_LIMIT) textCacheMemory.delete(textCacheMemory.keys().next().value);
+  }
+  async function persistTextCache() {
+    textCacheWriteChain = textCacheWriteChain.then(async () => {
+      pruneTextCache();
+      const packed = {};
+      for (const [key, value] of textCacheMemory) packed[key] = value;
+      await sessionSet({ textFilterCache: packed });
+    });
+    return textCacheWriteChain;
+  }
+  async function clearTextCache() {
+    await textCacheReady;
+    textFilterCacheEpoch++;
+    textCacheMemory.clear();
+    textInFlight.clear();
+    textCacheWriteChain = textCacheWriteChain.then(() => sessionRemove(["textFilterCache"]));
+    await textCacheWriteChain;
+  }
+
   function enableSessionAccess() {
     try {
       if (chrome.storage && chrome.storage.session && typeof chrome.storage.session.setAccessLevel === "function") {
@@ -246,6 +295,7 @@ importScripts("shared.js");
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
+    if (Object.prototype.hasOwnProperty.call(changes, "adaptionApiKey")) apiKeyGeneration++;
     // Content scripts and the popup touch other keys; only rebuild for ours.
     if (!RULE_KEYS.some((k) => Object.prototype.hasOwnProperty.call(changes, k))) return;
     queueBlockerTabs();
@@ -359,6 +409,85 @@ importScripts("shared.js");
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (!msg) return false;
 
+    if (msg.type === "classifyTexts") {
+      (async () => {
+        await textCacheReady;
+        pruneTextCache();
+        const data = await getStorage(["enabled", "textFilterEnabled", "adaptionApiKey", "textFilterPreset"]);
+        const apiKey = String(data.adaptionApiKey || "").trim();
+        if (data.enabled === false || data.textFilterEnabled === false) { sendResponse({ ok: false, reason: "disabled" }); return; }
+        if (!apiKey) { sendResponse({ ok: false, reason: "no key" }); return; }
+        const preset = LLM.TEXT_FILTER_PRESETS[msg.preset] ? msg.preset :
+          (LLM.TEXT_FILTER_PRESETS[data.textFilterPreset] ? data.textFilterPreset : "v13");
+        const texts = Array.isArray(msg.texts) ? msg.texts : [];
+        const requestApiKeyGeneration = apiKeyGeneration;
+        const keys = texts.map((text) => textCacheKey(preset, LLM.sanitizeText(text)));
+        const inFlightKeys = keys.map((key) => requestApiKeyGeneration + "\n" + key);
+        const unique = new Map();
+        const flightByKey = new Map();
+        inFlightKeys.forEach((flightKey, index) => {
+          const key = keys[index];
+          const text = LLM.sanitizeText(texts[index]);
+          if (!text || textCacheMemory.has(key)) return;
+          if (textInFlight.has(flightKey)) {
+            flightByKey.set(key, textInFlight.get(flightKey));
+            return;
+          }
+          if (!unique.has(key)) {
+            let resolveFlight;
+            const promise = new Promise((resolve) => { resolveFlight = resolve; });
+            unique.set(key, { text, promise, resolve: resolveFlight });
+            textInFlight.set(flightKey, promise);
+            flightByKey.set(key, promise);
+          } else flightByKey.set(key, unique.get(key).promise);
+        });
+        const created = Array.from(unique.keys());
+        const requestEpoch = textFilterCacheEpoch;
+        if (created.length) {
+          LLM.classifyTextBatch(Array.from(unique.values(), (entry) => entry.text), { apiKey, preset, pacer: textPacer, beforeRequest: async () => {
+            const latest = await getStorage(["enabled", "textFilterEnabled", "adaptionApiKey"]);
+            return latest.enabled !== false && latest.textFilterEnabled !== false && !!String(latest.adaptionApiKey || "").trim() && String(latest.adaptionApiKey || "").trim() === apiKey;
+          } })
+            .then(async (results) => {
+              if (requestEpoch !== textFilterCacheEpoch) {
+                results.forEach((result, index) => unique.get(created[index]).resolve(result));
+                return;
+              }
+              results.forEach((result, index) => {
+                if (result && (result.label === 0 || result.label === 1)) {
+                  textCacheMemory.set(created[index], { label: result.label, at: Date.now() });
+                }
+              });
+              await persistTextCache();
+              results.forEach((result, index) => unique.get(created[index]).resolve(result));
+            })
+            .catch((error) => created.forEach((key) => unique.get(key).resolve({ label: null, error: String(error && error.message || error) })))
+            .finally(() => created.forEach((key) => {
+              const flightKey = requestApiKeyGeneration + "\n" + key;
+              if (textInFlight.get(flightKey) === unique.get(key).promise) textInFlight.delete(flightKey);
+            }));
+        }
+        const results = await Promise.all(keys.map(async (key, index) => {
+          const text = LLM.sanitizeText(texts[index]);
+          if (!text) return { label: null, error: "empty text" };
+          const cached = textCacheMemory.get(key);
+          if (cached) return { label: cached.label };
+          const flight = flightByKey.get(key) || textInFlight.get(inFlightKeys[index]);
+          if (flight) {
+            return await flight || { label: null, error: "invalid model output" };
+          }
+          return { label: null, error: "request failed" };
+        }));
+        sendResponse({ ok: true, preset, results });
+      })().catch(() => sendResponse({ ok: false, reason: "request failed" }));
+      return true;
+    }
+
+    if (msg.type === "clearTextFilterCache") {
+      clearTextCache().then(() => sendResponse({ ok: true }), () => sendResponse({ ok: true }));
+      return true;
+    }
+
     if (msg.type === "normalizeDomains") {
       const res = splitDomains(msg.domains || msg.lines || []);
       sendResponse({ ok: true, domains: res.valid, invalid: res.invalid });
@@ -379,7 +508,7 @@ importScripts("shared.js");
     if (msg.type === "classifyPage") {
       (async () => {
         try {
-          const d = await getStorage(["adaptionApiKey", "adaptionModel", "adaptionStackId", "stackId", "model"]);
+          const d = await getStorage(["enabled", "classifierMode", "adaptionApiKey", "adaptionModel", "adaptionStackId", "stackId", "model"]);
           const key = d.adaptionApiKey;
           if (!key) { sendResponse({ ok: false, reason: "no key" }); return; }
           let model = "gemma-4-31b-it";
@@ -403,17 +532,18 @@ importScripts("shared.js");
             "videos: " + (((msg.counts && msg.counts.videos) || 0)) + "\n" +
             "canvases: " + (((msg.counts && msg.counts.canvases) || 0));
 
-          const res = await fetch("https://api.prod.adaptionlabs.ai/api/v1/responses", {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key },
-            body: JSON.stringify({ model: model, input: prompt, max_output_tokens: 200, temperature: 0 }),
-            signal: AbortSignal.timeout(8000),
+          if (d.enabled === false || d.classifierMode !== "model") { sendResponse({ ok: false, reason: "disabled" }); return; }
+          const apiResult = await LLM.callResponsesApi(key, { model, input: prompt, max_output_tokens: 200, temperature: 0 }, {
+            pacer: textPacer, timeoutMs: 8000,
+            beforeRequest: async () => { const latest = await getStorage(["enabled", "classifierMode", "adaptionApiKey"]); return latest.enabled !== false && latest.classifierMode === "model" && String(latest.adaptionApiKey || "").trim() === String(key).trim(); },
           });
+          const res = apiResult.response;
+          if (apiResult.requestFailed) { sendResponse({ ok: false, reason: String(apiResult.error && apiResult.error.message || "request failed") }); return; }
           if (!res.ok) {
             sendResponse({ ok: false, reason: "http " + res.status });
             return;
           }
-          const json = await res.json();
+          const json = apiResult.json;
           const text = (json && (json.output_text ||
             (json.output && json.output[0] && json.output[0].content &&
              json.output[0].content[0] && json.output[0].content[0].text))) || "";
@@ -467,4 +597,5 @@ importScripts("shared.js");
   // setDefaults runs only from onInstalled (see above); calling it here raced
   // with a user write of level 0 and overwrote it with the default 1.
   queueRebuild();
+  const textCacheReady = Promise.resolve().then(hydrateTextCache);
 })();
