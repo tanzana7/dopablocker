@@ -116,15 +116,23 @@
   // Overrides are inherited from parent domains, the same way blocking is.
   // The walk stops at the registrable domain (eTLD+1): a single label ("com")
   // and a two-label public suffix ("co.jp") are never looked up.
-  function levelForHost(overrides, host, globalLevel) {
+  // Returns { key, level } for the override that applies to host (direct or
+  // inherited from a parent domain), or null when the global level applies.
+  function findOverrideForHost(overrides, host) {
     let key = normalizeHost(host);
     while (key) {
       if (key.indexOf(".") === -1) break;
       if (MULTI_LABEL_SUFFIXES.has(key)) break;
       const v = overrides ? overrides[key] : undefined;
-      if (typeof v === "number") return clampLevel(v, 0);
+      if (typeof v === "number") return { key: key, level: clampLevel(v, 0) };
       key = key.slice(key.indexOf(".") + 1);
     }
+    return null;
+  }
+
+  function levelForHost(overrides, host, globalLevel) {
+    const found = findOverrideForHost(overrides, host);
+    if (found) return found.level;
     return clampLevel(globalLevel, 0);
   }
 
@@ -134,6 +142,16 @@
     const out = {};
     for (const f of CUSTOM_FEATURES) out[f] = !!(obj && obj[f]);
     return out;
+  }
+
+  // Level-like strength of a custom feature set. Used where a level number is
+  // needed (attribute, site blocker) while the actual effects use the features.
+  function syntheticLevelFromFeatures(obj) {
+    const cs = normalizeCustomSettings(obj);
+    if (cs.imageRemove || cs.videoCanvasBlock || cs.webglDisable) return 3;
+    if (cs.imageFrame || cs.mediaMute) return 2;
+    if (cs.mono || cs.favicon || cs.animStop || cs.shortsBlock) return 1;
+    return 0;
   }
 
   const api = {
@@ -146,8 +164,10 @@
     normalizeOverrides,
     levelFor,
     levelForHost,
+    findOverrideForHost,
     hostMatchesDomain,
     normalizeCustomSettings,
+    syntheticLevelFromFeatures,
     CUSTOM_FEATURES,
   };
 

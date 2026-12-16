@@ -91,8 +91,8 @@
   $("saveCustom").addEventListener("click", async () => {
     const cs = {};
     document.querySelectorAll("[data-feat]").forEach((cb) => { cs[cb.getAttribute("data-feat")] = cb.checked; });
-    await setStorage({ customSettings: normalizeCustomSettings(cs) });
-    $("customStatus").textContent = "保存しました";
+    await setStorage({ customSettings: normalizeCustomSettings(cs), mode: "custom" });
+    $("customStatus").textContent = "保存しました（カスタムモードを有効にしました）";
     setTimeout(() => { $("customStatus").textContent = ""; }, 3000);
   });
 

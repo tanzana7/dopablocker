@@ -13,6 +13,18 @@ importScripts("shared.js");
   const levelForHost = S.levelForHost;
   const hostMatchesDomain = S.hostMatchesDomain;
   const normalizeCustomSettings = S.normalizeCustomSettings || ((o) => (o || {}));
+  const findOverrideForHost = S.findOverrideForHost || ((o, h) => {
+    const k = normalizeHost(h);
+    if (o && typeof o[k] === "number") return { key: k, level: clampLevel(o[k], 0) };
+    return null;
+  });
+  const syntheticLevelFromFeatures = S.syntheticLevelFromFeatures || ((o) => {
+    const cs = normalizeCustomSettings(o);
+    if (cs.imageRemove || cs.videoCanvasBlock || cs.webglDisable) return 3;
+    if (cs.imageFrame || cs.mediaMute) return 2;
+    if (cs.mono || cs.favicon || cs.animStop || cs.shortsBlock) return 1;
+    return 0;
+  });
 
   const DEFAULTS = {
     enabled: true,
@@ -26,7 +38,52 @@ importScripts("shared.js");
     siteBlockerEnabled: true,
   };
 
-  const RULE_KEYS = ["enabled", "globalLevel", "siteOverrides", "blockedDomains", "siteBlockerEnabled"];
+  const RULE_KEYS = ["enabled", "globalLevel", "siteOverrides", "blockedDomains", "siteBlockerEnabled", "mode", "customSettings", "classifierMode"];
+  const SETTINGS_KEYS = ["enabled", "globalLevel", "siteOverrides", "blockedDomains", "siteBlockerEnabled", "mode", "customSettings", "classifierMode"];
+
+  // Model results are cached per host by content.js (modelCap_<host>). The
+  // model only lowers the effective level, so the blocker must use the same cap.
+  const MODEL_CAP_TTL_MS = 10 * 60 * 1000;
+  function sessionGetAll() {
+    return new Promise((resolve) => {
+      try { chrome.storage.session.get(null, (r) => resolve(r || {})); } catch (e) { resolve({}); }
+    });
+  }
+  async function readModelCaps() {
+    const all = await sessionGetAll();
+    const caps = {};
+    const now = Date.now();
+    for (const k of Object.keys(all)) {
+      if (k.indexOf("modelCap_") !== 0) continue;
+      const v = all[k];
+      if (!v || typeof v.level !== "number" || typeof v.at !== "number") continue;
+      if (now - v.at > MODEL_CAP_TTL_MS) continue;
+      caps[k.slice("modelCap_".length)] = clampLevel(v.level, 0);
+    }
+    return caps;
+  }
+
+  function settingsOf(data) {
+    return {
+      enabled: data.enabled !== false,
+      mode: data.mode === "custom" ? "custom" : "level",
+      classifierMode: data.classifierMode === "model" ? "model" : "rule",
+      customSettings: data.customSettings,
+    };
+  }
+
+  // Effective level that matches content.js: custom mode uses the feature set,
+  // level mode uses overrides, and model mode is capped by the model result.
+  function effectiveLevelForHost(settings, host, overrides, globalLevel, caps) {
+    if (!settings.enabled) return 0;
+    if (settings.mode === "custom") return syntheticLevelFromFeatures(settings.customSettings);
+    const base = levelForHost(overrides, host, globalLevel);
+    if (settings.classifierMode === "model" && caps) {
+      const found = findOverrideForHost(caps, host);
+      if (found) return Math.min(base, found.level);
+    }
+    return base;
+  }
 
   async function getStorage(keys) {
     return new Promise((resolve) => {
@@ -52,14 +109,17 @@ importScripts("shared.js");
   }
 
   async function rebuildRules() {
-    const data = await getStorage(["enabled", "globalLevel", "siteOverrides", "blockedDomains", "siteBlockerEnabled"]);
-    const enabled = data.enabled !== false;
+    const data = await getStorage(SETTINGS_KEYS);
+    const settings = settingsOf(data);
+    const enabled = settings.enabled;
     const blockerOn = data.siteBlockerEnabled !== false;
     const globalLevel = clampLevel(data.globalLevel, 1);
     // Override keys are normalised here, so "www.youtube.com" and "youtube.com"
     // both match the normalised blocked domain.
     const overrides = normalizeOverrides(data.siteOverrides);
     const blockedDomains = normalizeDomains(data.blockedDomains || []);
+    const caps = settings.classifierMode === "model" ? await readModelCaps() : null;
+    const effLevel = (host) => effectiveLevelForHost(settings, host, overrides, globalLevel, caps);
 
     let existing = [];
     try {
@@ -69,30 +129,45 @@ importScripts("shared.js");
 
     const overrideKeys = Object.keys(overrides);
     const addRules = [];
+    const seenTargets = new Set();
     if (enabled && blockerOn) {
       let id = 1;
       for (const domain of blockedDomains) {
-        const eff = levelForHost(overrides, domain, globalLevel);
-        if (eff < 3) continue;
-        // A subdomain with a lower override must escape the rule, or the user
-        // is sent back to blocked.html in a loop after lowering the level.
-        const excluded = overrideKeys.filter((key) =>
-          key !== domain && hostMatchesDomain(key, domain) && overrides[key] < 3
-        );
-        const condition = {
-          urlFilter: "||" + domain + "^",
-          resourceTypes: ["main_frame"],
-        };
-        if (excluded.length) condition.excludedRequestDomains = excluded;
-        addRules.push({
-          id: id++,
-          priority: 1,
-          action: {
-            type: "redirect",
-            redirect: { url: chrome.runtime.getURL("blocked.html") },
-          },
-          condition: condition,
-        });
+        // A blocked domain is blocked when its own effective level is MAX.
+        // An override on a subdomain can also raise it to MAX (raise only).
+        const targets = [];
+        if (effLevel(domain) >= 3) {
+          targets.push(domain);
+        } else {
+          for (const key of overrideKeys) {
+            if (key === domain) continue;
+            if (!hostMatchesDomain(key, domain)) continue;
+            if (effLevel(key) >= 3) targets.push(key);
+          }
+        }
+        for (const target of targets) {
+          if (seenTargets.has(target)) continue;
+          seenTargets.add(target);
+          // A subdomain with a lower effective level must escape the rule,
+          // or the user is sent back to blocked.html in a loop.
+          const excluded = overrideKeys.filter((key) =>
+            key !== target && hostMatchesDomain(key, target) && effLevel(key) < 3
+          );
+          const condition = {
+            urlFilter: "||" + target + "^",
+            resourceTypes: ["main_frame"],
+          };
+          if (excluded.length) condition.excludedRequestDomains = excluded;
+          addRules.push({
+            id: id++,
+            priority: 1,
+            action: {
+              type: "redirect",
+              redirect: { url: chrome.runtime.getURL("blocked.html") },
+            },
+            condition: condition,
+          });
+        }
       }
     }
 
@@ -164,56 +239,56 @@ importScripts("shared.js");
     if (area !== "local") return;
     // Content scripts and the popup touch other keys; only rebuild for ours.
     if (!RULE_KEYS.some((k) => Object.prototype.hasOwnProperty.call(changes, k))) return;
-    queueRebuild();
-    if (changes.siteBlockerEnabled) {
-      const on = changes.siteBlockerEnabled.newValue !== false;
-      queueBlockerTabs(on);
-    }
+    queueBlockerTabs();
   });
 
-  // Apply the site blocker toggle to tabs that are already open.
+  // Rebuild rules and make open tabs match the current settings: redirect
+  // blocked tabs to blocked.html, and send blocked.html tabs back to their
+  // original URL when the level drops, the blocker turns off, or the
+  // extension is disabled.
   let blockerChain = Promise.resolve();
-  function queueBlockerTabs(on) {
-    blockerChain = blockerChain.then(() => applyBlockerToTabs(on), () => applyBlockerToTabs(on));
+  function queueBlockerTabs() {
+    blockerChain = blockerChain.then(reconcileBlockerTabs, reconcileBlockerTabs);
     return blockerChain;
   }
 
-  async function applyBlockerToTabs(on) {
+  async function reconcileBlockerTabs() {
     try {
       await queueRebuild();
-      const data = await getStorage(["enabled", "globalLevel", "siteOverrides", "blockedDomains", "siteBlockerEnabled"]);
+      const data = await getStorage(SETTINGS_KEYS);
+      const settings = settingsOf(data);
+      const active = settings.enabled && data.siteBlockerEnabled !== false;
       const blockedUrl = chrome.runtime.getURL("blocked.html");
+      const blockedDomains = normalizeDomains(data.blockedDomains || []);
+      const overrides = normalizeOverrides(data.siteOverrides);
+      const globalLevel = clampLevel(data.globalLevel, 1);
+      const caps = settings.classifierMode === "model" ? await readModelCaps() : null;
+      const shouldBlock = (host) => {
+        if (!active || !host) return false;
+        if (!blockedDomains.some((d) => hostMatchesDomain(host, d))) return false;
+        return effectiveLevelForHost(settings, host, overrides, globalLevel, caps) >= 3;
+      };
       const tabs = await new Promise((resolve) => {
         try { chrome.tabs.query({}, (list) => resolve(list || [])); } catch (e) { resolve([]); }
       });
-      if (!on) {
-        // Send tabs stuck on blocked.html back to their original URL.
-        for (const tab of tabs) {
-          if (!tab || typeof tab.id !== "number" || typeof tab.url !== "string") continue;
-          if (tab.url.indexOf(blockedUrl) !== 0) continue;
+      for (const tab of tabs) {
+        if (!tab || typeof tab.id !== "number" || typeof tab.url !== "string") continue;
+        if (tab.url.indexOf(blockedUrl) === 0) {
           const res = await sessionGet([blockedKey(tab.id)]);
           const orig = res[blockedKey(tab.id)];
           if (!orig) continue;
+          let host = "";
+          try { host = normalizeHost(new URL(orig).hostname); } catch (e) {}
+          if (shouldBlock(host)) continue;
+          await sessionRemove([blockedKey(tab.id)]);
           try { chrome.tabs.update(tab.id, { url: orig }, () => { void chrome.runtime.lastError; }); } catch (e) {}
+        } else if (active && /^https?:\/\//i.test(tab.url)) {
+          let host = "";
+          try { host = normalizeHost(new URL(tab.url).hostname); } catch (e) { continue; }
+          if (!shouldBlock(host)) continue;
+          await sessionSet({ [blockedKey(tab.id)]: tab.url });
+          try { chrome.tabs.update(tab.id, { url: blockedUrl }, () => { void chrome.runtime.lastError; }); } catch (e) {}
         }
-        return;
-      }
-      if (data.enabled === false || data.siteBlockerEnabled === false) return;
-      const blockedDomains = normalizeDomains(data.blockedDomains || []);
-      if (!blockedDomains.length) return;
-      const overrides = normalizeOverrides(data.siteOverrides);
-      const globalLevel = clampLevel(data.globalLevel, 1);
-      for (const tab of tabs) {
-        if (!tab || typeof tab.id !== "number" || typeof tab.url !== "string") continue;
-        if (!/^https?:\/\//i.test(tab.url)) continue;
-        if (tab.url.indexOf(blockedUrl) === 0) continue;
-        let host = "";
-        try { host = normalizeHost(new URL(tab.url).hostname); } catch (e) { continue; }
-        if (!host) continue;
-        if (!blockedDomains.some((d) => hostMatchesDomain(host, d))) continue;
-        if (levelForHost(overrides, host, globalLevel) < 3) continue;
-        await sessionSet({ [blockedKey(tab.id)]: tab.url });
-        try { chrome.tabs.update(tab.id, { url: blockedUrl }, () => { void chrome.runtime.lastError; }); } catch (e) {}
       }
     } catch (e) {}
   }
@@ -226,15 +301,16 @@ importScripts("shared.js");
       try { host = normalizeHost(new URL(details.url).hostname); } catch (e) {}
       if (!host) return;
       if (details.url.indexOf(chrome.runtime.getURL("blocked.html")) === 0) return;
-      getStorage(["enabled", "globalLevel", "siteOverrides", "blockedDomains", "siteBlockerEnabled"]).then((data) => {
-        if (data.siteBlockerEnabled === false) return;
+      getStorage(SETTINGS_KEYS).then(async (data) => {
+        const settings = settingsOf(data);
+        if (!settings.enabled || data.siteBlockerEnabled === false) return;
         const blockedDomains = normalizeDomains(data.blockedDomains || []);
         // The DNR filter also covers subdomains, so match them here too.
         if (!blockedDomains.some((d) => hostMatchesDomain(host, d))) return;
-        const enabled = data.enabled !== false;
         const globalLevel = clampLevel(data.globalLevel, 1);
         const overrides = normalizeOverrides(data.siteOverrides);
-        if (!enabled || levelForHost(overrides, host, globalLevel) < 3) return;
+        const caps = settings.classifierMode === "model" ? await readModelCaps() : null;
+        if (effectiveLevelForHost(settings, host, overrides, globalLevel, caps) < 3) return;
         sessionSet({ [blockedKey(details.tabId)]: details.url });
       });
     });
@@ -256,7 +332,7 @@ importScripts("shared.js");
     // The blocked page waits for this before it navigates back, so the old
     // rule cannot redirect it a second time.
     if (msg.type === "rebuildRules") {
-      queueRebuild().then(
+      queueBlockerTabs().then(
         () => sendResponse({ ok: true }),
         () => sendResponse({ ok: false })
       );

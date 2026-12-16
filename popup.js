@@ -18,6 +18,7 @@
   const FEATURES = S.CUSTOM_FEATURES || ["mono","favicon","animStop","imageFrame","imageRemove","mediaMute","shortsBlock","videoCanvasBlock","webglDisable"];
 
   let currentMode = "level";
+  let currentClassifierMode = "rule";
   let currentLevel = 0;
   let host = "";
 
@@ -37,6 +38,7 @@
     const enabled = data.enabled !== false;
     $("enabled").checked = enabled;
     currentMode = data.mode === "custom" ? "custom" : "level";
+    currentClassifierMode = data.classifierMode === "model" ? "model" : "rule";
     $("modeBadge").textContent = currentMode === "custom" ? "カスタム" : "レベル";
     $("customModeToggle").checked = (currentMode === "custom");
     $("customPanel").style.display = currentMode === "custom" ? "block" : "none";
@@ -52,6 +54,7 @@
     const overrides = normalizeOverrides(data.siteOverrides);
     const ov = overrides[host];
     $("siteOverride").value = (typeof ov === "number") ? String(ov) : "";
+    renderOverrideHint(overrides, clampLevel(data.globalLevel, 1));
 
     // global level buttons active state
     const gl = clampLevel(data.globalLevel, 1);
@@ -60,6 +63,22 @@
     await refreshDebug();
     setTimeout(refreshDebug, 500);
     setTimeout(refreshDebug, 1500);
+  }
+
+  // Show the direct override, the inherited parent-domain override, or global.
+  function renderOverrideHint(overrides, globalLevel) {
+    const hint = $("overrideHint");
+    if (!hint) return;
+    if (typeof overrides[host] === "number") {
+      hint.textContent = "このドメインの上書き: レベル " + overrides[host];
+      return;
+    }
+    const found = (S.findOverrideForHost ? S.findOverrideForHost(overrides, host) : null);
+    if (found) {
+      hint.textContent = "親ドメイン " + found.key + " の上書き（レベル " + found.level + "）を継承しています。";
+      return;
+    }
+    hint.textContent = "グローバル設定（レベル " + globalLevel + "）に従います。";
   }
 
   function highlightLevel(level) {
@@ -77,12 +96,11 @@
       $("classifierInfo").textContent = "";
       return;
     }
-    const suffix = currentMode === "custom" ? "（カスタムモード）" : (dataMode() === "model" ? "（モデル推奨を上限として適用）" : "（分類器は表示のみ）");
+    const suffix = currentMode === "custom" ? "（カスタムモード）" : (currentClassifierMode === "model" ? "（モデル推奨を上限として適用）" : "（分類器は表示のみ）");
     $("siteState").textContent = "有効レベル: " + info.effectiveLevel + " / ユーザー: " + info.userLevel + " / 判定: " + info.classifierLevel + (info.readingMode ? " / リーディング表示" : "");
     $("classifierInfo").textContent = "判定理由: " + ((info.reasons && info.reasons.join(", ")) || "-") + " " + suffix;
   }
 
-  function dataMode() { return "rule"; }
 
   // level button click -> set global level
   document.querySelectorAll(".level-btn").forEach((b) => {
@@ -105,11 +123,12 @@
     const tab = await activeTab();
     try { host = normalizeHost(new URL(tab.url).hostname); } catch (e2) {}
     if (!host) return;
-    const data = await getStorage(["siteOverrides"]);
+    const data = await getStorage(["siteOverrides", "globalLevel"]);
     const overrides = normalizeOverrides(data.siteOverrides);
     const v = e.target.value;
     if (v === "") delete overrides[host]; else overrides[host] = clampLevel(parseInt(v, 10), 0);
     await setStorage({ siteOverrides: overrides });
+    renderOverrideHint(overrides, clampLevel(data.globalLevel, 1));
     await applyToActiveTab();
     setTimeout(refreshDebug, 300);
   });
