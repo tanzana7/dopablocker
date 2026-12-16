@@ -35,6 +35,7 @@
   let currentLevel = 0;
   let userLevel = 0;
   let appliedEffectiveLevel = 0;
+  let lastSettingsSignature = "";
   let classifierResult = { level: 0, reasons: ["not run"] };
   let modelRequestOk = false;
   let activeApplyGen = 0;
@@ -215,10 +216,19 @@
   // ---------- Favicon replacement ----------
   function blankFavicon(link) {
     if (!link || isInternal(link)) return;
+    const currentHref = (function () { try { return link.getAttribute("href"); } catch (e) { return null; } })();
     if (!faviconOriginals.has(link)) {
       let snapshot = null;
       try { snapshot = link.cloneNode(false); } catch (e) { snapshot = null; }
-      faviconOriginals.set(link, snapshot);
+      faviconOriginals.set(link, { snapshot: snapshot, originalHref: currentHref });
+    } else {
+      const entry = faviconOriginals.get(link);
+      // Refresh snapshot if the site changed the favicon since we last blanked.
+      if (entry && currentHref && currentHref !== BLANK_FAVICON && currentHref !== entry.originalHref) {
+        let snapshot = null;
+        try { snapshot = link.cloneNode(false); } catch (e) { snapshot = null; }
+        faviconOriginals.set(link, { snapshot: snapshot, originalHref: currentHref });
+      }
     }
     try {
       if (link.getAttribute("href") !== BLANK_FAVICON) link.href = BLANK_FAVICON;
@@ -231,6 +241,7 @@
     if (!features.favicon) return;
     try {
       document.querySelectorAll('link[rel*="icon"]').forEach((link) => { blankFavicon(link); });
+      if (insertedFaviconLink && !insertedFaviconLink.isConnected) insertedFaviconLink = null;
       if (!document.querySelector('link[rel*="icon"]') && !insertedFaviconLink) {
         const l = document.createElement("link");
         l.rel = "icon";
@@ -291,12 +302,33 @@
   const GESTURE_ANCESTOR_DEPTH = 3;
   let gestureTarget = null;
   let gestureAt = 0;
+  let lastKeydownAt = 0;
+  let autoplayAllowedUntil = 0;
+  try {
+    const v = sessionStorage.getItem("dbAllowAutoplay");
+    if (v) { const n = parseInt(v, 10); if (isFinite(n) && n > Date.now()) autoplayAllowedUntil = n; }
+  } catch (e) {}
 
   function markGesture(e) {
     const t = e && e.target;
     if (!t || t.nodeType !== 1) return;
     gestureTarget = t;
     gestureAt = Date.now();
+    const type = e && e.type;
+    if (type === "keydown") lastKeydownAt = Date.now();
+    // A click on a link that navigates (e.g. a video thumbnail) allows
+    // autoplay on the destination page for a short time.
+    if (type === "click") {
+      let node = t;
+      for (let i = 0; node && i < 6; i++, node = node.parentElement) {
+        if (node.nodeType !== 1) continue;
+        if ((node.tagName || "").toUpperCase() === "A" && node.getAttribute("href")) {
+          try { sessionStorage.setItem("dbAllowAutoplay", String(Date.now() + 3000)); } catch (e) {}
+          autoplayAllowedUntil = Date.now() + 3000;
+          return;
+        }
+      }
+    }
   }
 
   function setupMediaInteraction() {
@@ -310,6 +342,8 @@
   // the page background or a key press on <body> allowed autoplay. Now the walk
   // starts at the media and stops after a few levels.
   function isUserPlayback(media) {
+    if (Date.now() < autoplayAllowedUntil) return true;
+    if (Date.now() - lastKeydownAt < GESTURE_WINDOW_MS) return true;
     if (!gestureTarget || !gestureAt) return false;
     if (Date.now() - gestureAt > GESTURE_WINDOW_MS) return false;
     try {
@@ -523,15 +557,107 @@
       createdPlaceholders.delete(ph);
       placeholderOwner.delete(ph);
       if (owner && placeholderOf.get(owner) === ph) placeholderOf.delete(owner);
+      // If the site removed our placeholder but the owner is still hidden,
+      // restore its style so it does not stay invisible.
+      if (owner && owner.isConnected && originalStyle.has(owner) && !features.imageFrame && !features.imageRemove && !features.videoCanvasBlock) {
+        restoreStyle(owner);
+      }
     }
   }
 
+  function pruneAll() {
+    try {
+      for (const s of [hiddenByLevel2, hiddenByLevel3, hiddenByLevel4, mutedElements, transformedElements, pendingRoots, modifiedElements]) {
+        for (const el of Array.from(s)) {
+          if (!el || !el.isConnected) s.delete(el);
+        }
+      }
+      for (const ph of Array.from(createdPlaceholders)) {
+        if (!ph || !ph.isConnected) {
+          createdPlaceholders.delete(ph);
+          placeholderOwner.delete(ph);
+        }
+      }
+      for (const [link, entry] of Array.from(faviconOriginals)) {
+        if (!link || !link.isConnected) faviconOriginals.delete(link);
+      }
+      if (insertedFaviconLink && !insertedFaviconLink.isConnected) insertedFaviconLink = null;
+    } catch (e) {}
+  }
+
+  function restoreDisconnected() {
+    try {
+      if (!features.imageFrame) {
+        for (const el of Array.from(hiddenByLevel2)) {
+          if (el && el.isConnected) { restoreStyle(el); hiddenByLevel2.delete(el); }
+        }
+      }
+      if (!features.imageRemove) {
+        for (const el of Array.from(hiddenByLevel4)) {
+          if (el && el.isConnected) { restoreStyle(el); hiddenByLevel4.delete(el); }
+        }
+      }
+      if (!features.videoCanvasBlock) {
+        for (const el of Array.from(hiddenByLevel3)) {
+          if (el && el.isConnected) { restoreStyle(el); hiddenByLevel3.delete(el); }
+        }
+      }
+      if (!features.mediaMute) {
+        for (const el of Array.from(mutedElements)) {
+          if (!el || !el.isConnected) continue;
+          const origMuted = mediaOriginalMuted.get(el);
+          try { el.muted = (origMuted === undefined ? false : origMuted); } catch (e) {}
+          mediaOriginalMuted.delete(el);
+          mediaOriginalAutoplay.delete(el);
+          mediaOriginalPaused.delete(el);
+          mutedElements.delete(el);
+        }
+      }
+    } catch (e) {}
+  }
+
   // ---------- Transform one element ----------
+  const lastPlaceholderKey = new WeakMap();
+  function placeholderKey(el) {
+    try { return (el.getAttribute("src") || "") + "\n" + (el.getAttribute("alt") || "") + "\n" + (el.getAttribute("aria-label") || ""); } catch (e) { return ""; }
+  }
+  function updatePlaceholder(el) {
+    const ph = placeholderOf.get(el);
+    if (!ph) return;
+    const key = placeholderKey(el);
+    if (lastPlaceholderKey.get(el) === key) return;
+    lastPlaceholderKey.set(el, key);
+    try {
+      const label = imageLabel(el);
+      ph.textContent = label;
+      ph.setAttribute("aria-label", label);
+      const rect = el.getBoundingClientRect();
+      const attrW = parseFloat(el.getAttribute("width"));
+      const attrH = parseFloat(el.getAttribute("height"));
+      const w = rect.width > 0 ? rect.width : (isFinite(attrW) ? attrW : 0);
+      const h = rect.height > 0 ? rect.height : (isFinite(attrH) ? attrH : 0);
+      if (w > 0) ph.style.width = Math.round(w) + "px";
+      if (h >= 32) ph.style.minHeight = Math.round(h) + "px";
+    } catch (e) {}
+  }
+
   function transformEl(el, level) {
     if (!el || isInternal(el)) return;
+    const tag = (el.tagName || "").toUpperCase();
+
+    // If this node was reused (src/alt changed) while the frame feature is on,
+    // refresh its placeholder instead of adding a second one.
+    if (placeholderOf.get(el) && features.imageFrame && !features.imageRemove) {
+      const key = placeholderKey(el);
+      if (lastPlaceholderKey.get(el) !== key) {
+        updatePlaceholder(el);
+      }
+      markProcessed(el, level);
+      return;
+    }
+
     const done = doneLevel(el);
     if (done >= level) return;
-    const tag = (el.tagName || "").toUpperCase();
 
           if (tag === "IMG") {
         if (features.imageRemove) {
@@ -664,8 +790,9 @@
       return;
     }
     isProcessing = true;
-    // Do not run heavy DOM work while the user is scrolling.
-    if (Date.now() < scrollingUntil) {
+    // Do not run heavy DOM work while the user is scrolling, unless a user
+    // action requested an immediate apply.
+    if (!forceProcessNow && Date.now() < scrollingUntil) {
       isProcessing = false;
       processQueued = true;
       scheduleProcess();
@@ -723,6 +850,8 @@
       if (Date.now() - lastPruneAt >= PRUNE_INTERVAL_MS) {
         lastPruneAt = Date.now();
         prunePlaceholders();
+        pruneAll();
+        restoreDisconnected();
       }
     } catch (e) {}
     isProcessing = false;
@@ -734,6 +863,7 @@
   }
 
   let scrollingUntil = 0;
+  let forceProcessNow = false;
 
   function scheduleProcess() {
     if (processTimer) return;
@@ -758,6 +888,34 @@
 
   // ---------- MutationObserver ----------
   let observer = null;
+  // Best-effort shadow DOM coverage: observe open shadow roots when attached.
+  function observeShadowRoot(root) {
+    if (!root || root.__dbObserved) return;
+    root.__dbObserved = true;
+    try {
+      const o = new MutationObserver((mutations) => {
+        let has = false;
+        for (const m of mutations) {
+          if (m.type !== "childList") continue;
+          for (const n of m.addedNodes) {
+            if (n.nodeType === 1 && !isInternal(n)) { pendingRoots.add(n); has = true; }
+          }
+        }
+        if (has) scheduleProcess();
+      });
+      o.observe(root, { childList: true, subtree: true });
+    } catch (e) {}
+  }
+  try {
+    const origAttach = Element.prototype.attachShadow;
+    if (origAttach) {
+      Element.prototype.attachShadow = function (init) {
+        const r = origAttach.call(this, init);
+        try { observeShadowRoot(r); } catch (e) {}
+        return r;
+      };
+    }
+  } catch (e) {}
   function startObserver() {
     if (observer) return;
     observer = new MutationObserver((mutations) => {
@@ -797,7 +955,7 @@
   // ---------- Classifier ----------
   const classifierInflight = new Map();
   function cacheKey() {
-    try { return hostname() + "::" + (document.title || ""); } catch (e) { return hostname(); }
+    try { return hostname(); } catch (e) { return hostname(); }
   }
   async function sessionGet(keys) {
     return new Promise((resolve) => {
@@ -819,15 +977,21 @@
       };
       if (classifierMode === "model") {
         const key = cacheKey();
-        const cacheId = "clsCache_" + key;
         // Cache for 10 minutes (success only).
-        const cached = await sessionGet([cacheId]);
+        const all = await sessionGet(["clsCache"]);
         if (myGen !== activeApplyGen) return;
-        const c = cached[cacheId];
+        const cache = (all && all.clsCache) || {};
+        const c = cache[key];
         if (c && Date.now() - c.at < 10 * 60 * 1000) {
           classifierResult = { level: c.level, reasons: ["cached model result"] };
           modelRequestOk = true;
-          try { await sessionSet({ ["modelCap_" + hostname()]: { level: c.level, at: c.at } }); } catch (e) {}
+          // update modelCaps (single object) without all-keys read
+          try {
+            const mc = await sessionGet(["modelCaps"]);
+            const caps = (mc && mc.modelCaps) || {};
+            caps[hostname()] = { level: c.level, at: c.at };
+            await sessionSet({ modelCaps: caps });
+          } catch (e) {}
           return;
         }
         // Dedup concurrent requests for the same key.
@@ -859,11 +1023,39 @@
           modelRequestOk = true;
           // Cache only on success. Also keep a per-host cap so the site
           // blocker can match the effective (capped) level.
+          if (myGen !== activeApplyGen) return;
           try {
-            await sessionSet({
-              [cacheId]: { level: lvl, at: Date.now() },
-              ["modelCap_" + hostname()]: { level: lvl, at: Date.now() },
-            });
+            const at = Date.now();
+            // clsCache single object with cleanup + limit
+            const cRes = await sessionGet(["clsCache"]);
+            const clsCache = (cRes && cRes.clsCache) || {};
+            clsCache[key] = { level: lvl, at: at };
+            // cleanup expired + limit
+            const now = Date.now();
+            const keys = Object.keys(clsCache);
+            for (const k of keys) {
+              if (!clsCache[k] || now - clsCache[k].at > 10 * 60 * 1000) delete clsCache[k];
+            }
+            const remaining = Object.keys(clsCache);
+            if (remaining.length > 100) {
+              remaining.sort((a, b) => (clsCache[a].at || 0) - (clsCache[b].at || 0));
+              for (let i = 0; i < remaining.length - 100; i++) delete clsCache[remaining[i]];
+            }
+            // modelCaps single object
+            const mRes = await sessionGet(["modelCaps"]);
+            const modelCaps = (mRes && mRes.modelCaps) || {};
+            modelCaps[hostname()] = { level: lvl, at: at };
+            // cleanup expired + limit
+            const mKeys = Object.keys(modelCaps);
+            for (const k of mKeys) {
+              if (!modelCaps[k] || now - modelCaps[k].at > 10 * 60 * 1000) delete modelCaps[k];
+            }
+            const mRemaining = Object.keys(modelCaps);
+            if (mRemaining.length > 100) {
+              mRemaining.sort((a, b) => (modelCaps[a].at || 0) - (modelCaps[b].at || 0));
+              for (let i = 0; i < mRemaining.length - 100; i++) delete modelCaps[mRemaining[i]];
+            }
+            await sessionSet({ clsCache: clsCache, modelCaps: modelCaps });
           } catch (e) {}
           try { chrome.runtime.sendMessage({ type: "rebuildRules" }, () => { void chrome.runtime.lastError; }); } catch (e) {}
           return;
@@ -957,11 +1149,15 @@
         lastMonoReAddAt = 0;
       }
       if (o.favicon && !n.favicon) {
-        for (const [link, snapshot] of Array.from(faviconOriginals)) {
+        for (const [link, entry] of Array.from(faviconOriginals)) {
           try {
+            const snapshot = entry && entry.snapshot ? entry.snapshot : null;
             if (!snapshot) { if (link && link.isConnected) link.remove(); continue; }
             const fresh = snapshot.cloneNode(false);
             if (link && link.isConnected && link.parentNode) {
+              link.parentNode.insertBefore(fresh, link);
+              link.remove();
+            } else if (link && link.parentNode) {
               link.parentNode.insertBefore(fresh, link);
               link.remove();
             } else {
@@ -971,7 +1167,7 @@
         }
         faviconOriginals.clear();
         if (insertedFaviconLink) {
-          try { insertedFaviconLink.remove(); } catch (e) {}
+          try { if (insertedFaviconLink.isConnected) insertedFaviconLink.remove(); } catch (e) {}
           insertedFaviconLink = null;
         }
         try {
@@ -1008,10 +1204,12 @@
             if (origAutoplay === null || origAutoplay === undefined) el.removeAttribute("autoplay");
             else el.setAttribute("autoplay", origAutoplay);
           } catch (e) {}
-          const wasPaused = mediaOriginalPaused.get(el);
-          if (wasPaused === false) {
-            try { el.play(); } catch (e) {}
-          }
+          // Do not auto-play on restore; discard saved state for next time.
+        }
+        for (const el of Array.from(mutedElements)) {
+          mediaOriginalMuted.delete(el);
+          mediaOriginalAutoplay.delete(el);
+          mediaOriginalPaused.delete(el);
         }
         mutedElements.clear();
       }
@@ -1070,10 +1268,11 @@
             if (origAutoplay === null || origAutoplay === undefined) el.removeAttribute("autoplay");
             else el.setAttribute("autoplay", origAutoplay);
           } catch (e) {}
-          const wasPaused = mediaOriginalPaused.get(el);
-          if (wasPaused === false) {
-            try { el.play(); } catch (e) {}
-          }
+        }
+        for (const el of Array.from(mutedElements)) {
+          mediaOriginalMuted.delete(el);
+          mediaOriginalAutoplay.delete(el);
+          mediaOriginalPaused.delete(el);
         }
         mutedElements.clear();
         imagePlaceholdersRemoved = false;
@@ -1084,11 +1283,15 @@
         // Remove the blanked link and add a fresh element with the original
         // attributes. Setting href back on the same element can keep the
         // browser's cached blank icon.
-        for (const [link, snapshot] of Array.from(faviconOriginals)) {
+        for (const [link, entry] of Array.from(faviconOriginals)) {
           try {
+            const snapshot = entry && entry.snapshot ? entry.snapshot : null;
             if (!snapshot) { if (link && link.isConnected) link.remove(); continue; }
             const fresh = snapshot.cloneNode(false);
             if (link && link.isConnected && link.parentNode) {
+              link.parentNode.insertBefore(fresh, link);
+              link.remove();
+            } else if (link && link.parentNode) {
               link.parentNode.insertBefore(fresh, link);
               link.remove();
             } else {
@@ -1098,7 +1301,7 @@
         }
         faviconOriginals.clear();
         if (insertedFaviconLink) {
-          try { insertedFaviconLink.remove(); } catch (e) {}
+          try { if (insertedFaviconLink.isConnected) insertedFaviconLink.remove(); } catch (e) {}
           insertedFaviconLink = null;
         }
         try {
@@ -1118,7 +1321,7 @@
     } catch (e) {}
   }
 
-  function applyBaseline(level) {
+  function applyBaseline(level, immediate) {
     if (level < currentLevel) restoreTo(level);
     currentLevel = level;
     if (currentLevel < 3) imagePlaceholdersRemoved = false;
@@ -1130,6 +1333,7 @@
     }
     pendingRoots.add(document.documentElement);
     if (document.body) pendingRoots.add(document.body);
+    if (immediate) forceProcessNow = true;
     if (isProcessing) {
       processQueued = true;
     } else {
@@ -1137,6 +1341,7 @@
       processPending();
     }
     scheduleProcess();
+    forceProcessNow = false;
   }
 
   function deriveFeatures(effectiveLevel) {
@@ -1156,28 +1361,34 @@
 
   async function invalidateClassifierCache() {
     try {
-      const cacheId = "clsCache_" + cacheKey();
-      const capId = "modelCap_" + hostname();
-      await new Promise((resolve) => {
-        try { chrome.storage.session.remove([cacheId, capId], () => resolve()); } catch (e) { resolve(); }
-      });
+      const key = cacheKey();
+      const host = hostname();
+      const cRes = await sessionGet(["clsCache"]);
+      const clsCache = (cRes && cRes.clsCache) || {};
+      delete clsCache[key];
+      const mRes = await sessionGet(["modelCaps"]);
+      const modelCaps = (mRes && mRes.modelCaps) || {};
+      delete modelCaps[host];
+      await sessionSet({ clsCache: clsCache, modelCaps: modelCaps });
     } catch (e) {}
   }
 
-  function applyEffectiveLevel(baseUserLevel, effectiveLevel, gen) {
+  function applyEffectiveLevel(baseUserLevel, effectiveLevel, gen, immediate) {
     if (gen && gen !== activeApplyGen) return;
     userLevel = baseUserLevel;
     const oldFeatures = Object.assign({}, lastFeatures);
     deriveFeatures(effectiveLevel);
     syncFaviconWatch();
+    if (immediate) forceProcessNow = true;
 
     const synth = currentLevelSynthetic();
     // Reading mode is part of MAX, in level mode only.
     const maxActive = enabled && mode === "level" && effectiveLevel >= 3;
 
     if (readingMode) {
-      if (!maxActive || readingUrl !== location.href || readingImagesApplied !== readingImages) {
-        exitReadingMode();
+      const discard = (readingUrl !== location.href);
+      if (!maxActive || discard || readingImagesApplied !== readingImages) {
+        exitReadingMode(discard);
       }
     }
     if (!maxActive) readingAttemptKey = "";
@@ -1214,28 +1425,53 @@
       }
     }
 
-    // MAX on an article page: build the reading view from a clean DOM, then
-    // apply the MAX classes. Non-article pages keep the normal MAX effects.
+    // MAX on an article page: try reading view only after Readability succeeds.
+    // Do not restoreTo(0) before trying; on failure keep MAX effects and retry later.
     if (maxActive && !readingMode) {
-      const attemptKey = location.href + "\n" + (document.title || "");
+      const attemptKey = location.href + "\n" + (readingImages ? "1" : "0");
       if (readingAttemptKey !== attemptKey) {
         readingAttemptKey = attemptKey;
-        restoreTo(0);
-        currentLevel = 0;
-        enterReadingMode(true);
+        const ok = enterReadingMode(true);
+        if (!ok) {
+          readingAttemptKey = "";
+          setTimeout(() => {
+            try {
+              if (enabled && mode === "level" && (levelForHost(siteOverrides, hostname(), globalLevel) >= 3)) {
+                const k2 = location.href + "\n" + (readingImages ? "1" : "0");
+                if (readingAttemptKey !== k2 && !readingMode) {
+                  readingAttemptKey = k2;
+                  const ok2 = enterReadingMode(true);
+                  if (!ok2) readingAttemptKey = "";
+                }
+              }
+            } catch (e) {}
+          }, 1500);
+        }
       }
     }
 
+    // Reset mono/style re-add counters on deliberate apply.
+    monoReAdds = 0;
+    lastMonoReAddAt = 0;
+    styleReAdds = 0;
+
     lastFeatures = Object.assign({}, features);
-    applyBaseline(synth);
+    applyBaseline(synth, immediate);
     appliedEffectiveLevel = effectiveLevel;
+    forceProcessNow = false;
   }
 
-  async function applySettings(opts) {
+  let applyChain = Promise.resolve();
+  async function applySettingsImpl(opts) {
     const fromUser = !!(opts && opts.invalidateClassifier);
+    const immediate = !!(opts && (opts.immediate || opts.fromUser));
     const gen = ++activeApplyGen;
     const data = await storageGet(["enabled", "globalLevel", "siteOverrides", "classifierMode", "blockedDomains", "mode", "customSettings", "readingImages"]);
     if (gen !== activeApplyGen) return;
+    // Dedupe identical consecutive applies (e.g. storage event + direct message).
+    const sig = JSON.stringify([data.enabled, data.globalLevel, data.siteOverrides, data.classifierMode, data.blockedDomains, data.mode, data.customSettings, data.readingImages]);
+    if (sig === lastSettingsSignature) return;
+    lastSettingsSignature = sig;
     enabled = data.enabled !== false;
     globalLevel = clampLevel(data.globalLevel, 1);
     siteOverrides = normalizeOverrides(data.siteOverrides);
@@ -1260,7 +1496,13 @@
 
     // Apply the user level at once. The model result only lowers it later, so
     // the page is never left unprotected while the request is in flight.
-    applyEffectiveLevel(baseUserLevel, baseUserLevel, gen);
+    // On SPA re-classification, do not jump up to the user level: keep the
+    // previous effective level until the classifier finishes.
+    let initialEffective = baseUserLevel;
+    if (wantsClassifier && appliedEffectiveLevel > 0 && baseUserLevel > appliedEffectiveLevel) {
+      initialEffective = appliedEffectiveLevel;
+    }
+    applyEffectiveLevel(baseUserLevel, initialEffective, gen, immediate);
 
     if (wantsClassifier) {
       (async () => {
@@ -1281,6 +1523,12 @@
         } catch (e) {}
       })();
     }
+  }
+
+  function applySettings(opts) {
+    const run = () => applySettingsImpl(opts);
+    applyChain = applyChain.then(run, run);
+    return applyChain;
   }
 
   function setupScrollTracking() {
@@ -1408,13 +1656,24 @@
     } catch (e) {}
   }
 
-  function exitReadingMode() {
+  function exitReadingMode(discard) {
     if (!readingMode) return;
-    restoreReadingNodes();
+    try {
+      if (readingContainer && readingContainer.parentNode) readingContainer.parentNode.removeChild(readingContainer);
+      readingContainer = null;
+      if (!discard && readingSavedNodes) {
+        const nodes = readingSavedNodes;
+        readingSavedNodes = null;
+        for (const n of nodes) { try { document.body.appendChild(n); } catch (e) {} }
+      } else {
+        readingSavedNodes = null;
+      }
+    } catch (e) {}
     document.documentElement.classList.remove("db-reading-mode");
     readingMode = false;
     readingUrl = "";
-    try { window.scrollTo(0, readingScrollY); } catch (e) {}
+    readingAttemptKey = "";
+    try { if (!discard) window.scrollTo(0, readingScrollY); } catch (e) {}
   }
 
   // ---------- Init ----------

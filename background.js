@@ -44,21 +44,21 @@ importScripts("shared.js");
   // Model results are cached per host by content.js (modelCap_<host>). The
   // model only lowers the effective level, so the blocker must use the same cap.
   const MODEL_CAP_TTL_MS = 10 * 60 * 1000;
-  function sessionGetAll() {
+  async function sessionGet(keys) {
     return new Promise((resolve) => {
-      try { chrome.storage.session.get(null, (r) => resolve(r || {})); } catch (e) { resolve({}); }
+      try { chrome.storage.session.get(keys, (r) => resolve(r || {})); } catch (e) { resolve({}); }
     });
   }
   async function readModelCaps() {
-    const all = await sessionGetAll();
+    const res = await sessionGet(["modelCaps"]);
+    const all = (res && res.modelCaps) || {};
     const caps = {};
     const now = Date.now();
     for (const k of Object.keys(all)) {
-      if (k.indexOf("modelCap_") !== 0) continue;
       const v = all[k];
       if (!v || typeof v.level !== "number" || typeof v.at !== "number") continue;
       if (now - v.at > MODEL_CAP_TTL_MS) continue;
-      caps[k.slice("modelCap_".length)] = clampLevel(v.level, 0);
+      caps[k] = clampLevel(v.level, 0);
     }
     return caps;
   }
@@ -176,15 +176,24 @@ importScripts("shared.js");
         removeRuleIds: removeIds,
         addRules: addRules,
       });
+      try { chrome.storage.local.remove("dnrError"); } catch (e) {}
     } catch (e) {
       console.error("DNR update failed", e);
+      try { chrome.storage.local.set({ dnrError: String(e && e.message ? e.message : e) }); } catch (e2) {}
     }
   }
 
   // ---------- Original URL of a blocked tab ----------
   // chrome.storage.session survives a sleeping service worker; a memory Map does not.
+  // Keep an in-memory cache too, so blocked.html can read the URL before the
+  // async session write finishes.
+  const blockedUrlMemory = new Map();
   function blockedKey(tabId) {
     return "blockedUrl_" + tabId;
+  }
+  function rememberBlockedUrl(tabId, url) {
+    blockedUrlMemory.set(tabId, url);
+    sessionSet({ [blockedKey(tabId)]: url });
   }
 
   function sessionGet(keys) {
@@ -273,19 +282,35 @@ importScripts("shared.js");
       });
       for (const tab of tabs) {
         if (!tab || typeof tab.id !== "number" || typeof tab.url !== "string") continue;
+        const freshData = await getStorage(SETTINGS_KEYS);
+        const freshSettings = settingsOf(freshData);
+        const freshActive = freshSettings.enabled && freshData.siteBlockerEnabled !== false;
+        const freshBlockedDomains = normalizeDomains(freshData.blockedDomains || []);
+        const freshOverrides = normalizeOverrides(freshData.siteOverrides);
+        const freshGlobalLevel = clampLevel(freshData.globalLevel, 1);
+        const freshCaps = freshSettings.classifierMode === "model" ? await readModelCaps() : null;
+        const freshShouldBlock = (host) => {
+          if (!freshActive || !host) return false;
+          if (!freshBlockedDomains.some((d) => hostMatchesDomain(host, d))) return false;
+          return effectiveLevelForHost(freshSettings, host, freshOverrides, freshGlobalLevel, freshCaps) >= 3;
+        };
         if (tab.url.indexOf(blockedUrl) === 0) {
-          const res = await sessionGet([blockedKey(tab.id)]);
-          const orig = res[blockedKey(tab.id)];
+          let orig = blockedUrlMemory.get(tab.id);
+          if (!orig) {
+            const res = await sessionGet([blockedKey(tab.id)]);
+            orig = res[blockedKey(tab.id)];
+            if (orig) blockedUrlMemory.set(tab.id, orig);
+          }
           if (!orig) continue;
           let host = "";
           try { host = normalizeHost(new URL(orig).hostname); } catch (e) {}
-          if (shouldBlock(host)) continue;
+          if (freshShouldBlock(host)) continue;
           await sessionRemove([blockedKey(tab.id)]);
           try { chrome.tabs.update(tab.id, { url: orig }, () => { void chrome.runtime.lastError; }); } catch (e) {}
-        } else if (active && /^https?:\/\//i.test(tab.url)) {
+        } else if (freshActive && /^https?:\/\//i.test(tab.url)) {
           let host = "";
           try { host = normalizeHost(new URL(tab.url).hostname); } catch (e) { continue; }
-          if (!shouldBlock(host)) continue;
+          if (!freshShouldBlock(host)) continue;
           await sessionSet({ [blockedKey(tab.id)]: tab.url });
           try { chrome.tabs.update(tab.id, { url: blockedUrl }, () => { void chrome.runtime.lastError; }); } catch (e) {}
         }
@@ -311,7 +336,7 @@ importScripts("shared.js");
         const overrides = normalizeOverrides(data.siteOverrides);
         const caps = settings.classifierMode === "model" ? await readModelCaps() : null;
         if (effectiveLevelForHost(settings, host, overrides, globalLevel, caps) < 3) return;
-        sessionSet({ [blockedKey(details.tabId)]: details.url });
+        rememberBlockedUrl(details.tabId, details.url);
       });
     });
   } catch (e) {}
@@ -413,8 +438,14 @@ importScripts("shared.js");
         sendResponse({ url: null });
         return true;
       }
+      if (blockedUrlMemory.has(tabId)) {
+        sendResponse({ url: blockedUrlMemory.get(tabId) });
+        return true;
+      }
       sessionGet([blockedKey(tabId)]).then((res) => {
-        sendResponse({ url: res[blockedKey(tabId)] || null });
+        const u = res[blockedKey(tabId)] || null;
+        if (u) blockedUrlMemory.set(tabId, u);
+        sendResponse({ url: u });
       });
       return true;
     }

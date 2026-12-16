@@ -37,8 +37,10 @@
       const btn = document.createElement("button");
       btn.textContent = "削除";
       btn.addEventListener("click", async () => {
-        delete overrides[k];
-        await setStorage({ siteOverrides: overrides });
+        const fresh = await getStorage(["siteOverrides"]);
+        const ov = normalizeOverrides(fresh.siteOverrides);
+        delete ov[k];
+        await setStorage({ siteOverrides: ov });
         renderOverrides();
       });
       div.appendChild(span);
@@ -93,6 +95,11 @@
     document.querySelectorAll("[data-feat]").forEach((cb) => { cs[cb.getAttribute("data-feat")] = cb.checked; });
     await setStorage({ customSettings: normalizeCustomSettings(cs), mode: "custom" });
     $("customStatus").textContent = "保存しました（カスタムモードを有効にしました）";
+    setTimeout(() => { $("customStatus").textContent = ""; }, 3000);
+  });
+  $("disableCustom").addEventListener("click", async () => {
+    await setStorage({ mode: "level" });
+    $("customStatus").textContent = "カスタムモードをオフにしました";
     setTimeout(() => { $("customStatus").textContent = ""; }, 3000);
   });
 

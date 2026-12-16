@@ -10,7 +10,7 @@
   const normalizeCustomSettings = (o) => (S.normalizeCustomSettings ? S.normalizeCustomSettings(o) : (o || {}));
 
   function getStorage(keys) { return new Promise((resolve) => chrome.storage.local.get(keys, (r) => resolve(r || {}))); }
-  function setStorage(obj) { return new Promise((resolve) => chrome.storage.local.set(obj, () => resolve())); }
+  function setStorage(obj) { return new Promise((resolve) => { try { chrome.storage.local.set(obj, () => { if (chrome.runtime.lastError) { resolve(false); return; } resolve(true); }); } catch (e) { resolve(false); } }); }
 
   function activeTab() { return new Promise((resolve) => { chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => resolve((tabs && tabs[0]) || null)); }); }
   function liveDebug(tabId) { return new Promise((resolve) => { if (typeof tabId !== "number") { resolve(null); return; } try { chrome.tabs.sendMessage(tabId, { type: "db-get-debug" }, (res) => { if (chrome.runtime.lastError) { resolve(null); return; } resolve(res && res.ok && res.info ? res.info : null); }); } catch (e) { resolve(null); } }); }
@@ -33,6 +33,16 @@
     } catch (e) {}
   }
 
+  function applyCustomModeUI(on) {
+    document.querySelectorAll(".level-btn").forEach((b) => { b.disabled = !!on; });
+    const so = $("siteOverride");
+    if (so) so.disabled = !!on;
+    const hint = $("levelHint");
+    if (hint) hint.textContent = on
+      ? "カスタムモード中はレベルボタン・サイト別上書きは無効です。"
+      : "レベルを押すと全体のレベルが変わり、すべてのサイトに適用されます。";
+  }
+
   async function init() {
     const data = await getStorage(["enabled","globalLevel","siteOverrides","classifierMode","mode","customSettings","readingImages","siteBlockerEnabled"]);
     const enabled = data.enabled !== false;
@@ -42,6 +52,7 @@
     $("modeBadge").textContent = currentMode === "custom" ? "カスタム" : "レベル";
     $("customModeToggle").checked = (currentMode === "custom");
     $("customPanel").style.display = currentMode === "custom" ? "block" : "none";
+    applyCustomModeUI(currentMode === "custom");
     const cs = normalizeCustomSettings(data.customSettings);
     document.querySelectorAll("[data-feat]").forEach((cb) => { cb.checked = !!cs[cb.getAttribute("data-feat")]; });
     $("readingImages").checked = (data.readingImages !== false);
@@ -105,6 +116,7 @@
   // level button click -> set global level
   document.querySelectorAll(".level-btn").forEach((b) => {
     b.addEventListener("click", async () => {
+      if (currentMode === "custom") return;
       const lvl = parseInt(b.getAttribute("data-level"), 10);
       await setStorage({ globalLevel: clampLevel(lvl, 1) });
       highlightLevel(lvl);
@@ -139,6 +151,7 @@
     $("customPanel").style.display = on ? "block" : "none";
     $("modeBadge").textContent = on ? "カスタム" : "レベル";
     currentMode = on ? "custom" : "level";
+    applyCustomModeUI(on);
     await applyToActiveTab();
     setTimeout(refreshDebug, 300);
   });

@@ -7,9 +7,10 @@
   const S = self.DBShared || {};
   const normalizeHost = (h) => (S.normalizeHost ? S.normalizeHost(h) : String(h || "").toLowerCase());
   const normalizeOverrides = (m) => (S.normalizeOverrides ? S.normalizeOverrides(m) : (m || {}));
+  const normalizeCustomSettings = (o) => (S.normalizeCustomSettings ? S.normalizeCustomSettings(o) : (o || {}));
 
-  const params = new URLSearchParams(location.search);
-  let orig = params.get("url") || "";
+  // Ignore any ?url= parameter: it could be attacker-supplied. Always ask
+  // the background for the stored original URL.
   const el = document.getElementById("orig");
 
   function show(url) {
@@ -23,6 +24,8 @@
   function hostOf(url) {
     try { return normalizeHost(new URL(url).hostname); } catch (e) { return ""; }
   }
+
+  let orig = "";
 
   function ask(triesLeft) {
     try {
@@ -48,45 +51,57 @@
     setTimeout(() => ask(triesLeft - 1), 300);
   }
 
-  if (orig) {
-    show(orig);
-  } else {
-    ask(4);
-  }
+  ask(8);
 
   // Lower the level for this site only. Writing globalLevel here used to drop
   // every other site to Level 2 as well.
   document.getElementById("lower").addEventListener("click", function () {
     const host = hostOf(orig);
+    // If orig is not known yet, try to derive from the page's referrer? No:
+    // without a host we cannot scope the change, so just go back.
     if (!host) {
       el.textContent = "元のURLが分からないため、このサイトだけの設定を変更できません。ブラウザの戻るボタンで戻ってください。";
       return;
     }
-    chrome.storage.local.get(["siteOverrides"], function (data) {
+    chrome.storage.local.get(["siteOverrides", "mode", "customSettings"], function (data) {
+      const mode = data && data.mode === "custom" ? "custom" : "level";
+      if (mode === "custom") {
+        // Custom mode ignores site overrides: drop the MAX-level features so
+        // the effective level falls below 3 and the site is no longer blocked.
+        const cs = normalizeCustomSettings ? normalizeCustomSettings(data.customSettings) : (data.customSettings || {});
+        cs.imageRemove = false;
+        cs.videoCanvasBlock = false;
+        cs.webglDisable = false;
+        chrome.storage.local.set({ customSettings: cs }, function () {
+          finishEscape();
+        });
+        return;
+      }
       const overrides = normalizeOverrides(data && data.siteOverrides);
       overrides[host] = 2;
       chrome.storage.local.set({ siteOverrides: overrides }, function () {
-        // The DNR rules are rebuilt asynchronously. Navigating now can hit the
-        // old rule and land back here, so wait for the rebuild to finish.
-        let moved = false;
-        const go = () => {
-          if (moved) return;
-          moved = true;
-          if (orig) location.href = orig;
-          else history.back();
-        };
-        try {
-          chrome.runtime.sendMessage({ type: "rebuildRules" }, () => {
-            void chrome.runtime.lastError;
-            go();
-          });
-        } catch (e) {
-          go();
-        }
-        // Do not wait forever if the worker does not answer.
-        setTimeout(go, 2000);
+        finishEscape();
       });
     });
+
+    function finishEscape() {
+      let moved = false;
+      const go = () => {
+        if (moved) return;
+        moved = true;
+        if (orig) location.href = orig;
+        else history.back();
+      };
+      try {
+        chrome.runtime.sendMessage({ type: "rebuildRules" }, () => {
+          void chrome.runtime.lastError;
+          go();
+        });
+      } catch (e) {
+        go();
+      }
+      setTimeout(go, 2000);
+    }
   });
 
   document.getElementById("opts").addEventListener("click", function (e) {
