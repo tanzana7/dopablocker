@@ -206,7 +206,16 @@
       html.db-max [class*="icon"], html.db-max i[class*="fa"] {
         display: none !important;
       }
-      html.db-max * { background-image: none !important; }
+      /* Keep controls usable: do not hide icons inside buttons/links. */
+      html.db-max button img, html.db-max button svg,
+      html.db-max a img, html.db-max a svg,
+      html.db-max [role="button"] img, html.db-max [role="button"] svg {
+        display: inline !important;
+      }
+      /* Limit background-image removal to non-control elements. */
+      html.db-max *:not(button):not(a):not(input):not([role="button"]) {
+        background-image: none !important;
+      }
       /* Reading view built inside MAX keeps its images visible. */
       html.db-max #db-reading img, html.db-max #db-reading svg {
         display: inline-block !important;
@@ -290,8 +299,19 @@
     }
   }
 
+  function extensionAlive() {
+    try { return !!(chrome && chrome.runtime && chrome.runtime.id); } catch (e) { return false; }
+  }
+
   function updateMonoOverlay(level) {
     const id = "db-mono-overlay";
+    if (!extensionAlive()) {
+      const stale = document.getElementById(id);
+      if (stale) try { stale.remove(); } catch (e) {}
+      monoReAdds = 0;
+      lastMonoReAddAt = 0;
+      return;
+    }
     let el = document.getElementById(id);
     if (level < 1) {
       if (el) el.remove();
@@ -341,17 +361,6 @@
     gestureAt = Date.now();
     const type = e && e.type;
     if (type === "keydown") lastKeydownAt = Date.now();
-    // A click on a link that navigates (e.g. a video thumbnail) allows
-    // autoplay on the destination page for a short time.
-    if (type === "click") {
-      let node = t;
-      for (let i = 0; node && i < 6; i++, node = node.parentElement) {
-        if (node.nodeType !== 1) continue;
-        if ((node.tagName || "").toUpperCase() === "A" && node.getAttribute("href")) {
-          return;
-        }
-      }
-    }
   }
 
   function setupMediaInteraction() {
@@ -605,6 +614,12 @@
         if (!link || !link.isConnected) faviconOriginals.delete(link);
       }
       if (insertedFaviconLink && !insertedFaviconLink.isConnected) insertedFaviconLink = null;
+      for (const el of Array.from(transformedElements)) {
+        if (!el || !el.isConnected) transformedElements.delete(el);
+      }
+      for (const el of Array.from(modifiedElements)) {
+        if (!el || !el.isConnected) modifiedElements.delete(el);
+      }
     } catch (e) {}
   }
 
@@ -758,7 +773,6 @@
           el.removeAttribute("autoplay");
           // Stop autoplay that already started. Playback the user just started
           // on the player is left alone.
-          if (!el.paused && !isUserPlayback(el)) el.pause();
         } catch (e) {}
       }
     } else if (tag === "AUDIO") {
@@ -771,7 +785,6 @@
           el.muted = true;
           el.autoplay = false;
           el.removeAttribute("autoplay");
-          if (!el.paused && !isUserPlayback(el)) el.pause();
         } catch (e) {}
       }
     } else if (tag === "CANVAS") {
@@ -813,6 +826,12 @@
       return;
     }
     isProcessing = true;
+    if (!extensionAlive()) {
+      const stale = document.getElementById("db-mono-overlay");
+      if (stale) try { stale.remove(); } catch (e) {}
+      isProcessing = false;
+      return;
+    }
     // Do not run heavy DOM work while the user is scrolling, unless a user
     // action requested an immediate apply.
     if (!forceProcessNow && Date.now() < scrollingUntil) {
@@ -895,7 +914,7 @@
   function scheduleProcess() {
     if (processTimer) return;
     const now = Date.now();
-    const delay = Math.max(0, THROTTLE_MS - (now - lastProcessTime), scrollingUntil - now);
+    const delay = forceProcessNow ? 0 : Math.max(0, THROTTLE_MS - (now - lastProcessTime), scrollingUntil - now);
     processTimer = setTimeout(() => {
       processTimer = null;
       if (isProcessing) {
@@ -1008,6 +1027,11 @@
       try { chrome.storage.session.set(obj, () => resolve()); } catch (e) { resolve(); }
     });
   }
+  async function sessionRemove(keys) {
+    return new Promise((resolve) => {
+      try { chrome.storage.session.remove(keys, () => resolve()); } catch (e) { resolve(); }
+    });
+  }
   async function runClassifier(gen) {
     const myGen = (typeof gen === "number") ? gen : activeApplyGen;
     try {
@@ -1019,20 +1043,14 @@
       if (classifierMode === "model") {
         const key = cacheKey();
         // Cache for 10 minutes (success only).
-        const all = await sessionGet(["clsCache"]);
-        const cache = (all && all.clsCache) || {};
-        const c = cache[key];
+        const cacheKeyStorage = "clsCache_" + encodeURIComponent(key);
+        const cachedRes = await sessionGet([cacheKeyStorage]);
+        const c = cachedRes && cachedRes[cacheKeyStorage];
         if (c && Date.now() - c.at < 10 * 60 * 1000) {
           if (myGen !== activeApplyGen) return;
           classifierResult = { level: c.level, reasons: ["cached model result"] };
           modelRequestOk = true;
-          // update modelCaps (single object) without all-keys read
-          try {
-            const mc = await sessionGet(["modelCaps"]);
-            const caps = (mc && mc.modelCaps) || {};
-            caps[hostname()] = { level: c.level, at: c.at };
-            await sessionSet({ modelCaps: caps });
-          } catch (e) {}
+          try { await sessionSet({ ["modelCap_" + hostname()]: { level: c.level, at: c.at } }); } catch (e) {}
           return;
         }
         // Dedup concurrent requests for the same key.
@@ -1066,36 +1084,9 @@
           // blocker can match the effective (capped) level.
             try {
             const at = Date.now();
-            // clsCache single object with cleanup + limit
-            const cRes = await sessionGet(["clsCache"]);
-            const clsCache = (cRes && cRes.clsCache) || {};
-            clsCache[key] = { level: lvl, at: at };
-            // cleanup expired + limit
-            const now = Date.now();
-            const keys = Object.keys(clsCache);
-            for (const k of keys) {
-              if (!clsCache[k] || now - clsCache[k].at > 10 * 60 * 1000) delete clsCache[k];
-            }
-            const remaining = Object.keys(clsCache);
-            if (remaining.length > 100) {
-              remaining.sort((a, b) => (clsCache[a].at || 0) - (clsCache[b].at || 0));
-              for (let i = 0; i < remaining.length - 100; i++) delete clsCache[remaining[i]];
-            }
-            // modelCaps single object
-            const mRes = await sessionGet(["modelCaps"]);
-            const modelCaps = (mRes && mRes.modelCaps) || {};
-            modelCaps[hostname()] = { level: lvl, at: at };
-            // cleanup expired + limit
-            const mKeys = Object.keys(modelCaps);
-            for (const k of mKeys) {
-              if (!modelCaps[k] || now - modelCaps[k].at > 10 * 60 * 1000) delete modelCaps[k];
-            }
-            const mRemaining = Object.keys(modelCaps);
-            if (mRemaining.length > 100) {
-              mRemaining.sort((a, b) => (modelCaps[a].at || 0) - (modelCaps[b].at || 0));
-              for (let i = 0; i < mRemaining.length - 100; i++) delete modelCaps[mRemaining[i]];
-            }
-            await sessionSet({ clsCache: clsCache, modelCaps: modelCaps });
+            const cacheKeyStorage = "clsCache_" + encodeURIComponent(key);
+            await sessionSet({ [cacheKeyStorage]: { level: lvl, at: at } });
+            await sessionSet({ ["modelCap_" + hostname()]: { level: lvl, at: at } });
           } catch (e) {}
           try { chrome.runtime.sendMessage({ type: "rebuildRules" }, () => { void chrome.runtime.lastError; }); } catch (e) {}
           return;
@@ -1411,229 +1402,6 @@
         }, 50);
         monoReAdds = 0;
         lastMonoReAddAt = 0;
-
-      }
-      if (o.favicon && !n.favicon) {
-        // Collect original hrefs from saved entries.
-        const descriptors = [];
-        for (const [link, entry] of Array.from(faviconOriginals)) {
-          try {
-            let href = null;
-            let rel = "icon";
-            if (entry && entry.snapshot) {
-              try { href = entry.snapshot.getAttribute("href"); } catch (e) {}
-              try { rel = entry.snapshot.getAttribute("rel") || rel; } catch (e) {}
-            }
-            if (href === null && entry && entry.originalHref) href = entry.originalHref;
-            const attrs = {};
-            if (entry && entry.snapshot) {
-              ["type","sizes","media","crossorigin"].forEach((a) => {
-                try { const v = entry.snapshot.getAttribute(a); if (v !== null) attrs[a] = v; } catch (e) {}
-              });
-            }
-            descriptors.push({ rel: rel, href: href, attrs: attrs });
-          } catch (e) {}
-        }
-        // Remove ALL existing icon links first.
-        try {
-          document.querySelectorAll('link[rel*="icon"]').forEach((link) => { try { link.remove(); } catch (e) {} });
-        } catch (e) {}
-        if (faviconWatchTimer) { try { clearInterval(faviconWatchTimer); } catch (e) {} faviconWatchTimer = null; }
-        if (insertedFaviconLink) {
-          try { if (insertedFaviconLink.isConnected) insertedFaviconLink.remove(); } catch (e) {}
-          insertedFaviconLink = null;
-        }
-        try {
-          document.querySelectorAll('link[data-db-internal="1"][rel*="icon"]').forEach((el) => { try { el.remove(); } catch (e) {} });
-        } catch (e) {}
-        faviconOriginals.clear();
-        // Append new links after a short delay so the browser re-fetches.
-        setTimeout(() => {
-          try {
-            const head = document.head || document.documentElement;
-            for (const d of descriptors) {
-              try {
-                const l = document.createElement("link");
-                if (d.rel) l.setAttribute("rel", d.rel);
-                const href = cacheBustHref(d.href);
-                if (href !== null && href !== undefined && String(href).trim() !== "") {
-                  l.setAttribute("href", href);
-                }
-                if (d.attrs) {
-                  for (const a of Object.keys(d.attrs)) {
-                    try { l.setAttribute(a, d.attrs[a]); } catch (e) {}
-                  }
-                }
-                head.appendChild(l);
-              } catch (e) {}
-            }
-          } catch (e) {}
-        }, 50);
-      }
-
-      if (o.imageFrame && !n.imageFrame) {
-        for (const ph of Array.from(createdPlaceholders)) {
-          const owner = placeholderOwner.get(ph);
-          if (owner && (owner.tagName || "").toUpperCase() === "IMG") {
-            removePlaceholder(owner);
-            if (owner.isConnected) restoreStyle(owner);
-          }
-        }
-        for (const el of Array.from(hiddenByLevel2)) {
-          if (el && el.isConnected) restoreStyle(el);
-        }
-        hiddenByLevel2.clear();
-      }
-      if (o.imageRemove && !n.imageRemove) {
-        for (const el of Array.from(hiddenByLevel4)) {
-          if (el && el.isConnected) restoreStyle(el);
-        }
-        hiddenByLevel4.clear();
-        imagePlaceholdersRemoved = false;
-      }
-      if (o.mediaMute && !n.mediaMute) {
-        for (const el of Array.from(mutedElements)) {
-          if (!el || !el.isConnected) continue;
-          const origMuted = mediaOriginalMuted.get(el);
-          try { el.muted = (origMuted === undefined ? false : origMuted); } catch (e) {}
-          const origAutoplay = mediaOriginalAutoplay.get(el);
-          try {
-            if (origAutoplay === null || origAutoplay === undefined) el.removeAttribute("autoplay");
-            else el.setAttribute("autoplay", origAutoplay);
-          } catch (e) {}
-          // Do not auto-play on restore; discard saved state for next time.
-        }
-        for (const el of Array.from(mutedElements)) {
-          mediaOriginalMuted.delete(el);
-          mediaOriginalAutoplay.delete(el);
-          mediaOriginalPaused.delete(el);
-        }
-        mutedElements.clear();
-      }
-      if (o.videoCanvasBlock && !n.videoCanvasBlock) {
-        for (const ph of Array.from(createdPlaceholders)) {
-          const owner = placeholderOwner.get(ph);
-          if (owner && ((owner.tagName || "").toUpperCase() === "VIDEO" || (owner.tagName || "").toUpperCase() === "CANVAS")) {
-            removePlaceholder(owner);
-            if (owner.isConnected) restoreStyle(owner);
-          }
-        }
-        for (const el of Array.from(hiddenByLevel3)) {
-          if (el && el.isConnected) restoreStyle(el);
-        }
-        hiddenByLevel3.clear();
-      }
-    } catch (e) {}
-  }
-
-  // Undo the effects of levels above `newLevel` so a level drop does not need
-  // a reload. Restores display, inline styles, mute state, favicons, CSS.
-  function restoreTo(newLevel) {
-    try {
-      if (newLevel < 3) {
-        for (const el of Array.from(hiddenByLevel4)) {
-          if (el && el.isConnected) restoreStyle(el);
-        }
-        hiddenByLevel4.clear();
-        for (const ph of Array.from(createdPlaceholders)) {
-          const owner = placeholderOwner.get(ph);
-          if (owner && (owner.tagName === "VIDEO" || owner.tagName === "CANVAS")) {
-            removePlaceholder(owner);
-            if (owner.isConnected) restoreStyle(owner);
-          }
-        }
-        hiddenByLevel3.clear();
-      }
-      if (newLevel < 2) {
-        for (const ph of Array.from(createdPlaceholders)) {
-          const owner = placeholderOwner.get(ph);
-          if (owner && owner.tagName === "IMG") {
-            removePlaceholder(owner);
-            if (owner.isConnected) restoreStyle(owner);
-          }
-        }
-        for (const el of Array.from(hiddenByLevel2)) {
-          if (el && el.isConnected) restoreStyle(el);
-        }
-        hiddenByLevel2.clear();
-        for (const el of Array.from(mutedElements)) {
-          if (!el || !el.isConnected) continue;
-          const origMuted = mediaOriginalMuted.get(el);
-          try { el.muted = (origMuted === undefined ? false : origMuted); } catch (e) {}
-          const origAutoplay = mediaOriginalAutoplay.get(el);
-          try {
-            if (origAutoplay === null || origAutoplay === undefined) el.removeAttribute("autoplay");
-            else el.setAttribute("autoplay", origAutoplay);
-          } catch (e) {}
-        }
-        for (const el of Array.from(mutedElements)) {
-          mediaOriginalMuted.delete(el);
-          mediaOriginalAutoplay.delete(el);
-          mediaOriginalPaused.delete(el);
-        }
-        mutedElements.clear();
-        imagePlaceholdersRemoved = false;
-      }
-      if (newLevel < 1) {
-        const ov = document.getElementById("db-mono-overlay");
-        if (ov) ov.remove();
-        // Collect original hrefs from saved entries.
-        const descriptors = [];
-        for (const [link, entry] of Array.from(faviconOriginals)) {
-          try {
-            let href = null;
-            let rel = "icon";
-            if (entry && entry.snapshot) {
-              try { href = entry.snapshot.getAttribute("href"); } catch (e) {}
-              try { rel = entry.snapshot.getAttribute("rel") || rel; } catch (e) {}
-            }
-            if (href === null && entry && entry.originalHref) href = entry.originalHref;
-            const attrs = {};
-            if (entry && entry.snapshot) {
-              ["type","sizes","media","crossorigin"].forEach((a) => {
-                try { const v = entry.snapshot.getAttribute(a); if (v !== null) attrs[a] = v; } catch (e) {}
-              });
-            }
-            descriptors.push({ rel: rel, href: href, attrs: attrs });
-          } catch (e) {}
-        }
-        // Remove ALL existing icon links first.
-        try {
-          document.querySelectorAll('link[rel*="icon"]').forEach((link) => { try { link.remove(); } catch (e) {} });
-        } catch (e) {}
-        if (faviconWatchTimer) { try { clearInterval(faviconWatchTimer); } catch (e) {} faviconWatchTimer = null; }
-        if (insertedFaviconLink) {
-          try { if (insertedFaviconLink.isConnected) insertedFaviconLink.remove(); } catch (e) {}
-          insertedFaviconLink = null;
-        }
-        try {
-          document.querySelectorAll('link[data-db-internal="1"][rel*="icon"]').forEach((n) => { try { n.remove(); } catch (e) {} });
-        } catch (e) {}
-        faviconOriginals.clear();
-        // Append new links after a short delay so the browser re-fetches.
-        setTimeout(() => {
-          try {
-            const head = document.head || document.documentElement;
-            for (const d of descriptors) {
-              try {
-                const l = document.createElement("link");
-                if (d.rel) l.setAttribute("rel", d.rel);
-                const href = cacheBustHref(d.href);
-                if (href !== null && href !== undefined && String(href).trim() !== "") {
-                  l.setAttribute("href", href);
-                }
-                if (d.attrs) {
-                  for (const a of Object.keys(d.attrs)) {
-                    try { l.setAttribute(a, d.attrs[a]); } catch (e) {}
-                  }
-                }
-                head.appendChild(l);
-              } catch (e) {}
-            }
-          } catch (e) {}
-        }, 50);
-        monoReAdds = 0;
-        lastMonoReAddAt = 0;
       }
 
       // Reset processed levels so raising again re-applies.
@@ -1674,7 +1442,8 @@
     if (!enabled) { features = f; return; }
     if (mode === "custom") {
       const cs = normalizeCustomSettings(customSettings);
-      const merged = mergeCustomSettings(cs, siteCustomSettings && siteCustomSettings[hostname()]);
+      const siteCustom = (S.findSiteCustomSettingsForHost ? S.findSiteCustomSettingsForHost(siteCustomSettings, hostname()) : (siteCustomSettings && siteCustomSettings[hostname()]));
+      const merged = mergeCustomSettings(cs, siteCustom);
       for (const k of Object.keys(f)) f[k] = !!merged[k];
     } else {
       const lvl = clampLevel(effectiveLevel, 0);
@@ -1689,13 +1458,7 @@
     try {
       const key = cacheKey();
       const host = hostname();
-      const cRes = await sessionGet(["clsCache"]);
-      const clsCache = (cRes && cRes.clsCache) || {};
-      delete clsCache[key];
-      const mRes = await sessionGet(["modelCaps"]);
-      const modelCaps = (mRes && mRes.modelCaps) || {};
-      delete modelCaps[host];
-      await sessionSet({ clsCache: clsCache, modelCaps: modelCaps });
+      await sessionRemove(["clsCache_" + encodeURIComponent(key), "modelCap_" + host]);
     } catch (e) {}
   }
 
@@ -1761,7 +1524,7 @@
           readingAttemptKey = "";
           setTimeout(() => {
             try {
-              if (enabled && mode === "level" && (levelForHost(siteOverrides, hostname(), globalLevel) >= 3)) {
+              if (gen === activeApplyGen && enabled && mode === "level" && (levelForHost(siteOverrides, hostname(), globalLevel) >= 3)) {
                 const k2 = location.href + "\n" + (readingImages ? "1" : "0");
                 if (readingAttemptKey !== k2 && !readingMode) {
                   readingAttemptKey = k2;
@@ -1794,12 +1557,12 @@
     // Dedupe identical consecutive applies (e.g. storage event + direct message).
     // Judge before advancing the generation counter. Include URL/title/API key so
     // SPA navigations, title changes and API key changes re-run the classifier.
-    const sig = JSON.stringify([data.enabled, data.globalLevel, data.siteOverrides, data.classifierMode, data.blockedDomains, data.mode, data.customSettings, data.siteCustomSettings, data.readingImages, data.adaptionApiKey, data.adaptionModel, data.adaptionStackId, location.href]);
-    if (sig === lastSettingsSignature) return;
-    lastSettingsSignature = sig;
+    const sig = JSON.stringify([data.enabled, data.globalLevel, data.siteOverrides, data.classifierMode, data.blockedDomains, data.mode, data.customSettings, data.siteCustomSettings, data.readingImages, data.adaptionApiKey, data.adaptionModel, data.adaptionStackId, location.href, document.title]);
+    const bypassDedupe = !!(opts && (opts.fromUser || opts.immediate || opts.invalidateClassifier));
+    if (!bypassDedupe && sig === lastSettingsSignature) return;
     const gen = ++activeApplyGen;
     enabled = data.enabled !== false;
-    globalLevel = clampLevel(data.globalLevel, 1);
+    globalLevel = clampLevel(data.globalLevel, 0);
     siteOverrides = normalizeOverrides(data.siteOverrides);
     classifierMode = data.classifierMode || "rule";
     blockedDomains = data.blockedDomains || [];
@@ -1830,6 +1593,7 @@
       initialEffective = appliedEffectiveLevel;
     }
     applyEffectiveLevel(baseUserLevel, initialEffective, gen, immediate);
+    lastSettingsSignature = sig;
 
     if (wantsClassifier) {
       (async () => {
@@ -1919,6 +1683,27 @@
     try {
       if (!document.body) { if (!silent) showReadingToast("記事が見つかりません"); return false; }
       if (typeof Readability === "undefined") { if (!silent) showReadingToast("記事が見つかりません"); return false; }
+      // Reject non-article pages before cloning/parsing, so YouTube feeds do
+      // not freeze the tab.
+      try {
+        const url = location.href || "";
+        if (/youtube\.com\/(watch|shorts|embed)|youtu\.be\//i.test(url)) { if (!silent) showReadingToast("記事が見つかりません"); return false; }
+        try {
+          const host = (location.hostname || "").toLowerCase().replace(/^www\./, "");
+          if (host === "youtube.com" || host.endsWith(".youtube.com")) {
+            const path = location.pathname || "/";
+            if (path === "/" || path === "" || /^\/(results|feed|channel|c\/|@|playlist)/i.test(path)) {
+              if (!silent) showReadingToast("記事が見つかりません"); return false;
+            }
+          }
+        } catch (e) {}
+        try {
+          const thumbCount = document.querySelectorAll('a[href*="/watch"], ytd-thumbnail, a#thumbnail').length;
+          if (thumbCount >= 8) { if (!silent) showReadingToast("記事が見つかりません"); return false; }
+          const ytImgs = document.querySelectorAll('img[src*="ytimg.com"], img[src*="youtube.com"]').length;
+          if (ytImgs >= 12) { if (!silent) showReadingToast("記事が見つかりません"); return false; }
+        } catch (e) {}
+      } catch (e) {}
       const clone = document.cloneNode(true);
       // Restore images hidden by Level 2 so reading view can show them.
       try { clone.querySelectorAll('img').forEach((img) => { try { if (img.style) img.style.display = ''; if (img.hasAttribute && img.hasAttribute('hidden')) img.removeAttribute('hidden'); } catch (e) {} }); } catch (e) {}
@@ -1936,25 +1721,6 @@
       if (plain.length < 200) { if (!silent) showReadingToast("記事が見つかりません"); return false; }
       // Reject non-article pages (video sites, feeds, search results).
       try {
-        const url = location.href || "";
-        if (/youtube\.com\/(watch|shorts|embed)|youtu\.be\//i.test(url)) { if (!silent) showReadingToast("記事が見つかりません"); return false; }
-        // YouTube top / search / feed / channel pages are not articles.
-        try {
-          const host = (location.hostname || "").toLowerCase().replace(/^www\./, "");
-          if (host === "youtube.com" || host.endsWith(".youtube.com")) {
-            const path = location.pathname || "/";
-            if (path === "/" || path === "" || /^\/(results|feed|channel|c\/|@|playlist)/i.test(path)) {
-              if (!silent) showReadingToast("記事が見つかりません"); return false;
-            }
-          }
-        } catch (e) {}
-        // Video thumbnail density: feeds / search results are not articles.
-        try {
-          const thumbCount = document.querySelectorAll('a[href*="/watch"], ytd-thumbnail, a#thumbnail').length;
-          if (thumbCount >= 8) { if (!silent) showReadingToast("記事が見つかりません"); return false; }
-          const ytImgs = document.querySelectorAll('img[src*="ytimg.com"], img[src*="youtube.com"]').length;
-          if (ytImgs >= 12) { if (!silent) showReadingToast("記事が見つかりません"); return false; }
-        } catch (e) {}
         const videoCount = document.querySelectorAll("video").length;
         if (videoCount > 0 && plain.length < 1000) { if (!silent) showReadingToast("記事が見つかりません"); return false; }
         const bodyText = ((document.body && document.body.innerText) || "").replace(/\s+/g, " ").trim();
@@ -2086,6 +1852,15 @@
     }
   }
 
+  // bfcache restore must re-read storage; otherwise a level lowered while the
+  // page was hidden stays stale on screen.
+  try {
+    window.addEventListener("pageshow", () => {
+      lastSettingsSignature = "";
+      try { applySettings({ immediate: true }); } catch (e) {}
+    });
+  } catch (e) {}
+
   // The popup asks for live state, so its numbers always match this tab.
   try {
     chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
@@ -2116,5 +1891,16 @@
         applySettings({ invalidateClassifier: true, fromUser: true, immediate: true });
       }
     });
+  } catch (e) {}
+
+  // Orphaned content scripts (after an extension reload) must not keep the
+  // mono membrane. Poll the extension context and remove it when gone.
+  try {
+    setInterval(() => {
+      if (!extensionAlive()) {
+        const ov = document.getElementById("db-mono-overlay");
+        if (ov) try { ov.remove(); } catch (e) {}
+      }
+    }, 1000);
   } catch (e) {}
 })();

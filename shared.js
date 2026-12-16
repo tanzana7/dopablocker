@@ -188,6 +188,17 @@
     return 0;
   }
 
+  // Site custom settings are keyed by exact host (no parent inheritance),
+  // unlike level overrides. This keeps partial feature sets from leaking across
+  // domains.
+  function findSiteCustomSettingsForHost(map, host) {
+    const key = normalizeHost(host);
+    if (!key || !map || typeof map !== "object") return null;
+    const v = map[key];
+    if (!v || typeof v !== "object") return null;
+    return v;
+  }
+
   const api = {
     MAX_LEVEL,
     clampLevel,
@@ -203,6 +214,7 @@
     normalizeCustomSettings,
     mergeCustomSettings,
     normalizeSiteCustomSettings,
+    findSiteCustomSettingsForHost,
     syntheticLevelFromFeatures,
     CUSTOM_FEATURES,
   };

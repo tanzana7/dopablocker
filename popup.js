@@ -49,7 +49,8 @@
     $("enabled").checked = enabled;
     currentMode = data.mode === "custom" ? "custom" : "level";
     currentClassifierMode = data.classifierMode === "model" ? "model" : "rule";
-    $("modeBadge").textContent = currentMode === "custom" ? "カスタム" : "レベル";
+    const initSynth = currentMode === "custom" ? (S.syntheticLevelFromFeatures ? S.syntheticLevelFromFeatures(normalizeCustomSettings(data.customSettings)) : 0) : 0;
+    $("modeBadge").textContent = currentMode === "custom" ? "カスタム（実効レベル " + initSynth + "）" : "レベル";
     $("customModeToggle").checked = (currentMode === "custom");
     $("customPanel").style.display = currentMode === "custom" ? "block" : "none";
     applyCustomModeUI(currentMode === "custom");
@@ -65,10 +66,10 @@
     const overrides = normalizeOverrides(data.siteOverrides);
     const ov = overrides[host];
     $("siteOverride").value = (typeof ov === "number") ? String(ov) : "";
-    renderOverrideHint(overrides, clampLevel(data.globalLevel, 1));
+    renderOverrideHint(overrides, clampLevel(data.globalLevel, 0));
 
     // global level buttons active state
-    const gl = clampLevel(data.globalLevel, 1);
+    const gl = clampLevel(data.globalLevel, 0);
     highlightLevel(gl);
 
     await refreshDebug();
@@ -133,7 +134,8 @@
       if (currentMode === "custom") return;
       const lvl = parseInt(b.getAttribute("data-level"), 10);
       const newLevel = clampLevel(lvl, 1);
-      await setStorage({ globalLevel: newLevel });
+      const ok = await setStorage({ globalLevel: newLevel });
+      if (!ok) { const h = $("levelHint"); if (h) h.textContent = "保存できませんでした。"; return; }
       highlightLevel(lvl);
       const d = await getStorage(["siteOverrides"]);
       const overrides = normalizeOverrides(d.siteOverrides);
@@ -157,17 +159,21 @@
     const overrides = normalizeOverrides(data.siteOverrides);
     const v = e.target.value;
     if (v === "") delete overrides[host]; else overrides[host] = clampLevel(parseInt(v, 10), 0);
-    await setStorage({ siteOverrides: overrides });
-    renderOverrideHint(overrides, clampLevel(data.globalLevel, 1));
+        const ok = await setStorage({ siteOverrides: overrides });
+    if (!ok) { const h = $("overrideHint"); if (h) h.textContent = "保存できませんでした。"; return; }
+    renderOverrideHint(overrides, clampLevel(data.globalLevel, 0));
     await applyToActiveTab();
     setTimeout(refreshDebug, 300);
   });
 
   $("customModeToggle").addEventListener("change", async (e) => {
     const on = e.target.checked;
-    await setStorage({ mode: on ? "custom" : "level" });
+    const okMode = await setStorage({ mode: on ? "custom" : "level" });
+    if (!okMode) { $("levelHint").textContent = "保存できませんでした。"; return; }
     $("customPanel").style.display = on ? "block" : "none";
-    $("modeBadge").textContent = on ? "カスタム" : "レベル";
+    const toggleData = on ? await getStorage(["customSettings"]) : {};
+    const toggleSynth = on ? (S.syntheticLevelFromFeatures ? S.syntheticLevelFromFeatures(normalizeCustomSettings(toggleData.customSettings)) : 0) : 0;
+    $("modeBadge").textContent = on ? "カスタム（実効レベル " + toggleSynth + "）" : "レベル";
     currentMode = on ? "custom" : "level";
     applyCustomModeUI(on);
     await applyToActiveTab();
@@ -177,8 +183,14 @@
   $("saveCustomBtn").addEventListener("click", async () => {
     const cs = {};
     document.querySelectorAll("[data-feat]").forEach((cb) => { cs[cb.getAttribute("data-feat")] = cb.checked; });
-    await setStorage({ customSettings: normalizeCustomSettings(cs) });
+    const okSave = await setStorage({ customSettings: normalizeCustomSettings(cs) });
+    if (!okSave) { $("levelHint").textContent = "保存できませんでした。"; return; }
+    if (currentMode === "custom") {
+      const saveSynth = S.syntheticLevelFromFeatures ? S.syntheticLevelFromFeatures(normalizeCustomSettings(cs)) : 0;
+      $("modeBadge").textContent = "カスタム（実効レベル " + saveSynth + "）";
+    }
     await applyToActiveTab();
+    $("levelHint").textContent = "カスタム設定を保存しました。チェックは保存まで反映されません。";
     setTimeout(refreshDebug, 300);
   });
 

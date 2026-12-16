@@ -39,18 +39,11 @@ const RuleBasedClassifier = {
   },
 };
 
-const ModelClassifier = {
-  async classify(pageContext) {
-    return { level: 0, reasons: ["model classifier not implemented"] };
-  },
-};
-
 function getClassifier(mode) {
-  if (mode === "model") return ModelClassifier;
   return RuleBasedClassifier;
 }
 
-const api = { getClassifier, RuleBasedClassifier, ModelClassifier };
+const api = { getClassifier, RuleBasedClassifier };
 if (typeof window !== "undefined") {
   window.DopamineClassifier = api;
 }

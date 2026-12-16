@@ -49,10 +49,37 @@
     });
   }
 
+  async function renderSiteCustomSettings() {
+    const data = await getStorage(["siteCustomSettings"]);
+    const map = normalizeSiteCustomSettings ? normalizeSiteCustomSettings(data.siteCustomSettings) : (data.siteCustomSettings || {});
+    const list = $("siteCustomList");
+    if (!list) return;
+    list.innerHTML = "";
+    const keys = Object.keys(map).sort();
+    if (!keys.length) { list.textContent = "（サイト別カスタム設定はありません）"; return; }
+    keys.forEach((k) => {
+      const div = document.createElement("div");
+      const span = document.createElement("span");
+      span.textContent = k + " → " + JSON.stringify(map[k]);
+      const btn = document.createElement("button");
+      btn.textContent = "削除";
+      btn.addEventListener("click", async () => {
+        const fresh = await getStorage(["siteCustomSettings"]);
+        const m = normalizeSiteCustomSettings ? normalizeSiteCustomSettings(fresh.siteCustomSettings) : (fresh.siteCustomSettings || {});
+        delete m[k];
+        await setStorage({ siteCustomSettings: m });
+        renderSiteCustomSettings();
+      });
+      div.appendChild(span);
+      div.appendChild(btn);
+      list.appendChild(div);
+    });
+  }
+
   async function init() {
     const data = await getStorage(["enabled","globalLevel","blockedDomains","classifierMode","adaptionApiKey","adaptionModel","adaptionStackId","customSettings","mode"]);
     $("enabled").checked = data.enabled !== false;
-    $("globalLevel").value = String(clampLevel(data.globalLevel, 1));
+    $("globalLevel").value = String(clampLevel(data.globalLevel, 0));
     const domains = data.blockedDomains || [];
     $("domains").value = domains.join("\n");
     const mode = data.classifierMode || "rule";
@@ -63,14 +90,17 @@
     const cs = normalizeCustomSettings(data.customSettings);
     document.querySelectorAll("[data-feat]").forEach((cb) => { cb.checked = !!cs[cb.getAttribute("data-feat")]; });
     renderOverrides();
+    renderSiteCustomSettings();
   }
 
   // global level / enabled save on change
   $("globalLevel").addEventListener("change", async (e) => {
-    await setStorage({ globalLevel: clampLevel(parseInt(e.target.value, 10), 1) });
+    const ok = await setStorage({ globalLevel: clampLevel(parseInt(e.target.value, 10), 1) });
+    if (!ok) $("domainStatus").textContent = "保存できませんでした。";
   });
   $("enabled").addEventListener("change", async (e) => {
-    await setStorage({ enabled: e.target.checked });
+    const ok = await setStorage({ enabled: e.target.checked });
+    if (!ok) $("domainStatus").textContent = "保存できませんでした。";
   });
 
   $("saveDomains").addEventListener("click", async () => {
@@ -89,17 +119,22 @@
     await setStorage({ siteOverrides: {} });
     renderOverrides();
   });
+  const clearSiteCustomBtn = $("clearSiteCustomBtn");
+  if (clearSiteCustomBtn) clearSiteCustomBtn.addEventListener("click", async () => {
+    await setStorage({ siteCustomSettings: {} });
+    renderSiteCustomSettings();
+  });
 
   $("saveCustom").addEventListener("click", async () => {
     const cs = {};
     document.querySelectorAll("[data-feat]").forEach((cb) => { cs[cb.getAttribute("data-feat")] = cb.checked; });
-    await setStorage({ customSettings: normalizeCustomSettings(cs), mode: "custom" });
-    $("customStatus").textContent = "保存しました（カスタムモードを有効にしました）";
+    const ok = await setStorage({ customSettings: normalizeCustomSettings(cs), mode: "custom" });
+    $("customStatus").textContent = ok ? "保存しました（カスタムモードを有効にしました）" : "保存できませんでした";
     setTimeout(() => { $("customStatus").textContent = ""; }, 3000);
   });
   $("disableCustom").addEventListener("click", async () => {
-    await setStorage({ mode: "level" });
-    $("customStatus").textContent = "カスタムモードをオフにしました";
+    const ok = await setStorage({ mode: "level" });
+    $("customStatus").textContent = ok ? "カスタムモードをオフにしました" : "保存できませんでした";
     setTimeout(() => { $("customStatus").textContent = ""; }, 3000);
   });
 

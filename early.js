@@ -12,16 +12,22 @@
   const normalizeOverrides = (m) => (S.normalizeOverrides ? S.normalizeOverrides(m) : (m || {}));
   const levelForHost = (o, h, g) => (S.levelForHost ? S.levelForHost(o, h, g) : g);
   const normalizeCustomSettings = (o) => (S.normalizeCustomSettings ? S.normalizeCustomSettings(o) : (o || {}));
+  const normalizeSiteCustomSettings = (m) => (S.normalizeSiteCustomSettings ? S.normalizeSiteCustomSettings(m) : (m || {}));
+  const mergeCustomSettings = (g, s) => (S.mergeCustomSettings ? S.mergeCustomSettings(g, s) : Object.assign({}, normalizeCustomSettings(g), s || {}));
+  const findSiteCustomSettingsForHost = (m, h) => (S.findSiteCustomSettingsForHost ? S.findSiteCustomSettingsForHost(m, h) : (m && m[h]) || null);
 
   function webglDisabled(data) {
     const enabled = data && data.enabled !== false;
     if (!enabled) return false;
-    const mode = data.mode || data.extensionMode || "level";
+    const mode = data.mode === "custom" ? "custom" : "level";
     if (mode === "custom") {
-      const cs = normalizeCustomSettings(data.customSettings);
-      return !!cs.webglDisable;
+      const host = normalizeHost((function () {
+        try { return (window.top && window.top !== window.self && window.top.location) ? window.top.location.hostname : location.hostname; } catch (e) { return location.hostname; }
+      })());
+      const merged = mergeCustomSettings(data.customSettings, findSiteCustomSettingsForHost(normalizeSiteCustomSettings(data.siteCustomSettings), host));
+      return !!merged.webglDisable;
     }
-    const globalLevel = clampLevel(data && data.globalLevel, 1);
+    const globalLevel = clampLevel(data && data.globalLevel, 0);
     const overrides = normalizeOverrides(data && data.siteOverrides);
     // Iframe: base the decision on the top frame's host when it is readable;
     // otherwise fall back to this frame's own host.
@@ -50,7 +56,7 @@
 
   function load() {
     try {
-      chrome.storage.local.get(["enabled", "globalLevel", "siteOverrides", "mode", "extensionMode", "customSettings"], (data) => {
+      chrome.storage.local.get(["enabled", "globalLevel", "siteOverrides", "siteCustomSettings", "mode", "customSettings"], (data) => {
         apply(data);
       });
     } catch (e) {}

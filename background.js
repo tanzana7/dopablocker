@@ -52,15 +52,18 @@ importScripts("shared.js");
     });
   }
   async function readModelCaps() {
-    const res = await sessionGet(["modelCaps"]);
-    const all = (res && res.modelCaps) || {};
+    const all = await new Promise((resolve) => {
+      try { chrome.storage.session.get(null, (r) => resolve(r || {})); } catch (e) { resolve({}); }
+    });
     const caps = {};
     const now = Date.now();
     for (const k of Object.keys(all)) {
+      if (k.indexOf("modelCap_") !== 0) continue;
+      const host = decodeURIComponent(k.slice("modelCap_".length));
       const v = all[k];
       if (!v || typeof v.level !== "number" || typeof v.at !== "number") continue;
       if (now - v.at > MODEL_CAP_TTL_MS) continue;
-      caps[k] = clampLevel(v.level, 0);
+      caps[host] = clampLevel(v.level, 0);
     }
     return caps;
   }
@@ -80,7 +83,8 @@ importScripts("shared.js");
   function effectiveLevelForHost(settings, host, overrides, globalLevel, caps) {
     if (!settings.enabled) return 0;
     if (settings.mode === "custom") {
-      const merged = mergeCustomSettings(settings.customSettings, settings.siteCustomSettings && settings.siteCustomSettings[host]);
+      const siteCustom = (S.findSiteCustomSettingsForHost ? S.findSiteCustomSettingsForHost(settings.siteCustomSettings, host) : (settings.siteCustomSettings && settings.siteCustomSettings[host]));
+      const merged = mergeCustomSettings(settings.customSettings, siteCustom);
       return syntheticLevelFromFeatures(merged);
     }
     const base = levelForHost(overrides, host, globalLevel);
@@ -119,7 +123,7 @@ importScripts("shared.js");
     const settings = settingsOf(data);
     const enabled = settings.enabled;
     const blockerOn = data.siteBlockerEnabled !== false;
-    const globalLevel = clampLevel(data.globalLevel, 1);
+    const globalLevel = clampLevel(data.globalLevel, 0);
     // Override keys are normalised here, so "www.youtube.com" and "youtube.com"
     // both match the normalised blocked domain.
     const overrides = normalizeOverrides(data.siteOverrides);
@@ -202,16 +206,6 @@ importScripts("shared.js");
     sessionSet({ [blockedKey(tabId)]: url });
   }
 
-  function sessionGet(keys) {
-    return new Promise((resolve) => {
-      try {
-        chrome.storage.session.get(keys, (res) => resolve(res || {}));
-      } catch (e) {
-        resolve({});
-      }
-    });
-  }
-
   function sessionSet(obj) {
     return new Promise((resolve) => {
       try {
@@ -276,31 +270,39 @@ importScripts("shared.js");
       const blockedUrl = chrome.runtime.getURL("blocked.html");
       const blockedDomains = normalizeDomains(data.blockedDomains || []);
       const overrides = normalizeOverrides(data.siteOverrides);
-      const globalLevel = clampLevel(data.globalLevel, 1);
+      const globalLevel = clampLevel(data.globalLevel, 0);
       const caps = settings.classifierMode === "model" ? await readModelCaps() : null;
       const shouldBlock = (host) => {
         if (!active || !host) return false;
         if (!blockedDomains.some((d) => hostMatchesDomain(host, d))) return false;
         return effectiveLevelForHost(settings, host, overrides, globalLevel, caps) >= 3;
       };
+      const data0 = await getStorage(SETTINGS_KEYS);
+      const settings0 = settingsOf(data0);
+      const active0 = settings0.enabled && data0.siteBlockerEnabled !== false;
+      const blockedDomains0 = normalizeDomains(data0.blockedDomains || []);
+      const overrides0 = normalizeOverrides(data0.siteOverrides);
+      const globalLevel0 = clampLevel(data0.globalLevel, 0);
+      const caps0 = settings0.classifierMode === "model" ? await readModelCaps() : null;
+      const shouldBlock0 = (host) => {
+        if (!active0 || !host) return false;
+        if (!blockedDomains0.some((d) => hostMatchesDomain(host, d))) return false;
+        return effectiveLevelForHost(settings0, host, overrides0, globalLevel0, caps0) >= 3;
+      };
+
       const tabs = await new Promise((resolve) => {
         try { chrome.tabs.query({}, (list) => resolve(list || [])); } catch (e) { resolve([]); }
       });
       for (const tab of tabs) {
-        if (!tab || typeof tab.id !== "number" || typeof tab.url !== "string") continue;
-        const freshData = await getStorage(SETTINGS_KEYS);
-        const freshSettings = settingsOf(freshData);
-        const freshActive = freshSettings.enabled && freshData.siteBlockerEnabled !== false;
-        const freshBlockedDomains = normalizeDomains(freshData.blockedDomains || []);
-        const freshOverrides = normalizeOverrides(freshData.siteOverrides);
-        const freshGlobalLevel = clampLevel(freshData.globalLevel, 1);
-        const freshCaps = freshSettings.classifierMode === "model" ? await readModelCaps() : null;
-        const freshShouldBlock = (host) => {
-          if (!freshActive || !host) return false;
-          if (!freshBlockedDomains.some((d) => hostMatchesDomain(host, d))) return false;
-          return effectiveLevelForHost(freshSettings, host, freshOverrides, freshGlobalLevel, freshCaps) >= 3;
-        };
-        if (tab.url.indexOf(blockedUrl) === 0) {
+        if (!tab || typeof tab.id !== "number") continue;
+        let currentUrl = tab.url;
+        try {
+          const t = await new Promise((resolve) => { try { chrome.tabs.get(tab.id, (r) => resolve(r || null)); } catch (e) { resolve(null); } });
+          if (t && typeof t.url === "string") currentUrl = t.url;
+        } catch (e) {}
+        if (typeof currentUrl !== "string") continue;
+
+        if (currentUrl.indexOf(blockedUrl) === 0) {
           let orig = blockedUrlMemory.get(tab.id);
           if (!orig) {
             const res = await sessionGet([blockedKey(tab.id)]);
@@ -310,14 +312,16 @@ importScripts("shared.js");
           if (!orig) continue;
           let host = "";
           try { host = normalizeHost(new URL(orig).hostname); } catch (e) {}
-          if (freshShouldBlock(host)) continue;
+          if (shouldBlock0(host)) continue;
           await sessionRemove([blockedKey(tab.id)]);
+          blockedUrlMemory.delete(tab.id);
           try { chrome.tabs.update(tab.id, { url: orig }, () => { void chrome.runtime.lastError; }); } catch (e) {}
-        } else if (freshActive && /^https?:\/\//i.test(tab.url)) {
+        } else if (active0 && new RegExp('^https?://').test(currentUrl)) {
           let host = "";
-          try { host = normalizeHost(new URL(tab.url).hostname); } catch (e) { continue; }
-          if (!freshShouldBlock(host)) continue;
-          await sessionSet({ [blockedKey(tab.id)]: tab.url });
+          try { host = normalizeHost(new URL(currentUrl).hostname); } catch (e) { continue; }
+          if (!shouldBlock0(host)) continue;
+          await sessionSet({ [blockedKey(tab.id)]: currentUrl });
+          blockedUrlMemory.set(tab.id, currentUrl);
           try { chrome.tabs.update(tab.id, { url: blockedUrl }, () => { void chrome.runtime.lastError; }); } catch (e) {}
         }
       }
@@ -338,7 +342,7 @@ importScripts("shared.js");
         const blockedDomains = normalizeDomains(data.blockedDomains || []);
         // The DNR filter also covers subdomains, so match them here too.
         if (!blockedDomains.some((d) => hostMatchesDomain(host, d))) return;
-        const globalLevel = clampLevel(data.globalLevel, 1);
+        const globalLevel = clampLevel(data.globalLevel, 0);
         const overrides = normalizeOverrides(data.siteOverrides);
         const caps = settings.classifierMode === "model" ? await readModelCaps() : null;
         if (effectiveLevelForHost(settings, host, overrides, globalLevel, caps) < 3) return;
@@ -348,6 +352,7 @@ importScripts("shared.js");
   } catch (e) {}
 
   chrome.tabs.onRemoved.addListener((tabId) => {
+    blockedUrlMemory.delete(tabId);
     sessionRemove([blockedKey(tabId)]);
   });
 
@@ -393,7 +398,7 @@ importScripts("shared.js");
           try { host = normalizeHost(new URL(msg.url || "").hostname); } catch (e) {}
           const prompt = "ページをドーパミン刺激の強さで分類し、推奨ブロックレベル(0〜3)をJSONのみで返してください。形式: {\"level\": number, \"reasons\": string[]}\n" +
             "hostname: " + host + "\n" +
-            "title: " + (msg.title || "") + "\n" +
+            "title: " + String(msg.title || "").slice(0, 200) + "\n" +
             "images: " + (((msg.counts && msg.counts.images) || 0)) + "\n" +
             "videos: " + (((msg.counts && msg.counts.videos) || 0)) + "\n" +
             "canvases: " + (((msg.counts && msg.counts.canvases) || 0));
@@ -459,5 +464,7 @@ importScripts("shared.js");
     return false;
   });
 
-  setDefaults().then(queueRebuild);
+  // setDefaults runs only from onInstalled (see above); calling it here raced
+  // with a user write of level 0 and overwrote it with the default 1.
+  queueRebuild();
 })();
