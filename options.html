@@ -74,6 +74,17 @@
     <span id="customStatus"></span>
   </div>
 
+  <h2>文章フィルター（LLM）</h2>
+  <div class="row">
+    <label><input type="checkbox" id="textFilterEnabled" checked /> 刺激的な文章を非表示</label>
+    <label for="apiKey">Adaption API キー</label>
+    <input id="apiKey" type="password" />
+    <div class="hint">キーは端末内の chrome.storage.local に保存されます。モデルとプロンプトは設定済みで、キーだけで動作します。未設定時は外部通信しません。</div>
+    <button id="saveTextFilter" style="margin-top:8px;">保存</button>
+    <button id="clearTextFilterCache" style="margin-top:8px;">キャッシュを消去</button>
+    <span id="textFilterStatus"></span>
+  </div>
+
   <h2>モデル判定</h2>
   <div class="row">
     <label>判定モード</label>
@@ -92,11 +103,7 @@
     <input id="stackId" type="text" />
     <div class="hint">スタック ID がある場合はモデル ID より優先されます。</div>
   </div>
-  <div class="row">
-    <label>Adaption API キー</label>
-    <input id="apiKey" type="password" />
-    <div class="hint">キーはこの端末の chrome.storage.local に保存されます。空欄ならルール判定にフォールバックします。</div>
-  </div>
+  <div class="hint">上の Adaption API キーを使用します。</div>
   <div class="row">
     <button id="saveModel">保存</button>
     <span id="modelStatus"></span>

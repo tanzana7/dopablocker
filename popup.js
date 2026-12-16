@@ -46,7 +46,7 @@
   }
 
   async function init() {
-    const data = await getStorage(["enabled","globalLevel","siteOverrides","siteOverrideExpiry","escapeOverrides","classifierMode","mode","customSettings","readingImages","siteBlockerEnabled","blockedDomains"]);
+    const data = await getStorage(["enabled","globalLevel","siteOverrides","classifierMode","mode","customSettings","readingImages","siteBlockerEnabled","textFilterEnabled","textFilterPreset","adaptionApiKey"]);
     const enabled = data.enabled !== false;
     $("enabled").checked = enabled;
     currentMode = data.mode === "custom" ? "custom" : "level";
@@ -60,6 +60,8 @@
     document.querySelectorAll("[data-feat]").forEach((cb) => { cb.checked = !!cs[cb.getAttribute("data-feat")]; });
     $("readingImages").checked = (data.readingImages !== false);
     $("siteBlocker").checked = (data.siteBlockerEnabled !== false);
+    $("textFilterEnabled").checked = data.textFilterEnabled !== false;
+    renderTextFilterStatus(data.adaptionApiKey, null);
 
     const tab = await activeTab();
     let tabUrl = "";
@@ -100,8 +102,7 @@
     await refreshDebug();
     setTimeout(refreshDebug, 500);
     setTimeout(refreshDebug, 1500);
-    if (debugPollId) clearInterval(debugPollId);
-    debugPollId = setInterval(() => { try { refreshDebug(); } catch (e) {} }, 2000);
+    setInterval(refreshDebug, 1500);
   }
 
   // Show the direct override, the inherited parent-domain override, or global.
@@ -156,22 +157,22 @@
     const suffix = currentMode === "custom" ? "（カスタムモード）" : (currentClassifierMode === "model" ? "（モデル推奨を上限として適用）" : "（分類器は表示のみ）");
     $("siteState").textContent = "有効レベル: " + info.effectiveLevel + " / ユーザー: " + info.userLevel + " / 判定: " + info.classifierLevel + (info.readingMode ? " / リーディング表示" : "") + (info.storageError ? " / storage失敗: " + info.storageError : "");
     $("classifierInfo").textContent = "判定理由: " + ((info.reasons && info.reasons.join(", ")) || "-") + " " + suffix;
-    try {
-      const ldata = await getStorage(["dbLogs"]);
-      const logs = Array.isArray(ldata.dbLogs) ? ldata.dbLogs : [];
-      let last = null;
-      for (let i = logs.length - 1; i >= 0; i--) { if (logs[i] && logs[i].type === "level_change") { last = logs[i]; break; } }
-      const el = $("levelChangeInfo");
-      if (el) {
-        if (last) {
-          const d = last.details || {};
-          el.textContent = "直近のレベル変化: " + (d.from !== undefined ? d.from : "?") + " → " + (d.to !== undefined ? d.to : "?") + "（" + (d.reason || "-") + "）";
-        } else {
-          el.textContent = "";
-        }
-      }
-    } catch (e) {}
+    const filter = info.textFilter;
+    if (filter) renderTextFilterStatus(filter.hasApiKey ? "set" : "", filter);
     await refreshDnrError();
+  }
+
+  function renderTextFilterStatus(apiKey, stats) {
+    const el = $("textFilterStatus");
+    if (!el) return;
+    el.classList.toggle("warn", $("textFilterEnabled").checked && !apiKey);
+    if ($("textFilterEnabled").checked && !apiKey) {
+      el.textContent = "設定で Adaption API キーを入力してください。";
+      return;
+    }
+    if (stats && stats.active) {
+      el.textContent = "非表示 " + stats.hiddenCount + " / 判定済 " + stats.checkedCount + (stats.pendingCount > 0 ? "（判定中 " + stats.pendingCount + "）" : "") + (stats.errorCount > 0 ? " / エラー " + stats.errorCount : "");
+    } else el.textContent = "";
   }
 
   async function refreshDnrError() {
@@ -301,6 +302,14 @@
     const ok = await setStorage({ readingImages: e.target.checked });
     if (!ok) { e.target.checked = prev; return; }
     await applyToActiveTab();
+  });
+
+  $("textFilterEnabled").addEventListener("change", async (e) => {
+    await setStorage({ textFilterEnabled: e.target.checked });
+    const data = await getStorage(["adaptionApiKey"]);
+    renderTextFilterStatus(data.adaptionApiKey, null);
+    await applyToActiveTab();
+    setTimeout(refreshDebug, 300);
   });
 
   $("reloadTabBtn").addEventListener("click", () => {

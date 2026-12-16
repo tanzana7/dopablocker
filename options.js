@@ -115,7 +115,7 @@
   }
 
   async function init() {
-    const data = await getStorage(["enabled","globalLevel","blockedDomains","classifierMode","adaptionApiKey","adaptionModel","adaptionStackId","model","stackId","customSettings","mode","siteBlockerEnabled","mode"]);
+    const data = await getStorage(["enabled","globalLevel","blockedDomains","classifierMode","adaptionApiKey","adaptionModel","adaptionStackId","customSettings","mode","textFilterEnabled","textFilterPreset"]);
     $("enabled").checked = data.enabled !== false;
     $("globalLevel").value = String(clampLevel(data.globalLevel, 0));
     const domains = data.blockedDomains || [];
@@ -123,9 +123,9 @@
     const mode = data.classifierMode || "rule";
     document.querySelectorAll('input[name="mode"]').forEach((r) => { r.checked = (r.value === mode); });
     $("apiKey").value = data.adaptionApiKey || "";
-    $("model").value = data.adaptionModel || data.model || "";
-    $("stackId").value = data.adaptionStackId || data.stackId || "";
-    updateCurrentState(data);
+    $("model").value = data.adaptionModel || "";
+    $("stackId").value = data.adaptionStackId || "";
+    $("textFilterEnabled").checked = data.textFilterEnabled !== false;
     const cs = normalizeCustomSettings(data.customSettings);
     document.querySelectorAll("[data-feat]").forEach((cb) => { cb.checked = !!cs[cb.getAttribute("data-feat")]; });
     renderOverrides();
@@ -231,11 +231,20 @@
     setTimeout(() => { $("modelStatus").textContent = ""; }, 3000);
   });
 
-  try {
-    chrome.storage.onChanged.addListener((changes, area) => {
-      if (area === "local" && changes.dbLogs) renderLogs();
+  $("saveTextFilter").addEventListener("click", async () => {
+    const ok = await setStorage({
+      textFilterEnabled: $("textFilterEnabled").checked,
+      adaptionApiKey: $("apiKey").value.trim(),
     });
-  } catch (e) {}
+    $("textFilterStatus").textContent = ok ? "保存しました" : "保存できませんでした";
+    setTimeout(() => { $("textFilterStatus").textContent = ""; }, 3000);
+  });
+  $("clearTextFilterCache").addEventListener("click", () => {
+    chrome.runtime.sendMessage({ type: "clearTextFilterCache" }, (res) => {
+      $("textFilterStatus").textContent = res && res.ok ? "キャッシュを消去しました" : "消去できませんでした";
+      setTimeout(() => { $("textFilterStatus").textContent = ""; }, 3000);
+    });
+  });
 
   init();
 })();

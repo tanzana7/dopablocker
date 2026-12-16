@@ -1013,7 +1013,7 @@
   function startObserver() {
     if (observer) return;
     observer = new MutationObserver((mutations) => {
-      const anyFeatureNow = features.mono || features.favicon || features.animStop || features.imageFrame || features.imageRemove || features.mediaMute || features.videoCanvasBlock || features.webglDisable;
+      const anyFeatureNow = features.mono || features.favicon || features.animStop || features.imageFrame || features.imageRemove || features.mediaMute || features.videoCanvasBlock || features.webglDisable || (window.DBTextFilter && window.DBTextFilter.getStats().active);
     if (!anyFeatureNow) return;
 
       let hasRelevant = false;
@@ -1031,9 +1031,17 @@
           }
           continue;
         }
+        if (m.type === "characterData") {
+          const parent = m.target && m.target.parentElement;
+          if (parent && !isInternal(parent) && window.DBTextFilter && window.DBTextFilter.getStats().active) {
+            window.DBTextFilter.observeNodes([parent]);
+          }
+          continue;
+        }
         if (m.type !== "childList") continue;
         for (const n of m.addedNodes) {
           if (n.nodeType !== 1 || isInternal(n)) continue;
+          if (window.DBTextFilter && window.DBTextFilter.observeNodes) window.DBTextFilter.observeNodes([n]);
           pendingRoots.add(n);
           hasRelevant = true;
         }
@@ -1054,6 +1062,7 @@
       observer.observe(document.documentElement, {
         childList: true,
         subtree: true,
+        characterData: true,
         attributes: true,
         attributeFilter: ["src", "alt", "aria-label", "title", "width", "height"],
       });
@@ -1222,6 +1231,7 @@
       maxAppliedLevel: maxAppliedLevel,
       storageError: storageLastError,
       reasons: classifierResult.reasons,
+      textFilter: (window.DBTextFilter && window.DBTextFilter.getStats) ? window.DBTextFilter.getStats() : null,
     };
   }
 
@@ -1630,13 +1640,15 @@
     if (!isTopFrame()) return;
     const fromUser = !!(opts && (opts.fromUser || opts.invalidateClassifier));
     const immediate = !!(opts && (opts.immediate || opts.fromUser));
-    const data = await storageGet(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "classifierMode", "blockedDomains", "mode", "customSettings", "siteCustomSettings", "readingImages", "adaptionApiKey", "adaptionModel", "adaptionStackId", "model", "stackId"]);
+    const data = await storageGet(["enabled", "globalLevel", "siteOverrides", "classifierMode", "blockedDomains", "mode", "customSettings", "siteCustomSettings", "readingImages", "adaptionApiKey", "adaptionModel", "adaptionStackId", "textFilterEnabled", "textFilterPreset"]);
+    syncTextFilter(data, readingMode);
     // Dedupe identical consecutive applies (e.g. storage event + direct message).
     // Judge before advancing the generation counter. Include URL/title/API key so
     // SPA navigations, title changes and API key changes re-run the classifier.
-    const sig = JSON.stringify([data.enabled, data.globalLevel, data.siteOverrides, data.siteOverrideExpiry, data.classifierMode, data.blockedDomains, data.mode, data.customSettings, data.siteCustomSettings, data.readingImages, data.adaptionApiKey, data.adaptionModel, data.adaptionStackId, data.model, data.stackId, location.href, document.title]);
+    const sig = JSON.stringify([data.enabled, data.globalLevel, data.siteOverrides, data.classifierMode, data.blockedDomains, data.mode, data.customSettings, data.siteCustomSettings, data.readingImages, data.adaptionApiKey, data.adaptionModel, data.adaptionStackId, data.textFilterEnabled, data.textFilterPreset, location.href, document.title]);
     const bypassDedupe = !!(opts && (opts.fromUser || opts.immediate || opts.invalidateClassifier));
     if (!bypassDedupe && sig === lastSettingsSignature) return;
+    lastSettingsSignature = sig;
     const gen = ++activeApplyGen;
     enabled = data.enabled !== false;
     globalLevel = clampLevel(data.globalLevel, 0);
@@ -1725,6 +1737,21 @@
       })();
     }
     lastAppliedUrl = location.href;
+  }
+
+  async function syncTextFilter(data, paused) {
+    if (!window.DBTextFilter || !window.DBTextFilter.configure) return;
+    const settings = data || await storageGet(["enabled", "textFilterEnabled", "textFilterPreset", "adaptionApiKey"]);
+    const key = String(settings.adaptionApiKey || "").trim();
+    let keyTag = 2166136261;
+    for (let i = 0; i < key.length; i++) keyTag = Math.imul(keyTag ^ key.charCodeAt(i), 16777619);
+    window.DBTextFilter.configure({
+      enabled: settings.enabled !== false && settings.textFilterEnabled !== false && !paused && isTopFrame(),
+      preset: settings.textFilterPreset || window.DBTextFilter.DEFAULT_PRESET,
+      hasApiKey: !!key,
+      apiKeyTag: keyTag >>> 0,
+      url: location.href,
+    });
   }
 
   function applySettings(opts) {
@@ -1820,6 +1847,7 @@
       try { clone.querySelectorAll('img').forEach((img) => { try { if (img.style) img.style.display = ''; if (img.hasAttribute && img.hasAttribute('hidden')) img.removeAttribute('hidden'); } catch (e) {} }); } catch (e) {}
       // Drop our own injected nodes so Readability sees the clean page.
       try { clone.querySelectorAll('[data-db-internal="1"]').forEach((n) => { try { n.remove(); } catch (e) {} }); } catch (e) {}
+      try { clone.querySelectorAll('[data-db-text-hidden="1"]').forEach((n) => { try { n.removeAttribute("data-db-text-hidden"); } catch (e) {} }); } catch (e) {}
       const reader = new Readability(clone);
       const article = reader.parse();
       if (!article || !article.content) { if (!silent) showReadingToast("記事が見つかりません"); logReading("fail", "no article content"); return false; }
@@ -1866,6 +1894,7 @@
       readingContainer = container;
       document.documentElement.classList.add("db-reading-mode");
       readingMode = true;
+      syncTextFilter(null, true);
       readingImagesApplied = readingImages;
       readingUrl = location.href;
       window.scrollTo(0, 0);
@@ -1916,6 +1945,7 @@
     } catch (e) {}
     document.documentElement.classList.remove("db-reading-mode");
     readingMode = false;
+    syncTextFilter(null, false);
     readingUrl = "";
     logReading("end", discard ? "discard" : "restore");
     readingAttemptKey = "";
@@ -2010,7 +2040,7 @@
   try {
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== "local") return;
-      if (changes.enabled || changes.globalLevel || changes.siteOverrides || changes.siteCustomSettings || changes.blockedDomains || changes.classifierMode || changes.mode || changes.customSettings || changes.readingImages ||
+      if (changes.enabled || changes.globalLevel || changes.siteOverrides || changes.siteCustomSettings || changes.blockedDomains || changes.classifierMode || changes.mode || changes.customSettings || changes.readingImages || changes.textFilterEnabled || changes.textFilterPreset ||
           changes.adaptionApiKey || changes.adaptionModel || changes.adaptionStackId || changes.model || changes.stackId) {
         applySettings({ invalidateClassifier: true, fromUser: true, immediate: true });
       }
