@@ -34,6 +34,7 @@
 
   let currentLevel = 0;
   let userLevel = 0;
+  let appliedEffectiveLevel = 0;
   let classifierResult = { level: 0, reasons: ["not run"] };
   let modelRequestOk = false;
   let activeApplyGen = 0;
@@ -943,6 +944,93 @@
   // Available in the extension's isolated console context.
   try { window.__dopamineDebug = getDebugInfo; } catch (e) {}
 
+  // Undo only the effects of features that were on before and are off now.
+  // Used on a feature change so an added feature does not tear down the page.
+  function restoreFeatures(oldF, newF) {
+    const o = oldF || {};
+    const n = newF || {};
+    try {
+      if (o.mono && !n.mono) {
+        const ov = document.getElementById("db-mono-overlay");
+        if (ov) ov.remove();
+        monoReAdds = 0;
+        lastMonoReAddAt = 0;
+      }
+      if (o.favicon && !n.favicon) {
+        for (const [link, snapshot] of Array.from(faviconOriginals)) {
+          try {
+            if (!snapshot) { if (link && link.isConnected) link.remove(); continue; }
+            const fresh = snapshot.cloneNode(false);
+            if (link && link.isConnected && link.parentNode) {
+              link.parentNode.insertBefore(fresh, link);
+              link.remove();
+            } else {
+              (document.head || document.documentElement).appendChild(fresh);
+            }
+          } catch (e) {}
+        }
+        faviconOriginals.clear();
+        if (insertedFaviconLink) {
+          try { insertedFaviconLink.remove(); } catch (e) {}
+          insertedFaviconLink = null;
+        }
+        try {
+          document.querySelectorAll('link[rel*="icon"][data-db-internal="1"]').forEach((el) => { try { el.remove(); } catch (e) {} });
+        } catch (e) {}
+      }
+      if (o.imageFrame && !n.imageFrame) {
+        for (const ph of Array.from(createdPlaceholders)) {
+          const owner = placeholderOwner.get(ph);
+          if (owner && (owner.tagName || "").toUpperCase() === "IMG") {
+            removePlaceholder(owner);
+            if (owner.isConnected) restoreStyle(owner);
+          }
+        }
+        for (const el of Array.from(hiddenByLevel2)) {
+          if (el && el.isConnected) restoreStyle(el);
+        }
+        hiddenByLevel2.clear();
+      }
+      if (o.imageRemove && !n.imageRemove) {
+        for (const el of Array.from(hiddenByLevel4)) {
+          if (el && el.isConnected) restoreStyle(el);
+        }
+        hiddenByLevel4.clear();
+        imagePlaceholdersRemoved = false;
+      }
+      if (o.mediaMute && !n.mediaMute) {
+        for (const el of Array.from(mutedElements)) {
+          if (!el || !el.isConnected) continue;
+          const origMuted = mediaOriginalMuted.get(el);
+          try { el.muted = (origMuted === undefined ? false : origMuted); } catch (e) {}
+          const origAutoplay = mediaOriginalAutoplay.get(el);
+          try {
+            if (origAutoplay === null || origAutoplay === undefined) el.removeAttribute("autoplay");
+            else el.setAttribute("autoplay", origAutoplay);
+          } catch (e) {}
+          const wasPaused = mediaOriginalPaused.get(el);
+          if (wasPaused === false) {
+            try { el.play(); } catch (e) {}
+          }
+        }
+        mutedElements.clear();
+      }
+      if (o.videoCanvasBlock && !n.videoCanvasBlock) {
+        for (const ph of Array.from(createdPlaceholders)) {
+          const owner = placeholderOwner.get(ph);
+          if (owner && ((owner.tagName || "").toUpperCase() === "VIDEO" || (owner.tagName || "").toUpperCase() === "CANVAS")) {
+            removePlaceholder(owner);
+            if (owner.isConnected) restoreStyle(owner);
+          }
+        }
+        for (const el of Array.from(hiddenByLevel3)) {
+          if (el && el.isConnected) restoreStyle(el);
+        }
+        hiddenByLevel3.clear();
+      }
+    } catch (e) {}
+  }
+
   // Undo the effects of levels above `newLevel` so a level drop does not need
   // a reload. Restores display, inline styles, mute state, favicons, CSS.
   function restoreTo(newLevel) {
@@ -1076,8 +1164,10 @@
     } catch (e) {}
   }
 
-  function applyEffectiveLevel(baseUserLevel, effectiveLevel) {
+  function applyEffectiveLevel(baseUserLevel, effectiveLevel, gen) {
+    if (gen && gen !== activeApplyGen) return;
     userLevel = baseUserLevel;
+    const oldFeatures = Object.assign({}, lastFeatures);
     deriveFeatures(effectiveLevel);
     syncFaviconWatch();
 
@@ -1092,15 +1182,36 @@
     }
     if (!maxActive) readingAttemptKey = "";
 
-    // Any feature that changed (on or off): restore everything once, then
-    // apply again with the new feature set.
+    // Detect feature changes. Only removed features are torn down; added
+    // features are applied on top without a full restore (no flicker).
     let featureChanged = false;
+    let removedAny = false;
     for (const k of Object.keys(features)) {
-      if (!!lastFeatures[k] !== !!features[k]) { featureChanged = true; break; }
+      if (!!lastFeatures[k] !== !!features[k]) { featureChanged = true; }
+      if (!!lastFeatures[k] && !features[k]) { removedAny = true; }
+    }
+    if (removedAny) {
+      restoreFeatures(oldFeatures, features);
+    }
+    if (featureChanged) {
+      // Reset processed records so added features re-run on existing nodes,
+      // without restoring their (possibly unchanged) styles.
+      for (const el of Array.from(transformedElements)) {
+        try { processedLevels.delete(el); } catch (e) {}
+      }
+      transformedElements.clear();
+      if (!features.imageRemove) imagePlaceholdersRemoved = false;
     }
     if (featureChanged || synth < currentLevel) {
-      restoreTo(0);
-      currentLevel = 0;
+      // Drop only when something was removed or the level went down.
+      if (removedAny || synth < currentLevel) {
+        // restoreTo handles the level-threshold buckets; feature restore above
+        // already handled feature-specific ones. Keep currentLevel in sync.
+        if (synth < currentLevel) {
+          restoreTo(synth);
+          currentLevel = synth;
+        }
+      }
     }
 
     // MAX on an article page: build the reading view from a clean DOM, then
@@ -1117,6 +1228,7 @@
 
     lastFeatures = Object.assign({}, features);
     applyBaseline(synth);
+    appliedEffectiveLevel = effectiveLevel;
   }
 
   async function applySettings(opts) {
@@ -1148,7 +1260,7 @@
 
     // Apply the user level at once. The model result only lowers it later, so
     // the page is never left unprotected while the request is in flight.
-    applyEffectiveLevel(baseUserLevel, baseUserLevel);
+    applyEffectiveLevel(baseUserLevel, baseUserLevel, gen);
 
     if (wantsClassifier) {
       (async () => {
@@ -1163,8 +1275,8 @@
           if (classifierMode === "model" && modelRequestOk) {
             effective = Math.min(baseUserLevel, clampLevel(classifierResult.level, 0));
           }
-          if (effective !== baseUserLevel) {
-            applyEffectiveLevel(baseUserLevel, effective);
+          if (effective !== appliedEffectiveLevel) {
+            applyEffectiveLevel(baseUserLevel, effective, gen);
           }
         } catch (e) {}
       })();
