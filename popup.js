@@ -132,8 +132,12 @@
     b.addEventListener("click", async () => {
       if (currentMode === "custom") return;
       const lvl = parseInt(b.getAttribute("data-level"), 10);
-      await setStorage({ globalLevel: clampLevel(lvl, 1) });
+      const newLevel = clampLevel(lvl, 1);
+      await setStorage({ globalLevel: newLevel });
       highlightLevel(lvl);
+      const d = await getStorage(["siteOverrides"]);
+      const overrides = normalizeOverrides(d.siteOverrides);
+      renderOverrideHint(overrides, newLevel);
       await applyToActiveTab();
       setTimeout(refreshDebug, 300);
     });

@@ -60,6 +60,20 @@
   const createdPlaceholders = new Set();
 
   const BLANK_FAVICON = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
+  function cacheBustHref(href) {
+    if (href === null || href === undefined) return null;
+    const str = String(href).trim();
+    if (!str) return str;
+    if (str.indexOf("data:") === 0 || str.indexOf("blob:") === 0) return str;
+    try {
+      const u = new URL(str, location.href);
+      u.searchParams.set("_dbcb", String(Date.now()));
+      return u.toString();
+    } catch (e) {
+      const sep = str.indexOf("?") === -1 ? "?" : "&";
+      return str + sep + "_dbcb=" + Date.now();
+    }
+  }
   let faviconWatchTimer = null;
   let imagePlaceholdersRemoved = false;
   let insertedFaviconLink = null;
@@ -1177,31 +1191,63 @@
         lastMonoReAddAt = 0;
       }
       if (o.favicon && !n.favicon) {
+        // Collect original hrefs from saved entries.
+        const descriptors = [];
         for (const [link, entry] of Array.from(faviconOriginals)) {
           try {
-            const snapshot = entry && entry.snapshot ? entry.snapshot : null;
-            if (!snapshot) { if (link && link.isConnected) link.remove(); continue; }
-            const fresh = snapshot.cloneNode(false);
-            if (link && link.isConnected && link.parentNode) {
-              link.parentNode.insertBefore(fresh, link);
-              link.remove();
-            } else if (link && link.parentNode) {
-              link.parentNode.insertBefore(fresh, link);
-              link.remove();
-            } else {
-              (document.head || document.documentElement).appendChild(fresh);
+            let href = null;
+            let rel = "icon";
+            if (entry && entry.snapshot) {
+              try { href = entry.snapshot.getAttribute("href"); } catch (e) {}
+              try { rel = entry.snapshot.getAttribute("rel") || rel; } catch (e) {}
             }
+            if (href === null && entry && entry.originalHref) href = entry.originalHref;
+            const attrs = {};
+            if (entry && entry.snapshot) {
+              ["type","sizes","media","crossorigin"].forEach((a) => {
+                try { const v = entry.snapshot.getAttribute(a); if (v !== null) attrs[a] = v; } catch (e) {}
+              });
+            }
+            descriptors.push({ rel: rel, href: href, attrs: attrs });
           } catch (e) {}
         }
-        faviconOriginals.clear();
+        // Remove ALL existing icon links first.
+        try {
+          document.querySelectorAll('link[rel*="icon"]').forEach((link) => { try { link.remove(); } catch (e) {} });
+        } catch (e) {}
+        if (faviconWatchTimer) { try { clearInterval(faviconWatchTimer); } catch (e) {} faviconWatchTimer = null; }
         if (insertedFaviconLink) {
           try { if (insertedFaviconLink.isConnected) insertedFaviconLink.remove(); } catch (e) {}
           insertedFaviconLink = null;
         }
         try {
-          document.querySelectorAll('link[rel*="icon"][data-db-internal="1"]').forEach((el) => { try { el.remove(); } catch (e) {} });
+          document.querySelectorAll('link[data-db-internal="1"][rel*="icon"]').forEach((el) => { try { el.remove(); } catch (e) {} });
         } catch (e) {}
+        faviconOriginals.clear();
+        // Append new links after a short delay so the browser re-fetches.
+        setTimeout(() => {
+          try {
+            const head = document.head || document.documentElement;
+            for (const d of descriptors) {
+              try {
+                const l = document.createElement("link");
+                if (d.rel) l.setAttribute("rel", d.rel);
+                const href = cacheBustHref(d.href);
+                if (href !== null && href !== undefined && String(href).trim() !== "") {
+                  l.setAttribute("href", href);
+                }
+                if (d.attrs) {
+                  for (const a of Object.keys(d.attrs)) {
+                    try { l.setAttribute(a, d.attrs[a]); } catch (e) {}
+                  }
+                }
+                head.appendChild(l);
+              } catch (e) {}
+            }
+          } catch (e) {}
+        }, 50);
       }
+
       if (o.imageFrame && !n.imageFrame) {
         for (const ph of Array.from(createdPlaceholders)) {
           const owner = placeholderOwner.get(ph);
@@ -1308,36 +1354,288 @@
       if (newLevel < 1) {
         const ov = document.getElementById("db-mono-overlay");
         if (ov) ov.remove();
-        // Remove the blanked link and add a fresh element with the original
-        // attributes. Setting href back on the same element can keep the
-        // browser's cached blank icon.
+        // Collect original hrefs from saved entries.
+        const descriptors = [];
         for (const [link, entry] of Array.from(faviconOriginals)) {
           try {
-            const snapshot = entry && entry.snapshot ? entry.snapshot : null;
-            if (!snapshot) { if (link && link.isConnected) link.remove(); continue; }
-            const fresh = snapshot.cloneNode(false);
-            if (link && link.isConnected && link.parentNode) {
-              link.parentNode.insertBefore(fresh, link);
-              link.remove();
-            } else if (link && link.parentNode) {
-              link.parentNode.insertBefore(fresh, link);
-              link.remove();
-            } else {
-              (document.head || document.documentElement).appendChild(fresh);
+            let href = null;
+            let rel = "icon";
+            if (entry && entry.snapshot) {
+              try { href = entry.snapshot.getAttribute("href"); } catch (e) {}
+              try { rel = entry.snapshot.getAttribute("rel") || rel; } catch (e) {}
             }
+            if (href === null && entry && entry.originalHref) href = entry.originalHref;
+            const attrs = {};
+            if (entry && entry.snapshot) {
+              ["type","sizes","media","crossorigin"].forEach((a) => {
+                try { const v = entry.snapshot.getAttribute(a); if (v !== null) attrs[a] = v; } catch (e) {}
+              });
+            }
+            descriptors.push({ rel: rel, href: href, attrs: attrs });
           } catch (e) {}
         }
-        faviconOriginals.clear();
+        // Remove ALL existing icon links first.
+        try {
+          document.querySelectorAll('link[rel*="icon"]').forEach((link) => { try { link.remove(); } catch (e) {} });
+        } catch (e) {}
+        if (faviconWatchTimer) { try { clearInterval(faviconWatchTimer); } catch (e) {} faviconWatchTimer = null; }
         if (insertedFaviconLink) {
           try { if (insertedFaviconLink.isConnected) insertedFaviconLink.remove(); } catch (e) {}
           insertedFaviconLink = null;
         }
         try {
-          document.querySelectorAll('link[rel*="icon"][data-db-internal="1"]').forEach((n) => { try { n.remove(); } catch (e) {} });
+          document.querySelectorAll('link[data-db-internal="1"][rel*="icon"]').forEach((n) => { try { n.remove(); } catch (e) {} });
         } catch (e) {}
+        faviconOriginals.clear();
+        // Append new links after a short delay so the browser re-fetches.
+        setTimeout(() => {
+          try {
+            const head = document.head || document.documentElement;
+            for (const d of descriptors) {
+              try {
+                const l = document.createElement("link");
+                if (d.rel) l.setAttribute("rel", d.rel);
+                const href = cacheBustHref(d.href);
+                if (href !== null && href !== undefined && String(href).trim() !== "") {
+                  l.setAttribute("href", href);
+                }
+                if (d.attrs) {
+                  for (const a of Object.keys(d.attrs)) {
+                    try { l.setAttribute(a, d.attrs[a]); } catch (e) {}
+                  }
+                }
+                head.appendChild(l);
+              } catch (e) {}
+            }
+          } catch (e) {}
+        }, 50);
+        monoReAdds = 0;
+        lastMonoReAddAt = 0;
+
+      }
+      if (o.favicon && !n.favicon) {
+        // Collect original hrefs from saved entries.
+        const descriptors = [];
+        for (const [link, entry] of Array.from(faviconOriginals)) {
+          try {
+            let href = null;
+            let rel = "icon";
+            if (entry && entry.snapshot) {
+              try { href = entry.snapshot.getAttribute("href"); } catch (e) {}
+              try { rel = entry.snapshot.getAttribute("rel") || rel; } catch (e) {}
+            }
+            if (href === null && entry && entry.originalHref) href = entry.originalHref;
+            const attrs = {};
+            if (entry && entry.snapshot) {
+              ["type","sizes","media","crossorigin"].forEach((a) => {
+                try { const v = entry.snapshot.getAttribute(a); if (v !== null) attrs[a] = v; } catch (e) {}
+              });
+            }
+            descriptors.push({ rel: rel, href: href, attrs: attrs });
+          } catch (e) {}
+        }
+        // Remove ALL existing icon links first.
+        try {
+          document.querySelectorAll('link[rel*="icon"]').forEach((link) => { try { link.remove(); } catch (e) {} });
+        } catch (e) {}
+        if (faviconWatchTimer) { try { clearInterval(faviconWatchTimer); } catch (e) {} faviconWatchTimer = null; }
+        if (insertedFaviconLink) {
+          try { if (insertedFaviconLink.isConnected) insertedFaviconLink.remove(); } catch (e) {}
+          insertedFaviconLink = null;
+        }
+        try {
+          document.querySelectorAll('link[data-db-internal="1"][rel*="icon"]').forEach((el) => { try { el.remove(); } catch (e) {} });
+        } catch (e) {}
+        faviconOriginals.clear();
+        // Append new links after a short delay so the browser re-fetches.
+        setTimeout(() => {
+          try {
+            const head = document.head || document.documentElement;
+            for (const d of descriptors) {
+              try {
+                const l = document.createElement("link");
+                if (d.rel) l.setAttribute("rel", d.rel);
+                const href = cacheBustHref(d.href);
+                if (href !== null && href !== undefined && String(href).trim() !== "") {
+                  l.setAttribute("href", href);
+                }
+                if (d.attrs) {
+                  for (const a of Object.keys(d.attrs)) {
+                    try { l.setAttribute(a, d.attrs[a]); } catch (e) {}
+                  }
+                }
+                head.appendChild(l);
+              } catch (e) {}
+            }
+          } catch (e) {}
+        }, 50);
+      }
+
+      if (o.imageFrame && !n.imageFrame) {
+        for (const ph of Array.from(createdPlaceholders)) {
+          const owner = placeholderOwner.get(ph);
+          if (owner && (owner.tagName || "").toUpperCase() === "IMG") {
+            removePlaceholder(owner);
+            if (owner.isConnected) restoreStyle(owner);
+          }
+        }
+        for (const el of Array.from(hiddenByLevel2)) {
+          if (el && el.isConnected) restoreStyle(el);
+        }
+        hiddenByLevel2.clear();
+      }
+      if (o.imageRemove && !n.imageRemove) {
+        for (const el of Array.from(hiddenByLevel4)) {
+          if (el && el.isConnected) restoreStyle(el);
+        }
+        hiddenByLevel4.clear();
+        imagePlaceholdersRemoved = false;
+      }
+      if (o.mediaMute && !n.mediaMute) {
+        for (const el of Array.from(mutedElements)) {
+          if (!el || !el.isConnected) continue;
+          const origMuted = mediaOriginalMuted.get(el);
+          try { el.muted = (origMuted === undefined ? false : origMuted); } catch (e) {}
+          const origAutoplay = mediaOriginalAutoplay.get(el);
+          try {
+            if (origAutoplay === null || origAutoplay === undefined) el.removeAttribute("autoplay");
+            else el.setAttribute("autoplay", origAutoplay);
+          } catch (e) {}
+          // Do not auto-play on restore; discard saved state for next time.
+        }
+        for (const el of Array.from(mutedElements)) {
+          mediaOriginalMuted.delete(el);
+          mediaOriginalAutoplay.delete(el);
+          mediaOriginalPaused.delete(el);
+        }
+        mutedElements.clear();
+      }
+      if (o.videoCanvasBlock && !n.videoCanvasBlock) {
+        for (const ph of Array.from(createdPlaceholders)) {
+          const owner = placeholderOwner.get(ph);
+          if (owner && ((owner.tagName || "").toUpperCase() === "VIDEO" || (owner.tagName || "").toUpperCase() === "CANVAS")) {
+            removePlaceholder(owner);
+            if (owner.isConnected) restoreStyle(owner);
+          }
+        }
+        for (const el of Array.from(hiddenByLevel3)) {
+          if (el && el.isConnected) restoreStyle(el);
+        }
+        hiddenByLevel3.clear();
+      }
+    } catch (e) {}
+  }
+
+  // Undo the effects of levels above `newLevel` so a level drop does not need
+  // a reload. Restores display, inline styles, mute state, favicons, CSS.
+  function restoreTo(newLevel) {
+    try {
+      if (newLevel < 3) {
+        for (const el of Array.from(hiddenByLevel4)) {
+          if (el && el.isConnected) restoreStyle(el);
+        }
+        hiddenByLevel4.clear();
+        for (const ph of Array.from(createdPlaceholders)) {
+          const owner = placeholderOwner.get(ph);
+          if (owner && (owner.tagName === "VIDEO" || owner.tagName === "CANVAS")) {
+            removePlaceholder(owner);
+            if (owner.isConnected) restoreStyle(owner);
+          }
+        }
+        hiddenByLevel3.clear();
+      }
+      if (newLevel < 2) {
+        for (const ph of Array.from(createdPlaceholders)) {
+          const owner = placeholderOwner.get(ph);
+          if (owner && owner.tagName === "IMG") {
+            removePlaceholder(owner);
+            if (owner.isConnected) restoreStyle(owner);
+          }
+        }
+        for (const el of Array.from(hiddenByLevel2)) {
+          if (el && el.isConnected) restoreStyle(el);
+        }
+        hiddenByLevel2.clear();
+        for (const el of Array.from(mutedElements)) {
+          if (!el || !el.isConnected) continue;
+          const origMuted = mediaOriginalMuted.get(el);
+          try { el.muted = (origMuted === undefined ? false : origMuted); } catch (e) {}
+          const origAutoplay = mediaOriginalAutoplay.get(el);
+          try {
+            if (origAutoplay === null || origAutoplay === undefined) el.removeAttribute("autoplay");
+            else el.setAttribute("autoplay", origAutoplay);
+          } catch (e) {}
+        }
+        for (const el of Array.from(mutedElements)) {
+          mediaOriginalMuted.delete(el);
+          mediaOriginalAutoplay.delete(el);
+          mediaOriginalPaused.delete(el);
+        }
+        mutedElements.clear();
+        imagePlaceholdersRemoved = false;
+      }
+      if (newLevel < 1) {
+        const ov = document.getElementById("db-mono-overlay");
+        if (ov) ov.remove();
+        // Collect original hrefs from saved entries.
+        const descriptors = [];
+        for (const [link, entry] of Array.from(faviconOriginals)) {
+          try {
+            let href = null;
+            let rel = "icon";
+            if (entry && entry.snapshot) {
+              try { href = entry.snapshot.getAttribute("href"); } catch (e) {}
+              try { rel = entry.snapshot.getAttribute("rel") || rel; } catch (e) {}
+            }
+            if (href === null && entry && entry.originalHref) href = entry.originalHref;
+            const attrs = {};
+            if (entry && entry.snapshot) {
+              ["type","sizes","media","crossorigin"].forEach((a) => {
+                try { const v = entry.snapshot.getAttribute(a); if (v !== null) attrs[a] = v; } catch (e) {}
+              });
+            }
+            descriptors.push({ rel: rel, href: href, attrs: attrs });
+          } catch (e) {}
+        }
+        // Remove ALL existing icon links first.
+        try {
+          document.querySelectorAll('link[rel*="icon"]').forEach((link) => { try { link.remove(); } catch (e) {} });
+        } catch (e) {}
+        if (faviconWatchTimer) { try { clearInterval(faviconWatchTimer); } catch (e) {} faviconWatchTimer = null; }
+        if (insertedFaviconLink) {
+          try { if (insertedFaviconLink.isConnected) insertedFaviconLink.remove(); } catch (e) {}
+          insertedFaviconLink = null;
+        }
+        try {
+          document.querySelectorAll('link[data-db-internal="1"][rel*="icon"]').forEach((n) => { try { n.remove(); } catch (e) {} });
+        } catch (e) {}
+        faviconOriginals.clear();
+        // Append new links after a short delay so the browser re-fetches.
+        setTimeout(() => {
+          try {
+            const head = document.head || document.documentElement;
+            for (const d of descriptors) {
+              try {
+                const l = document.createElement("link");
+                if (d.rel) l.setAttribute("rel", d.rel);
+                const href = cacheBustHref(d.href);
+                if (href !== null && href !== undefined && String(href).trim() !== "") {
+                  l.setAttribute("href", href);
+                }
+                if (d.attrs) {
+                  for (const a of Object.keys(d.attrs)) {
+                    try { l.setAttribute(a, d.attrs[a]); } catch (e) {}
+                  }
+                }
+                head.appendChild(l);
+              } catch (e) {}
+            }
+          } catch (e) {}
+        }, 50);
         monoReAdds = 0;
         lastMonoReAddAt = 0;
       }
+
       // Reset processed levels so raising again re-applies.
       for (const el of Array.from(transformedElements)) {
         try { processedLevels.delete(el); } catch (e) {}
