@@ -23,7 +23,19 @@
     }
     const globalLevel = clampLevel(data && data.globalLevel, 1);
     const overrides = normalizeOverrides(data && data.siteOverrides);
-    const host = normalizeHost(location.hostname || "");
+    // Iframe: base the decision on the top frame's host when it is readable;
+    // otherwise fall back to this frame's own host.
+    let hostName = "";
+    try {
+      if (window.top && window.top !== window.self && window.top.location) {
+        hostName = window.top.location.hostname || "";
+      } else {
+        hostName = location.hostname || "";
+      }
+    } catch (e) {
+      hostName = location.hostname || "";
+    }
+    const host = normalizeHost(hostName);
     const level = levelForHost(overrides, host, globalLevel);
     return level >= 3;
   }

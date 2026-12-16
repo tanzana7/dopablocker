@@ -10,7 +10,7 @@
   const CUSTOM_FEATURES = S.CUSTOM_FEATURES || [];
 
   function getStorage(keys) { return new Promise((resolve) => chrome.storage.local.get(keys, (r) => resolve(r || {}))); }
-  function setStorage(obj) { return new Promise((resolve) => chrome.storage.local.set(obj, () => resolve())); }
+  function setStorage(obj) { return new Promise((resolve) => { try { chrome.storage.local.set(obj, () => { if (chrome.runtime.lastError) { resolve(false); return; } resolve(true); }); } catch (e) { resolve(false); } }); }
 
   function normalizeDomains(lines) {
     return new Promise((resolve) => {

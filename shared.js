@@ -120,6 +120,14 @@
   // inherited from a parent domain), or null when the global level applies.
   function findOverrideForHost(overrides, host) {
     let key = normalizeHost(host);
+    if (!key) return null;
+    // Single-label hosts (localhost) and IP addresses have no parent domain to
+    // inherit from, so only a direct override applies.
+    if (key.indexOf(".") === -1 || /^\d{1,3}(\.\d{1,3}){3}$/.test(key)) {
+      const v = overrides ? overrides[key] : undefined;
+      if (typeof v === "number") return { key: key, level: clampLevel(v, 0) };
+      return null;
+    }
     while (key) {
       if (key.indexOf(".") === -1) break;
       if (MULTI_LABEL_SUFFIXES.has(key)) break;

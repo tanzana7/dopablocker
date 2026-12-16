@@ -91,6 +91,7 @@
   let maxAppliedLevel = 0;
 
   function hostname() {
+    if (!isTopFrame()) return "";
     return normalizeHost(location.hostname || "");
   }
 
@@ -318,6 +319,10 @@
   function markGesture(e) {
     const t = e && e.target;
     if (!t || t.nodeType !== 1) return;
+    const tag = (t.tagName || "").toLowerCase();
+    // Ignore input fields: typing there must not allow autoplay.
+    if (tag === "input" || tag === "textarea" || tag === "select") return;
+    if (t.isContentEditable) return;
     gestureTarget = t;
     gestureAt = Date.now();
     const type = e && e.type;
@@ -573,10 +578,11 @@
 
   function pruneAll() {
     try {
-      for (const s of [hiddenByLevel2, hiddenByLevel3, hiddenByLevel4, mutedElements, transformedElements, pendingRoots, modifiedElements]) {
-        for (const el of Array.from(s)) {
-          if (!el || !el.isConnected) s.delete(el);
-        }
+      // Keep restore info (hiddenBy*, mutedElements, modifiedElements,
+      // transformedElements, mediaOriginal*) for disconnected elements until
+      // they reconnect. Only drop pending roots and placeholders here.
+      for (const el of Array.from(pendingRoots)) {
+        if (!el || !el.isConnected) pendingRoots.delete(el);
       }
       for (const ph of Array.from(createdPlaceholders)) {
         if (!ph || !ph.isConnected) {
@@ -855,9 +861,10 @@
       // Time based: a big feed must not trigger a full scan on every pass.
       if (Date.now() - lastPruneAt >= PRUNE_INTERVAL_MS) {
         lastPruneAt = Date.now();
+        // Restore first, then prune, so disconnected elements keep their restore info.
+        restoreDisconnected();
         prunePlaceholders();
         pruneAll();
-        restoreDisconnected();
       }
     } catch (e) {}
     isProcessing = false;
@@ -931,6 +938,18 @@
       let hasRelevant = false;
       let selfHealNeeded = false;
       for (const m of mutations) {
+        if (m.type === "attributes") {
+          const t = m.target;
+          if (t && t.nodeType === 1 && !isInternal(t)) {
+            // Keep placeholder label/size in sync with src/alt/aria changes.
+            if (placeholderOf.get(t)) {
+              try { updatePlaceholder(t); } catch (e) {}
+            }
+            pendingRoots.add(t.parentNode || t);
+            hasRelevant = true;
+          }
+          continue;
+        }
         if (m.type !== "childList") continue;
         for (const n of m.addedNodes) {
           if (n.nodeType !== 1 || isInternal(n)) continue;
@@ -954,6 +973,8 @@
       observer.observe(document.documentElement, {
         childList: true,
         subtree: true,
+        attributes: true,
+        attributeFilter: ["src", "alt", "aria-label", "title", "width", "height"],
       });
     } catch (e) {}
   }
@@ -985,7 +1006,6 @@
         const key = cacheKey();
         // Cache for 10 minutes (success only).
         const all = await sessionGet(["clsCache"]);
-        if (myGen !== activeApplyGen) return;
         const cache = (all && all.clsCache) || {};
         const c = cache[key];
         if (c && Date.now() - c.at < 10 * 60 * 1000) {
@@ -1022,15 +1042,13 @@
           p.finally(() => classifierInflight.delete(key));
         }
         const r = await classifierInflight.get(key);
-        if (myGen !== activeApplyGen) return;
         if (r && r.ok) {
           const lvl = clampLevel(r.level, 0);
           classifierResult = { level: lvl, reasons: [r.reason || "model"] };
           modelRequestOk = true;
           // Cache only on success. Also keep a per-host cap so the site
           // blocker can match the effective (capped) level.
-          if (myGen !== activeApplyGen) return;
-          try {
+            try {
             const at = Date.now();
             // clsCache single object with cleanup + limit
             const cRes = await sessionGet(["clsCache"]);
@@ -1074,13 +1092,11 @@
           : null;
         if (cls) {
           const res = await cls.classify(ctx);
-          if (myGen !== activeApplyGen) return;
-          if (res && typeof res.level === "number") {
+            if (res && typeof res.level === "number") {
             classifierResult = { level: res.level, reasons: Array.isArray(res.reasons) ? res.reasons.concat(["model failed, rule fallback"]) : ["model failed, rule fallback"] };
             return;
           }
         }
-        if (myGen !== activeApplyGen) return;
         classifierResult = { level: 0, reasons: ["model failed, rule fallback"] };
         return;
       }
@@ -1090,7 +1106,6 @@
         : null;
       if (cls) {
         const res = await cls.classify(ctx);
-        if (myGen !== activeApplyGen) return;
         if (res && typeof res.level === "number") {
           classifierResult = { level: res.level, reasons: Array.isArray(res.reasons) ? res.reasons : [] };
         }
@@ -1381,7 +1396,6 @@
   }
 
   function applyEffectiveLevel(baseUserLevel, effectiveLevel, gen, immediate) {
-    if (gen && gen !== activeApplyGen) return;
     userLevel = baseUserLevel;
     const oldFeatures = Object.assign({}, lastFeatures);
     deriveFeatures(effectiveLevel);
@@ -1470,15 +1484,17 @@
 
   let applyChain = Promise.resolve();
   async function applySettingsImpl(opts) {
-    const fromUser = !!(opts && opts.invalidateClassifier);
+    if (!isTopFrame()) return;
+    const fromUser = !!(opts && (opts.fromUser || opts.invalidateClassifier));
     const immediate = !!(opts && (opts.immediate || opts.fromUser));
-    const gen = ++activeApplyGen;
-    const data = await storageGet(["enabled", "globalLevel", "siteOverrides", "classifierMode", "blockedDomains", "mode", "customSettings", "readingImages"]);
-    if (gen !== activeApplyGen) return;
+    const data = await storageGet(["enabled", "globalLevel", "siteOverrides", "classifierMode", "blockedDomains", "mode", "customSettings", "readingImages", "adaptionApiKey", "adaptionModel", "adaptionStackId"]);
     // Dedupe identical consecutive applies (e.g. storage event + direct message).
-    const sig = JSON.stringify([data.enabled, data.globalLevel, data.siteOverrides, data.classifierMode, data.blockedDomains, data.mode, data.customSettings, data.readingImages]);
+    // Judge before advancing the generation counter. Include URL/title/API key so
+    // SPA navigations, title changes and API key changes re-run the classifier.
+    const sig = JSON.stringify([data.enabled, data.globalLevel, data.siteOverrides, data.classifierMode, data.blockedDomains, data.mode, data.customSettings, data.readingImages, data.adaptionApiKey, data.adaptionModel, data.adaptionStackId, location.href, document.title]);
     if (sig === lastSettingsSignature) return;
     lastSettingsSignature = sig;
+    const gen = ++activeApplyGen;
     enabled = data.enabled !== false;
     globalLevel = clampLevel(data.globalLevel, 1);
     siteOverrides = normalizeOverrides(data.siteOverrides);
@@ -1492,7 +1508,7 @@
     const baseUserLevel = enabled ? levelForHost(siteOverrides, hostname(), globalLevel) : 0;
     userLevel = baseUserLevel;
 
-    const wantsClassifier = mode === "level" && enabled && baseUserLevel > 0;
+    const wantsClassifier = mode === "level" && enabled && baseUserLevel > 0 && isTopFrame();
     if (!wantsClassifier) {
       classifierResult = { level: 0, reasons: [mode === "custom" ? "custom mode" : (enabled ? "level 0" : "disabled")] };
       modelRequestOk = false;
@@ -1516,9 +1532,7 @@
         try {
           // A settings change must not reuse an old cached level.
           if (fromUser) await invalidateClassifierCache();
-          if (gen !== activeApplyGen) return;
           await runClassifier(gen);
-          if (gen !== activeApplyGen) return;
           if (mode !== "level" || !enabled) return;
           let effective = baseUserLevel;
           if (classifierMode === "model" && modelRequestOk) {
@@ -1612,6 +1626,16 @@
         plain = String(article.textContent || String(article.content).replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
       } catch (e) { plain = ""; }
       if (plain.length < 200) { if (!silent) showReadingToast("記事が見つかりません"); return false; }
+      // Reject non-article pages (video sites, feeds, search results).
+      try {
+        const url = location.href || "";
+        if (/youtube\.com\/(watch|shorts|embed)|youtu\.be\//i.test(url)) { if (!silent) showReadingToast("記事が見つかりません"); return false; }
+        const videoCount = document.querySelectorAll("video").length;
+        if (videoCount > 0 && plain.length < 1000) { if (!silent) showReadingToast("記事が見つかりません"); return false; }
+        const bodyText = ((document.body && document.body.innerText) || "").replace(/\s+/g, " ").trim();
+        const ratio = bodyText.length ? (plain.length / bodyText.length) : 0;
+        if (bodyText.length > 500 && ratio < 0.15) { if (!silent) showReadingToast("記事が見つかりません"); return false; }
+      } catch (e) {}
       const container = document.createElement("div");
       container.id = "db-reading";
       container.setAttribute("data-db-internal", "1");
@@ -1723,16 +1747,18 @@
     }
   } catch (e) {}
 
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", () => {
+  if (isTopFrame()) {
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", () => {
+        applySettings();
+        startObserver();
+        setupPlayBlock();
+      });
+    } else {
       applySettings();
       startObserver();
       setupPlayBlock();
-    });
-  } else {
-    applySettings();
-    startObserver();
-    setupPlayBlock();
+    }
   }
 
   // The popup asks for live state, so its numbers always match this tab.
@@ -1744,7 +1770,7 @@
         return;
       }
       if (msg.type === "db-apply-settings") {
-        applySettings({ invalidateClassifier: true }).then(
+        applySettings({ invalidateClassifier: true, fromUser: true, immediate: true }).then(
           () => { try { sendResponse({ ok: true, info: getDebugInfo(), readingMode: readingMode }); } catch (e) { sendResponse({ ok: true }); } },
           (e) => sendResponse({ ok: false, error: String(e && e.message ? e.message : e) })
         );
@@ -1762,7 +1788,7 @@
       if (area !== "local") return;
       if (changes.enabled || changes.globalLevel || changes.siteOverrides || changes.blockedDomains || changes.classifierMode || changes.mode || changes.customSettings || changes.readingImages ||
           changes.adaptionApiKey || changes.adaptionModel || changes.adaptionStackId || changes.model || changes.stackId) {
-        applySettings({ invalidateClassifier: true });
+        applySettings({ invalidateClassifier: true, fromUser: true, immediate: true });
       }
     });
   } catch (e) {}
