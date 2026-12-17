@@ -17,6 +17,10 @@
   const normalizeCustomSettings = (o) => (S.normalizeCustomSettings ? S.normalizeCustomSettings(o) : (o || {}));
   const normalizeSiteCustomSettings = (m) => (S.normalizeSiteCustomSettings ? S.normalizeSiteCustomSettings(m) : (m || {}));
   const mergeCustomSettings = (g, s) => (S.mergeCustomSettings ? S.mergeCustomSettings(g, s) : (Object.assign({}, normalizeCustomSettings(g), s || {})));
+  const resolveEffective = (data, host, now) => {
+    if (S.resolveEffective) return S.resolveEffective(data, host, now);
+    return { enabled: data && data.enabled !== false, path: "off", off: true, level: 0, baseUserLevel: 0, features: normalizeCustomSettings(null), override: null, overrideKey: null };
+  };
   const findSiteCustomSettingsForHost = (m, h) => (S.findSiteCustomSettingsForHost ? S.findSiteCustomSettingsForHost(m, h) : ((m && m[normalizeHost(h)]) || null));
   const syntheticLevelFromFeatures = (o) => (S.syntheticLevelFromFeatures ? S.syntheticLevelFromFeatures(o) : (function () {
     const cs = normalizeCustomSettings(o);
@@ -73,6 +77,8 @@
   let features = { mono:false, favicon:false, animStop:false, imageFrame:false, imageRemove:false, mediaMute:false, shortsBlock:false, videoCanvasBlock:false, webglDisable:false };
   let effectivePath = "level";
   let siteCustomFeatures = null;
+  let resolvedPathFeatures = null;
+  let currentBaseUserLevel = 0;
   let readingMode = false;
   let readingImages = true;
   let readingImagesApplied = true;
@@ -449,7 +455,7 @@
   async function diagnoseMonoResidual(reason, removed) {
     try {
       const host = hostname();
-      const data = await storageGet(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "mode", "customSettings", "siteCustomSettings"]);
+      const data = await storageGet(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "mode", "customSettings", "siteCustomSettings", "disabledSites", "siteCustomModes"]);
       const storageFailed = !!storageLastError;
       const rawOverrides = normalizeOverrides(data.siteOverrides);
       const expiryMap = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
@@ -472,7 +478,13 @@
         activeSiteCustom[k] = rawSiteCustom[k];
       }
       const siteCustom = S.findSiteCustomSettingsForHost ? S.findSiteCustomSettingsForHost(activeSiteCustom, host) : (activeSiteCustom[host] || null);
-      const mergedCustom = mergeCustomSettings(stCustom, siteCustom);
+      const mergedCustom = resolveEffective({
+        enabled: data.enabled, globalLevel: data.globalLevel, siteOverrides: data.siteOverrides,
+        siteOverrideExpiry: data.siteOverrideExpiry, siteCustomSettings: data.siteCustomSettings,
+        disabledSites: data.disabledSites, siteCustomModes: data.siteCustomModes,
+        mode: data.mode, customSettings: data.customSettings,
+      }, host, nowTs).features;
+      void siteCustom;
       const modelCap = await readModelCapForHost(host);
       const alive = extensionAlive();
 
@@ -813,23 +825,26 @@
 
   function collectCandidates(root, limit) {
     const sel = selectorFor();
-    if (!sel) return [];
+    const res = { items: [], truncated: false };
+    if (!sel) return res;
     const lvl = currentLevelSynthetic();
     const cap = (typeof limit === "number" && limit > 0) ? limit : MAX_SCAN_NODES_PER_PASS;
-    const out = [];
+    const out = res.items;
     try {
       if (root.matches && root.matches(sel) && !isInternal(root) && !insideReading(root) && doneLevel(root) < lvl) {
         out.push(root);
+        if (out.length >= cap) { res.truncated = true; return res; }
       }
       if (root.querySelectorAll && out.length < cap) {
         const nodes = root.querySelectorAll(sel);
-        for (let i = 0; i < nodes.length && out.length < cap; i++) {
+        for (let i = 0; i < nodes.length; i++) {
+          if (out.length >= cap) { res.truncated = true; break; }
           const el = nodes[i];
           if (!isInternal(el) && !insideReading(el) && doneLevel(el) < lvl) out.push(el);
         }
       }
     } catch (e) {}
-    return out;
+    return res;
   }
 
   // ---------- Placeholder labels ----------
@@ -897,6 +912,17 @@
     return "";
   }
 
+  // One cached ancestor walk shared by placeholderKey and imageLabel.
+  function cachedAncestorLabel(el) {
+    try {
+      const cached = placeholderLabelCache.get(el);
+      if (cached && Date.now() - cached.at < CARD_CACHE_TTL_MS) return cached.label;
+      const label = labelFromAncestors(el) || "";
+      placeholderLabelCache.set(el, { label: label, at: Date.now() });
+      return label;
+    } catch (e) { return ""; }
+  }
+
   // Order: alt, aria-label/title of the image, aria-label/title of the
   // wrapping link or button, nearest heading text. "[image]" is the last resort.
   function imageLabel(el) {
@@ -911,7 +937,7 @@
         if (label) return label;
       }
     } catch (e) {}
-    label = labelFromAncestors(el);
+    label = cachedAncestorLabel(el);
     if (label) return label;
     return "[image]";
   }
@@ -948,11 +974,11 @@
     } catch (e) {}
     originalStyle.delete(el);
   }
-  function hideElement(el, bucket) {
+  function hideElement(el, bucket, rect) {
     if (!el) return;
     if (!originalDims.has(el)) {
       try {
-        const r = el.getBoundingClientRect();
+        const r = rect || { width: 0, height: 0 };
         originalDims.set(el, { w: (r && r.width) || 0, h: (r && r.height) || 0 });
       } catch (e) { originalDims.set(el, { w: 0, h: 0 }); }
     }
@@ -1073,12 +1099,7 @@
     try {
       const w = el.getAttribute("width") || "";
       const h = el.getAttribute("height") || "";
-      let heading = "";
-      try {
-        const cached = placeholderLabelCache.get(el);
-        if (cached && Date.now() - cached.at < CARD_CACHE_TTL_MS) heading = cached.label;
-        else { heading = labelFromAncestors(el) || ""; placeholderLabelCache.set(el, { label: heading, at: Date.now() }); }
-      } catch (e) {}
+      const heading = cachedAncestorLabel(el);
       return (el.getAttribute("src") || "") + "\n" + (el.getAttribute("alt") || "") + "\n" + (el.getAttribute("aria-label") || "") + "\n" + w + "x" + h + "\n" + heading;
     } catch (e) { return ""; }
   }
@@ -1089,25 +1110,29 @@
     if (lastPlaceholderKey.get(el) === key) return;
     lastPlaceholderKey.set(el, key);
     try {
+      // Read layout before any text write. A hidden element has no box, so
+      // skip the rect read and use the saved / attribute fallback.
+      const hidden = !!(el.style && el.style.display === "none");
+      const rect = hidden ? null : el.getBoundingClientRect();
       const label = imageLabel(el);
       ph.textContent = label;
       ph.setAttribute("aria-label", label);
-      const rect = el.getBoundingClientRect();
       const attrW = parseFloat(el.getAttribute("width"));
       const attrH = parseFloat(el.getAttribute("height"));
       const od = originalDims.get(el) || { w: 0, h: 0 };
       const nw = el.naturalWidth || 0;
       const nh = el.naturalHeight || 0;
-      const w = rect.width > 0 ? rect.width : (isFinite(attrW) ? attrW : (od.w > 0 ? od.w : (nw > 0 ? nw : 0)));
-      const h = rect.height > 0 ? rect.height : (isFinite(attrH) ? attrH : (od.h > 0 ? od.h : (nh > 0 ? nh : 0)));
+      const w = rect && rect.width > 0 ? rect.width : (isFinite(attrW) ? attrW : (od.w > 0 ? od.w : (nw > 0 ? nw : 0)));
+      const h = rect && rect.height > 0 ? rect.height : (isFinite(attrH) ? attrH : (od.h > 0 ? od.h : (nh > 0 ? nh : 0)));
       if (w > 0) ph.style.width = Math.round(w) + "px";
       if (h >= 32) ph.style.minHeight = Math.round(h) + "px";
     } catch (e) {}
   }
 
-  function transformEl(el, level) {
+  function transformEl(el, level, rect) {
     if (!el || isInternal(el)) return;
     const tag = (el.tagName || "").toUpperCase();
+    const r = rect || null;
 
     // If this node was reused (src/alt changed) while the frame feature is on,
     // refresh its placeholder instead of adding a second one.
@@ -1123,10 +1148,10 @@
     const done = doneLevel(el);
     if (done >= level) return;
 
-          if (tag === "IMG") {
-        if (features.imageRemove) {
+    if (tag === "IMG") {
+      if (features.imageRemove) {
         removePlaceholder(el);
-        hideElement(el, hiddenByLevel4);
+        hideElement(el, hiddenByLevel4, r);
       } else if (features.imageFrame) {
         // Never insert a second box for the same image (Level 2 -> 3 -> 2).
         if (placeholderOf.get(el)) {
@@ -1134,16 +1159,15 @@
           return;
         }
         try {
-          const rect = el.getBoundingClientRect();
           const attrW = parseFloat(el.getAttribute("width"));
           const attrH = parseFloat(el.getAttribute("height"));
           const od = originalDims.get(el) || { w: 0, h: 0 };
           const nw = el.naturalWidth || 0;
           const nh = el.naturalHeight || 0;
-          const w = rect.width > 0 ? rect.width : (isFinite(attrW) ? attrW : (od.w > 0 ? od.w : (nw > 0 ? nw : 0)));
-          const h = rect.height > 0 ? rect.height : (isFinite(attrH) ? attrH : (od.h > 0 ? od.h : (nh > 0 ? nh : 0)));
+          const w = r && r.width > 0 ? r.width : (isFinite(attrW) ? attrW : (od.w > 0 ? od.w : (nw > 0 ? nw : 0)));
+          const h = r && r.height > 0 ? r.height : (isFinite(attrH) ? attrH : (od.h > 0 ? od.h : (nh > 0 ? nh : 0)));
 
-          hideElement(el, hiddenByLevel2);
+          hideElement(el, hiddenByLevel2, r);
 
           // Icons: hide, do not add text. A tiny box with a label breaks the layout.
           if (w > 0 && h > 0 && w <= SMALL_IMG_PX && h <= SMALL_IMG_PX) {
@@ -1167,11 +1191,10 @@
       if (features.videoCanvasBlock) {
         if (!placeholderOf.get(el)) {
           try {
-            const rect = el.getBoundingClientRect();
             const attrW = parseFloat(el.getAttribute("width"));
             const attrH = parseFloat(el.getAttribute("height"));
-            const w = rect.width > 0 ? Math.round(rect.width) : (isFinite(attrW) ? Math.round(attrW) : 100);
-            const h = rect.height > 0 ? Math.round(rect.height) : (isFinite(attrH) ? Math.round(attrH) : 40);
+            const w = r && r.width > 0 ? Math.round(r.width) : (isFinite(attrW) ? Math.round(attrW) : 100);
+            const h = r && r.height > 0 ? Math.round(r.height) : (isFinite(attrH) ? Math.round(attrH) : 40);
             const ph = document.createElement("div");
             ph.className = "db-placeholder";
             ph.setAttribute("data-db-internal", "1");
@@ -1180,7 +1203,7 @@
             ph.setAttribute("aria-label", "video blocked");
             ph.style.width = (w > 0 ? w : 100) + "px";
             ph.style.minHeight = (h > 0 ? h : 40) + "px";
-            hideElement(el, hiddenByLevel3);
+            hideElement(el, hiddenByLevel3, r);
             addPlaceholder(el, ph);
           } catch (e) {}
         }
@@ -1202,6 +1225,7 @@
           el.removeAttribute("autoplay");
           // Stop autoplay that already started. Playback the user just started
           // on the player is left alone.
+          if (!el.paused && !isUserPlayback(el)) { try { el.pause(); } catch (err) {} }
         } catch (e) {}
       }
     } else if (tag === "AUDIO") {
@@ -1214,18 +1238,18 @@
           el.muted = true;
           el.autoplay = false;
           el.removeAttribute("autoplay");
+          if (!el.paused && !isUserPlayback(el)) { try { el.pause(); } catch (err) {} }
         } catch (e) {}
       }
     } else if (tag === "CANVAS") {
       if (features.videoCanvasBlock) {
         if (!placeholderOf.get(el)) {
           try {
-            const rect = el.getBoundingClientRect();
             // Display size first: width/height attributes are bitmap pixels and
             // can be far larger than the box on screen.
-            const cw = rect.width > 0 ? Math.round(rect.width) : (el.width || 100);
-            const ch = rect.height > 0 ? Math.round(rect.height) : (el.height || 40);
-            hideElement(el, hiddenByLevel3);
+            const cw = r && r.width > 0 ? Math.round(r.width) : (el.width || 100);
+            const ch = r && r.height > 0 ? Math.round(r.height) : (el.height || 40);
+            hideElement(el, hiddenByLevel3, r);
             const ph = document.createElement("div");
             ph.className = "db-placeholder";
             ph.setAttribute("data-db-internal", "1");
@@ -1240,7 +1264,7 @@
       }
     } else if (tag === "SVG") {
       if (features.imageRemove) {
-        hideElement(el, hiddenByLevel4);
+        hideElement(el, hiddenByLevel4, r);
       }
     }
 
@@ -1285,9 +1309,12 @@
       restoreDisconnectedIfNeeded();
       prunePlaceholdersIfNeeded();
       // Refresh placeholders whose attributes changed, throttled here instead of
-      // in the MutationObserver callback.
+      // in the MutationObserver callback. At most 30 per pass.
+      let dirtyDrained = 0;
       for (const t of Array.from(dirtyPlaceholders)) {
+        if (dirtyDrained >= 30) break;
         dirtyPlaceholders.delete(t);
+        dirtyDrained++;
         if (!t || !t.isConnected) continue;
         if (!placeholderOf.get(t)) continue;
         try { updatePlaceholder(t); } catch (e) {}
@@ -1343,33 +1370,59 @@
         seen.add(el);
         all.push(el);
       }
-      // 2) Fresh collection from pending roots.
+      // 2) Fresh collection from pending roots. Only roots cut off by the cap
+      // and unvisited roots go back into pendingRoots.
       const rootList = (filteredRoots.length ? filteredRoots : roots);
-      for (const root of rootList) {
+      for (let ri = 0; ri < rootList.length; ri++) {
+        const root = rootList[ri];
         if (!root || !root.isConnected) continue;
-        if (all.length >= MAX_SCAN_NODES_PER_PASS) break;
-        for (const el of collectCandidates(root, MAX_SCAN_NODES_PER_PASS - all.length)) {
-          if (seen.has(el)) {   markReprocessed(); continue; }
-          if (doneLevel(el) >= currentLevel) {   markReprocessed(); continue; }
+        if (all.length >= MAX_SCAN_NODES_PER_PASS) {
+          for (let rj = ri; rj < rootList.length; rj++) {
+            const rr = rootList[rj];
+            if (rr && rr.isConnected) pendingRoots.add(rr);
+          }
+          break;
+        }
+        const res = collectCandidates(root, MAX_SCAN_NODES_PER_PASS - all.length);
+        for (const el of res.items) {
+          if (seen.has(el)) { markReprocessed(); continue; }
+          if (doneLevel(el) >= currentLevel) { markReprocessed(); continue; }
           seen.add(el);
           all.push(el);
           if (all.length >= MAX_SCAN_NODES_PER_PASS) break;
         }
+        if (res.truncated && root.isConnected) pendingRoots.add(root);
       }
       try { DBMetrics.lastScanNodeCount = all.length; DBMetrics.scanNodes += all.length; } catch (e) {}
 
       const todo = all.slice(0, CHUNK_SIZE);
+      const tilevel = currentLevelSynthetic();
+      // Read phase: all rects first, so writes in transformEl do not force
+      // fresh layouts between reads. Images/SVGs already hidden at MAX do not
+      // need a rect.
+      const rects = new Map();
       for (const el of todo) {
-        try { transformEl(el, currentLevelSynthetic()); } catch (e) {}
+        try {
+          const tag = (el.tagName || "").toUpperCase();
+          const alreadyHidden = !!(el.style && el.style.display === "none");
+          if (alreadyHidden && features.imageRemove && (tag === "IMG" || tag === "SVG")) {
+            rects.set(el, null);
+            continue;
+          }
+          rects.set(el, el.getBoundingClientRect());
+        } catch (e) { rects.set(el, null); }
       }
+      // Write phase: stop at a 12ms budget and push the rest back.
+      const chunkStart = Date.now();
+      let ci = 0;
+      for (; ci < todo.length; ci++) {
+        if (ci > 0 && Date.now() - chunkStart > 12) break;
+        try { transformEl(todo[ci], tilevel, rects.get(todo[ci]) || null); } catch (e) {}
+      }
+      for (; ci < todo.length; ci++) pendingCandidates.push(todo[ci]);
 
       // Queue leftovers as candidates, not as roots, to avoid full rescan.
       for (let i = CHUNK_SIZE; i < all.length; i++) pendingCandidates.push(all[i]);
-      // If we hit the scan cap, re-add connected roots so newly added nodes
-      // are still discovered; already-done nodes are skipped during collection.
-      if (all.length >= MAX_SCAN_NODES_PER_PASS) {
-        roots.forEach((r) => { if (r && r.isConnected) pendingRoots.add(r); });
-      }
       if (pendingCandidates.length > 0 || pendingRoots.size > 0) {
         processQueued = true;
       }
@@ -1401,7 +1454,9 @@
   function scheduleProcess() {
     if (processTimer) return;
     const now = Date.now();
-    const delay = forceProcessNow ? 0 : Math.max(0, THROTTLE_MS - (now - lastProcessTime), scrollingUntil - now);
+    const scrollDelay = Math.max(0, scrollingUntil - now);
+    const queueDelay = Math.min(50, Math.max(0, THROTTLE_MS - (now - lastProcessTime)));
+    const delay = forceProcessNow ? 0 : (scrollDelay > 0 ? scrollDelay : queueDelay);
     processTimer = setTimeout(() => {
       processTimer = null;
       if (isProcessing) {
@@ -1413,14 +1468,18 @@
     }, delay);
   }
 
+  function trimPendingRoots() {
+    while (pendingRoots.size > MAX_PENDING_ROOTS) {
+      const first = pendingRoots.values().next();
+      if (first.done) break;
+      pendingRoots.delete(first.value);
+    }
+  }
+
   function enqueueRoot(root) {
     if (!root || root.nodeType !== 1 || isInternal(root)) return;
     pendingRoots.add(root);
-    if (pendingRoots.size > MAX_PENDING_ROOTS) {
-      pendingRoots.clear();
-      try { pendingRoots.add(document.documentElement); } catch (e) {}
-      if (document.body) pendingRoots.add(document.body);
-    }
+    trimPendingRoots();
     scheduleProcess();
   }
 
@@ -1439,7 +1498,7 @@
             if (n.nodeType === 1 && !isInternal(n)) { pendingRoots.add(n); has = true; }
           }
         }
-        if (has) scheduleProcess();
+        if (has) { trimPendingRoots(); scheduleProcess(); }
       });
       o.observe(root, { childList: true, subtree: true });
     } catch (e) {}
@@ -1457,25 +1516,16 @@
   function startObserver() {
     if (observer) return;
     observer = new MutationObserver((mutations) => {
-      if (!forceProcessNow && Date.now() < scrollingUntil) {
-        if (!scrollRescanTimer) {
-          scrollRescanTimer = setTimeout(() => {
-            scrollRescanTimer = null;
-            try { if (pendingRoots.size === 0) pendingRoots.add(document.documentElement); } catch (e) {}
-            scheduleProcess();
-          }, 250);
-        }
+      const anyFeatureNow = features.mono || features.favicon || features.animStop || features.imageFrame || features.imageRemove || features.mediaMute || features.videoCanvasBlock || features.webglDisable || (window.DBTextFilter && window.DBTextFilter.getStats().active);
+      if (!anyFeatureNow) {
+        // Even with every feature off, reconnected elements that were hidden at a
+        // higher level still need their restore pass.
+        const hasTracked = hiddenByLevel2.size || hiddenByLevel3.size || hiddenByLevel4.size || mutedElements.size || modifiedElements.size || transformedElements.size;
+        if (hasTracked) scheduleProcess();
         return;
       }
-      const anyFeatureNow = features.mono || features.favicon || features.animStop || features.imageFrame || features.imageRemove || features.mediaMute || features.videoCanvasBlock || features.webglDisable || (window.DBTextFilter && window.DBTextFilter.getStats().active);
-    if (!anyFeatureNow) {
-      // Even with every feature off, reconnected elements that were hidden at a
-      // higher level still need their restore pass.
-      const hasTracked = hiddenByLevel2.size || hiddenByLevel3.size || hiddenByLevel4.size || mutedElements.size || modifiedElements.size || transformedElements.size;
-      if (hasTracked) scheduleProcess();
-      return;
-    }
 
+      const curLevel = currentLevelSynthetic();
       let hasRelevant = false;
       let selfHealNeeded = false;
       for (const m of mutations) {
@@ -1483,19 +1533,15 @@
           const t = m.target;
           if (t && t.nodeType === 1 && !isInternal(t)) {
             const hasPh = !!placeholderOf.get(t);
-            // Only re-scan for elements that actually need Level 2 work.
+            // Only re-scan for elements that actually need work.
             const needsScan = hasPh || (typeof t.matches === "function" && (function () { try { return t.matches(selectorFor()); } catch (e) { return false; } })());
             if (!needsScan) continue;
-            // Do not update placeholders synchronously here: that caused layout
-            // thrashing. Mark them dirty and let processPending handle them,
-            // throttled through scheduleProcess.
+            // No placeholder and already done at this level: nothing to do.
+            if (!hasPh && doneLevel(t) >= curLevel) continue;
             if (hasPh) dirtyPlaceholders.add(t);
             pendingRoots.add(t.parentNode || t);
             hasRelevant = true;
           }
-          continue;
-        }
-        if (m.type === "characterData") {
           continue;
         }
         if (m.type !== "childList") continue;
@@ -1513,20 +1559,14 @@
 
       if (selfHealNeeded) hasRelevant = true; // re-create removed overlay/style (rate limited)
       if (!hasRelevant) return;
-      if (pendingRoots.size > MAX_PENDING_ROOTS) {
-        pendingRoots.clear();
-        try { pendingRoots.add(document.documentElement); } catch (e) {}
-        if (document.body) pendingRoots.add(document.body);
-      }
+      trimPendingRoots();
+      // During scroll, roots accumulate but the schedule waits until scroll ends.
       scheduleProcess();
     });
     try {
-      // Only childList: watching the style attribute fired on every animation
-      // frame and on our own display:none, which kept the queue busy.
       observer.observe(document.documentElement, {
         childList: true,
         subtree: true,
-        characterData: true,
         attributes: true,
         attributeFilter: ["src", "alt", "aria-label", "title", "width", "height"],
       });
@@ -2200,10 +2240,8 @@
       const cs = normalizeCustomSettings(siteCustomFeatures);
       for (const k of Object.keys(f)) f[k] = !!cs[k];
     } else if (effectivePath === "custom") {
-      const cs = normalizeCustomSettings(customSettings);
-      const siteCustom = findSiteCustomSettingsForHost(siteCustomSettings, hostname());
-      const merged = mergeCustomSettings(cs, siteCustom);
-      for (const k of Object.keys(f)) f[k] = !!merged[k];
+      const cs = normalizeCustomSettings(resolvedPathFeatures || customSettings);
+      for (const k of Object.keys(f)) f[k] = !!cs[k];
     } else {
       const lvl = clampLevel(effectiveLevel, 0);
       if (lvl >= 1) { f.mono = true; f.favicon = true; f.animStop = true; }
@@ -2356,34 +2394,29 @@
     siteCustomModes = normalizeSiteCustomModes(data.siteCustomModes);
     readingImages = data.readingImages !== false;
 
-    try { syncTextFilter(data, readingMode); } catch (e) {}
-
     // Priority: site power switch -> site custom mode -> per-site level
-    // override (it wins even while the global mode is "custom") -> global
-    // custom mode -> global level. Every later decision reads effectivePath, so
-    // the features, the level and the reading view cannot disagree.
+    // override -> global custom mode -> global level. All of it comes from
+    // shared.js resolveEffective so every reader agrees (expiry included).
     const host = hostname();
-    const siteOff = !enabled || isHostDisabled(disabledSites, host);
-    const siteMode = !siteOff && isSiteCustomMode(siteCustomModes, host);
-    siteCustomFeatures = siteMode ? normalizeCustomSettings(findSiteCustomSettingsForHost(siteCustomSettings, host)) : null;
-    const override = (siteOff || siteMode) ? null : findOverrideForHost(siteOverrides, host);
-    let baseUserLevel = 0;
-    if (siteOff) {
-      effectivePath = "off";
-    } else if (siteMode) {
-      effectivePath = "siteCustom";
-      baseUserLevel = syntheticLevelFromFeatures(siteCustomFeatures);
-    } else if (override) {
-      effectivePath = "override";
-      baseUserLevel = clampLevel(override.level, 0);
-    } else if (mode === "custom") {
-      effectivePath = "custom";
-      baseUserLevel = syntheticLevelFromFeatures(mergeCustomSettings(customSettings, findSiteCustomSettingsForHost(siteCustomSettings, host)));
-    } else {
-      effectivePath = "level";
-      baseUserLevel = globalLevel;
-    }
+    const eff = resolveEffective({
+      enabled: data.enabled,
+      globalLevel: data.globalLevel,
+      siteOverrides: data.siteOverrides,
+      siteOverrideExpiry: data.siteOverrideExpiry,
+      siteCustomSettings: data.siteCustomSettings,
+      disabledSites: data.disabledSites,
+      siteCustomModes: data.siteCustomModes,
+      mode: data.mode,
+      customSettings: data.customSettings,
+    }, host, nowTs);
+    effectivePath = eff.path;
+    siteCustomFeatures = eff.path === "siteCustom" ? normalizeCustomSettings(eff.features) : null;
+    resolvedPathFeatures = normalizeCustomSettings(eff.features);
+    const siteOff = !!eff.off;
+    const baseUserLevel = clampLevel(eff.baseUserLevel, 0);
     userLevel = baseUserLevel;
+    currentBaseUserLevel = baseUserLevel;
+    try { syncTextFilter(data, readingMode, baseUserLevel, effectivePath); } catch (e) {}
 
     const wantsClassifier = levelDrivenPath() && enabled && baseUserLevel > 0 && isTopFrame();
     if (!wantsClassifier) {
@@ -2444,51 +2477,34 @@
     lastAppliedUrl = location.href;
   }
 
-  async function syncTextFilter(data, paused) {
+  // Text filter uses the same effective decision as the rest of content.js.
+  // applySettingsImpl passes the computed baseUserLevel and effectivePath;
+  // reading-mode toggles recompute them from the stored snapshot.
+  async function syncTextFilter(data, paused, baseUserLevel, effectivePathArg) {
     if (!window.DBTextFilter || !window.DBTextFilter.configure) return;
-    const settings = data || await storageGet(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "disabledSites", "textFilterEnabled", "textFilterPreset", "adaptionApiKey"]);
+    const settings = data || await storageGet(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "siteCustomSettings", "disabledSites", "siteCustomModes", "mode", "customSettings", "textFilterEnabled", "textFilterPreset", "adaptionApiKey"]);
     const key = String(settings.adaptionApiKey || "").trim();
     let keyTag = 2166136261;
     for (let i = 0; i < key.length; i++) keyTag = Math.imul(keyTag ^ key.charCodeAt(i), 16777619);
-    const expiryMap = (settings.siteOverrideExpiry && typeof settings.siteOverrideExpiry === "object") ? settings.siteOverrideExpiry : {};
-    const nowTs = Date.now();
-    const rawOverrides = (S.normalizeOverrides ? S.normalizeOverrides(settings.siteOverrides) : (settings.siteOverrides || {}));
-    const activeOverrides = {};
-    for (const k of Object.keys(rawOverrides)) {
-      const exp = expiryMap[k];
-      if (exp && nowTs > exp) continue;
-      activeOverrides[k] = rawOverrides[k];
-    }
-    let baseLevel = 0;
-    if (settings.enabled !== false && !isHostDisabled(normalizeDisabledSites(settings.disabledSites), hostname())) {
-      const host = hostname();
-      const siteMode = isSiteCustomMode(normalizeSiteCustomModes(settings.siteCustomModes || siteCustomModes), host);
-      if (siteMode) {
-        const cs = normalizeCustomSettings(findSiteCustomSettingsForHost(settings.siteCustomSettings || siteCustomSettings, host));
-        baseLevel = syntheticLevelFromFeatures(cs);
-      } else {
-        const override = findOverrideForHost(activeOverrides, host);
-        if (override) {
-          baseLevel = clampLevel(override.level, 0);
-        } else if (settings.mode === "custom" || mode === "custom") {
-          const cs = normalizeCustomSettings(settings.customSettings || customSettings || {});
-          const rawSiteCustom = (settings.siteCustomSettings || siteCustomSettings || {});
-          const activeSiteCustom = {};
-          for (const k of Object.keys(rawSiteCustom)) {
-            const exp = expiryMap[k];
-            if (exp && nowTs > exp) continue;
-            activeSiteCustom[k] = rawSiteCustom[k];
-          }
-          const siteCustom = findSiteCustomSettingsForHost(activeSiteCustom, host);
-          const merged = mergeCustomSettings(cs, siteCustom);
-          baseLevel = syntheticLevelFromFeatures(merged);
-        } else {
-          baseLevel = clampLevel(settings.globalLevel, 0);
-        }
-      }
+    let baseLevel = baseUserLevel;
+    let effPath = effectivePathArg;
+    if (typeof baseLevel !== "number" || !effPath) {
+      const eff = resolveEffective({
+        enabled: settings.enabled,
+        globalLevel: settings.globalLevel,
+        siteOverrides: settings.siteOverrides,
+        siteOverrideExpiry: settings.siteOverrideExpiry,
+        siteCustomSettings: settings.siteCustomSettings || siteCustomSettings,
+        disabledSites: settings.disabledSites,
+        siteCustomModes: settings.siteCustomModes || siteCustomModes,
+        mode: settings.mode || mode,
+        customSettings: settings.customSettings || customSettings,
+      }, hostname(), Date.now());
+      baseLevel = eff.baseUserLevel;
+      effPath = eff.path;
     }
     window.DBTextFilter.configure({
-      enabled: settings.enabled !== false && !isHostDisabled(normalizeDisabledSites(settings.disabledSites), hostname()) && settings.textFilterEnabled === true && baseLevel > 0 && !paused && isTopFrame(),
+      enabled: settings.enabled !== false && effPath !== "off" && baseLevel > 0 && settings.textFilterEnabled === true && !paused && isTopFrame(),
       preset: settings.textFilterPreset || window.DBTextFilter.DEFAULT_PRESET,
       hasApiKey: !!key,
       apiKeyTag: keyTag >>> 0,
@@ -2505,19 +2521,9 @@
   function setupScrollTracking() {
     try {
       window.addEventListener("scroll", () => {
+        // Only defer heavy DOM work. The monochrome overlay stays on screen
+        // while scrolling, so Level 1+ never flashes back to colour.
         scrollingUntil = Date.now() + 200;
-        try {
-          const ov = document.getElementById("db-mono-overlay");
-          if (ov) ov.style.display = "none";
-        } catch (e) {}
-        if (scrollOverlayTimer) { try { clearTimeout(scrollOverlayTimer); } catch (e) {} }
-        scrollOverlayTimer = setTimeout(() => {
-          scrollOverlayTimer = null;
-          try {
-            const ov = document.getElementById("db-mono-overlay");
-            if (ov && features.mono) ov.style.display = "";
-          } catch (e) {}
-        }, 250);
       }, true, { passive: true });
     } catch (e) {}
   }
@@ -2797,7 +2803,7 @@
   try {
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== "local") return;
-      if (changes.enabled || changes.globalLevel || changes.siteOverrides || changes.siteCustomSettings || changes.disabledSites || changes.siteCustomModes || changes.blockedDomains || changes.classifierMode || changes.mode || changes.customSettings || changes.readingImages || changes.textFilterEnabled || changes.textFilterPreset ||
+      if (changes.enabled || changes.globalLevel || changes.siteOverrides || changes.siteOverrideExpiry || changes.siteCustomSettings || changes.disabledSites || changes.siteCustomModes || changes.blockedDomains || changes.classifierMode || changes.mode || changes.customSettings || changes.readingImages || changes.textFilterEnabled || changes.textFilterPreset ||
           changes.adaptionApiKey || changes.adaptionModel || changes.adaptionStackId || changes.model || changes.stackId) {
         applySettings({ invalidateClassifier: true, fromUser: true, immediate: true });
       }

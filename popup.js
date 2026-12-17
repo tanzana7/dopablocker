@@ -17,6 +17,10 @@
     if (S.findSiteCustomSettingsForHost) return S.findSiteCustomSettingsForHost(m, h);
     return (h && m && m[h]) ? { host: h, key: h, value: m[h] } : null;
   };
+  const resolveEffective = (data, h, now) => {
+    if (S.resolveEffective) return S.resolveEffective(data, h, now);
+    return { path: "level", level: clampLevel(data && data.globalLevel, 0), baseUserLevel: clampLevel(data && data.globalLevel, 0), features: normalizeCustomSettings(null), overrideKey: null };
+  };
 
   // shared.js may hand back the settings map itself or a wrapper around it, so
   // read the settings off whichever field carries them.
@@ -53,6 +57,8 @@
   let customSettings = normalizeCustomSettings({});
   let siteCustomModes = {};
   let siteCustomSettings = normalizeSiteCustomSettings({});
+  let disabledSites = {};
+  let siteOverrideExpiry = {};
   let siteDisabled = false;
   let siteCustomMode = false;
   let lastEffectiveLevel = null;
@@ -95,9 +101,35 @@
     return S.syntheticLevelFromFeatures ? S.syntheticLevelFromFeatures(s) : 0;
   }
 
+  function currentData() {
+    return {
+      enabled: isEnabled,
+      globalLevel: currentLevel,
+      siteOverrides: overrides,
+      siteOverrideExpiry: siteOverrideExpiry,
+      siteCustomSettings: siteCustomSettings,
+      disabledSites: disabledSites,
+      siteCustomModes: siteCustomModes,
+      mode: currentMode,
+      customSettings: customSettings,
+    };
+  }
+
+  function effectiveNow() {
+    const eff = resolveEffective(currentData(), host, Date.now());
+    const lvl = typeof eff.level === "number" ? eff.level : 0;
+    return {
+      path: eff.path || "off",
+      level: lvl,
+      baseUserLevel: typeof eff.baseUserLevel === "number" ? eff.baseUserLevel : lvl,
+      features: normalizeCustomSettings(eff.features),
+      overrideKey: eff.overrideKey || null,
+    };
+  }
+
   function siteCustomLevel() {
     const found = siteCustomSettingsOf(findSiteCustomSettingsForHost(siteCustomSettings, host));
-    return syntheticLevel(found || customSettings);
+    return syntheticLevel(normalizeCustomSettings(found));
   }
 
   function sliderIndex() {
@@ -160,29 +192,32 @@
   }
 
   // Sub line under the level name: where the current level comes from.
+  // Uses the same order and missing-value handling as resolveEffective.
   function paintLevelSub(idx) {
     const el = $("levelSub");
     if (!el) return;
-    if (siteCustomMode) { el.textContent = "サイトカスタム 実効レベル " + siteCustomLevel(); return; }
-    if (idx === CUSTOM_INDEX) { el.textContent = "実効レベル " + syntheticLevel(customSettings); return; }
-    if (typeof overrides[host] === "number") { el.textContent = "上書き: レベル " + overrides[host]; return; }
+    const eff = effectiveNow();
+    if (eff.path === "off") { el.textContent = (!isEnabled ? "拡張全体がオフ" : "このサイトでオフ") + "（有効レベル 0）"; return; }
+    if (eff.path === "siteCustom") { el.textContent = "サイトカスタム 実効レベル " + eff.level; return; }
+    if (eff.path === "override") { el.textContent = "上書き: レベル " + eff.level; return; }
+    if (eff.path === "custom") { el.textContent = "全体カスタム 実効レベル " + eff.level; return; }
     const found = inheritedOverride();
     el.textContent = found ? "継承: " + found.key : "全サイト";
   }
 
   function sourceLabel() {
-    if (siteCustomMode) return "サイトカスタム";
-    if (typeof overrides[host] === "number") return "上書き";
+    const eff = effectiveNow();
+    if (eff.path === "siteCustom") return "サイトカスタム";
+    if (eff.path === "override") return "上書き";
     if (inheritedOverride()) return "継承";
-    if (currentMode === "custom") return "カスタム";
-    return "グローバル";
+    if (eff.path === "custom") return "カスタム";
+    if (eff.path === "level") return "グローバル";
+    return "全体";
   }
 
   // Effective level used when the content script cannot report one.
   function fallbackLevel() {
-    if (siteCustomMode) return siteCustomLevel();
-    if (currentMode === "custom") return syntheticLevel(customSettings);
-    return levelForHost(overrides, host, currentLevel);
+    return effectiveNow().level;
   }
 
   function paintStatus() {
@@ -221,7 +256,7 @@
 
   function paintSiteFeats() {
     const found = siteCustomSettingsOf(findSiteCustomSettingsForHost(siteCustomSettings, host));
-    const settings = normalizeCustomSettings(found || customSettings);
+    const settings = normalizeCustomSettings(found);
     document.querySelectorAll("[data-site-feat]").forEach((cb) => { cb.checked = !!settings[cb.getAttribute("data-site-feat")]; });
   }
 
@@ -304,8 +339,24 @@
     currentClassifierMode = data.classifierMode === "model" ? "model" : "rule";
     currentLevel = clampLevel(data.globalLevel, 0);
     customSettings = normalizeCustomSettings(data.customSettings);
-    siteCustomModes = normalizeSiteCustomModes(data.siteCustomModes);
-    siteCustomSettings = normalizeSiteCustomSettings(data.siteCustomSettings);
+    const expiryMap = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
+    const nowTs = Date.now();
+    siteOverrideExpiry = Object.assign({}, expiryMap);
+    disabledSites = normalizeDisabledSites(data.disabledSites);
+    const rawModes = normalizeSiteCustomModes(data.siteCustomModes);
+    siteCustomModes = {};
+    for (const k of Object.keys(rawModes)) {
+      const exp = expiryMap[k];
+      if (exp && nowTs > exp) continue;
+      siteCustomModes[k] = rawModes[k];
+    }
+    const rawSiteCustom = normalizeSiteCustomSettings(data.siteCustomSettings);
+    siteCustomSettings = {};
+    for (const k of Object.keys(rawSiteCustom)) {
+      const exp = expiryMap[k];
+      if (exp && nowTs > exp) continue;
+      siteCustomSettings[k] = rawSiteCustom[k];
+    }
 
     const reading = $("readingImages");
     if (reading) reading.checked = (data.readingImages !== false);
@@ -326,10 +377,16 @@
       hostEl.title = host || "";
     }
 
-    siteDisabled = isHostDisabled(normalizeDisabledSites(data.disabledSites), host);
+    siteDisabled = isHostDisabled(disabledSites, host);
     siteCustomMode = isSiteCustomMode(siteCustomModes, host);
 
-    overrides = normalizeOverrides(data.siteOverrides);
+    const rawOverrides = normalizeOverrides(data.siteOverrides);
+    overrides = {};
+    for (const k of Object.keys(rawOverrides)) {
+      const exp = expiryMap[k];
+      if (exp && nowTs > exp) continue;
+      overrides[k] = rawOverrides[k];
+    }
     renderOverrideHint(currentLevel);
     if (!isHttpPage) {
       const h = $("overrideHint");
@@ -363,17 +420,26 @@
   function renderOverrideHint(globalLevel) {
     const hint = $("overrideHint");
     if (!hint) return;
-    if (siteCustomMode) {
-      hint.textContent = "このサイト専用のカスタム設定（実効レベル " + siteCustomLevel() + "）を適用しています。";
+    const eff = effectiveNow();
+    if (eff.path === "off") {
+      hint.textContent = (!isEnabled ? "拡張全体がオフのため、有効レベルは 0 です。" : "このサイトはオフのため、有効レベルは 0 です。");
       return;
     }
-    if (typeof overrides[host] === "number") {
-      hint.textContent = "このドメインの上書き: レベル " + overrides[host];
+    if (eff.path === "siteCustom") {
+      hint.textContent = "このサイト専用のカスタム設定（実効レベル " + eff.level + "）を適用しています。";
       return;
     }
-    const found = inheritedOverride();
-    if (found) {
-      hint.textContent = "親ドメイン " + found.key + " の上書き（レベル " + found.level + "）を継承しています。";
+    if (eff.path === "override") {
+      const key = eff.overrideKey || host;
+      if (key === host && typeof overrides[host] === "number") {
+        hint.textContent = "このドメインの上書き: レベル " + overrides[host];
+      } else {
+        hint.textContent = "親ドメイン " + key + " の上書き（レベル " + eff.level + "）を継承しています。";
+      }
+      return;
+    }
+    if (eff.path === "custom") {
+      hint.textContent = "全体カスタム設定（実効レベル " + eff.level + "）に従います。";
       return;
     }
     hint.textContent = "グローバル設定（レベル " + globalLevel + "）に従います。";
@@ -441,8 +507,8 @@
     try {
       const ldata = await getStorage(["dbLogs"]);
       const logs = Array.isArray(ldata.dbLogs) ? ldata.dbLogs : [];
-      let last = null;
-      for (let i = logs.length - 1; i >= 0; i--) { if (logs[i] && logs[i].type === "level_change") { last = logs[i]; break; } }
+      const effForLog = typeof lastEffectiveLevel === "number" ? lastEffectiveLevel : fallbackLevel();
+      const last = S.selectLevelChange ? S.selectLevelChange(logs, host, effForLog) : null;
       const el = $("levelChangeInfo");
       if (el) {
         if (last) {
@@ -522,7 +588,7 @@
     try { host = normalizeHost(new URL(tab.url).hostname); } catch (e) {}
     if (!host) { paintAll(); return; }
 
-    const data = await getStorage(["siteOverrides", "siteCustomModes", "siteCustomSettings", "customSettings", "globalLevel", "mode"]);
+    const data = await getStorage(["siteOverrides", "siteCustomModes", "siteCustomSettings", "customSettings", "globalLevel", "mode", "siteOverrideExpiry", "escapeOverrides"]);
     const storedOverrides = normalizeOverrides(data.siteOverrides);
     const storedModes = normalizeSiteCustomModes(data.siteCustomModes);
     const storedSiteCustom = normalizeSiteCustomSettings(data.siteCustomSettings);
@@ -549,6 +615,14 @@
       patch = { siteOverrides: overrides, siteCustomModes: siteCustomModes };
     }
 
+    // A manual commit clears the temporary escape for this host in the same patch.
+    const nextExpiry = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? Object.assign({}, data.siteOverrideExpiry) : {};
+    delete nextExpiry[host];
+    const nextEscape = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? Object.assign({}, data.escapeOverrides) : {};
+    delete nextEscape[host];
+    patch.siteOverrideExpiry = nextExpiry;
+    patch.escapeOverrides = nextEscape;
+
     if (!(await save(patch))) {
       overrides = storedOverrides;
       siteCustomModes = storedModes;
@@ -557,6 +631,7 @@
       return;
     }
 
+    siteOverrideExpiry = nextExpiry;
     siteCustomMode = toCustom;
     // This slider owns the per-site settings only; currentMode tracks the
     // global mode, which stays whichever the settings page last stored.
@@ -580,16 +655,30 @@
     syncDisabled();
     paintAll();
 
-    const data = await getStorage(["disabledSites"]);
-    const map = normalizeDisabledSites(data.disabledSites);
-    if (on) delete map[host]; else map[host] = true;
-    if (!(await save({ disabledSites: map }))) {
+    const data = await getStorage(["disabledSites", "siteOverrideExpiry", "escapeOverrides"]);
+    const map = Object.assign({}, normalizeDisabledSites(data.disabledSites));
+    const patch = { disabledSites: map };
+    let nextExpiry = siteOverrideExpiry;
+    if (on) {
+      delete map[host];
+      nextExpiry = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? Object.assign({}, data.siteOverrideExpiry) : {};
+      delete nextExpiry[host];
+      const nextEscape = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? Object.assign({}, data.escapeOverrides) : {};
+      delete nextEscape[host];
+      patch.siteOverrideExpiry = nextExpiry;
+      patch.escapeOverrides = nextEscape;
+    } else {
+      map[host] = true;
+    }
+    if (!(await save(patch))) {
       siteDisabled = prev;
       syncPower();
       syncDisabled();
       paintAll();
       return;
     }
+    disabledSites = map;
+    siteOverrideExpiry = nextExpiry;
     await applyToActiveTab();
     setTimeout(refreshDebug, 300);
   }
@@ -675,17 +764,20 @@
       const tab = await activeTab();
       try { host = normalizeHost(new URL(tab.url).hostname); } catch (e2) {}
       if (!host) return;
-      const data = await getStorage(["siteOverrides", "siteCustomSettings", "siteCustomModes", "escapeOverrides", "mode"]);
+      const data = await getStorage(["siteOverrides", "siteCustomSettings", "siteCustomModes", "escapeOverrides", "siteOverrideExpiry", "mode"]);
       overrides = normalizeOverrides(data.siteOverrides);
       delete overrides[host];
       const siteCustom = normalizeSiteCustomSettings(data.siteCustomSettings);
       delete siteCustom[host];
       const modes = normalizeSiteCustomModes(data.siteCustomModes);
       delete modes[host];
-      const escapeOverrides = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : {};
+      const escapeOverrides = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? Object.assign({}, data.escapeOverrides) : {};
       delete escapeOverrides[host];
-      const ok = await save({ siteOverrides: overrides, siteCustomSettings: siteCustom, siteCustomModes: modes, escapeOverrides: escapeOverrides });
+      const expiry = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? Object.assign({}, data.siteOverrideExpiry) : {};
+      delete expiry[host];
+      const ok = await save({ siteOverrides: overrides, siteCustomSettings: siteCustom, siteCustomModes: modes, escapeOverrides: escapeOverrides, siteOverrideExpiry: expiry });
       if (!ok) return;
+      siteOverrideExpiry = expiry;
       siteCustomSettings = siteCustom;
       siteCustomModes = modes;
       siteCustomMode = false;

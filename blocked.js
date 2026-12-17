@@ -60,8 +60,10 @@
     });
   } catch (e) {}
 
-  // Lower the level for this site only. Writing globalLevel here used to drop
-  // every other site to Level 2 as well.
+  // Escape the blocked page for this site only, regardless of the cause.
+  // Always write the top layer: site custom mode on with the current effective
+  // feature set minus the MAX-only features. siteOverrides is never touched.
+  // Expiry ends the escape and the original decision comes back.
   document.getElementById("lower").addEventListener("click", function () {
     const host = hostOf(orig);
     // If orig is not known yet, try to derive from the page's referrer? No:
@@ -70,38 +72,29 @@
       el.textContent = "元のURLが分からないため、このサイトだけの設定を変更できません。ブラウザの戻るボタンで戻ってください。";
       return;
     }
-    chrome.storage.local.get(["siteOverrides", "mode", "customSettings", "siteCustomSettings", "escapeOverrides", "siteOverrideExpiry"], function (data) {
+    chrome.storage.local.get(["enabled", "globalLevel", "siteOverrides", "mode", "customSettings", "siteCustomSettings", "disabledSites", "siteCustomModes", "escapeOverrides", "siteOverrideExpiry"], function (data) {
       if (chrome.runtime.lastError) {
         el.textContent = "保存できませんでした: " + (chrome.runtime.lastError.message || chrome.runtime.lastError);
         return;
       }
-      const mode = data && data.mode === "custom" ? "custom" : "level";
-      const expiresAt = Date.now() + 24 * 60 * 60 * 1000;
-      const escapeOverrides = (data && data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : {};
+      const now = Date.now();
+      const expiresAt = now + 24 * 60 * 60 * 1000;
+      const eff = S.resolveEffective ? S.resolveEffective(data || {}, host, now) : { features: normalizeCustomSettings(null) };
+      const baseFeatures = (eff && eff.features) ? eff.features : normalizeCustomSettings(null);
+      const nextFeatures = {};
+      for (const f of (S.CUSTOM_FEATURES || Object.keys(baseFeatures))) nextFeatures[f] = !!baseFeatures[f];
+      nextFeatures.imageRemove = false;
+      nextFeatures.videoCanvasBlock = false;
+      nextFeatures.webglDisable = false;
+      const siteCustom = normalizeSiteCustomSettings(data && data.siteCustomSettings);
+      siteCustom[host] = nextFeatures;
+      const modes = (data && data.siteCustomModes && typeof data.siteCustomModes === "object") ? Object.assign({}, data.siteCustomModes) : {};
+      modes[host] = true;
+      const escapeOverrides = (data && data.escapeOverrides && typeof data.escapeOverrides === "object") ? Object.assign({}, data.escapeOverrides) : {};
       escapeOverrides[host] = { expiresAt: expiresAt };
-      const expiryMap = (data && data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
+      const expiryMap = (data && data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? Object.assign({}, data.siteOverrideExpiry) : {};
       expiryMap[host] = expiresAt;
-      if (mode === "custom") {
-        // Custom mode has no per-site level override: disable only the MAX-level
-        // features for this host, so other sites keep their settings.
-        const siteCustom = normalizeSiteCustomSettings(data.siteCustomSettings);
-        const override = siteCustom[host] || {};
-        override.imageRemove = false;
-        override.videoCanvasBlock = false;
-        override.webglDisable = false;
-        siteCustom[host] = override;
-        chrome.storage.local.set({ siteCustomSettings: siteCustom, escapeOverrides: escapeOverrides, siteOverrideExpiry: expiryMap }, function () {
-          if (chrome.runtime.lastError) {
-            el.textContent = "保存できませんでした: " + (chrome.runtime.lastError.message || chrome.runtime.lastError);
-            return;
-          }
-          finishEscape();
-        });
-        return;
-      }
-      const overrides = normalizeOverrides(data && data.siteOverrides);
-      overrides[host] = 2;
-      chrome.storage.local.set({ siteOverrides: overrides, escapeOverrides: escapeOverrides, siteOverrideExpiry: expiryMap }, function () {
+      chrome.storage.local.set({ siteCustomModes: modes, siteCustomSettings: siteCustom, escapeOverrides: escapeOverrides, siteOverrideExpiry: expiryMap }, function () {
         if (chrome.runtime.lastError) {
           el.textContent = "保存できませんでした: " + (chrome.runtime.lastError.message || chrome.runtime.lastError);
           return;

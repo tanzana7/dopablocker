@@ -20,14 +20,11 @@
   const normalizeSiteCustomModes = (m) => (S.normalizeSiteCustomModes ? S.normalizeSiteCustomModes(m) : (m || {}));
   const isSiteCustomMode = (m, h) => (S.isSiteCustomMode ? S.isSiteCustomMode(m, h) : false);
 
+  const resolveEffective = (data, host, now) => (S.resolveEffective ? S.resolveEffective(data, host, now) : null);
+
   function webglDisabled(data) {
-    const enabled = data && data.enabled !== false;
-    if (!enabled) return false;
-    const expiry = (data && data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
-    const now = Date.now();
-    const rawSiteCustom = normalizeSiteCustomSettings(data && data.siteCustomSettings);
-    const filteredSiteCustom = {};
-    for (const k of Object.keys(rawSiteCustom)) { if (expiry[k] && now > expiry[k]) continue; filteredSiteCustom[k] = rawSiteCustom[k]; }
+    const d = data || {};
+    if (d.enabled === false) return false;
     // Iframe: base the decision on the top frame's host when it is readable;
     // otherwise fall back to this frame's own host.
     let hostName = "";
@@ -41,22 +38,8 @@
       hostName = location.hostname || "";
     }
     const host = normalizeHost(hostName);
-    if (isHostDisabled(normalizeDisabledSites(data && data.disabledSites), host)) return false;
-    if (isSiteCustomMode(normalizeSiteCustomModes(data && data.siteCustomModes), host)) {
-      const custom = normalizeCustomSettings(findSiteCustomSettingsForHost(filteredSiteCustom, host));
-      return !!custom.webglDisable;
-    }
-    const overrides = normalizeOverrides(data && data.siteOverrides);
-    const filteredOverrides = {};
-    for (const k of Object.keys(overrides)) { if (expiry[k] && now > expiry[k]) continue; filteredOverrides[k] = overrides[k]; }
-    const found = findOverrideForHost(filteredOverrides, host);
-    if (found) return found.level >= 3;
-    const mode = data.mode === "custom" ? "custom" : "level";
-    if (mode === "custom") {
-      const merged = mergeCustomSettings(data.customSettings, findSiteCustomSettingsForHost(filteredSiteCustom, host));
-      return !!merged.webglDisable;
-    }
-    return clampLevel(data && data.globalLevel, 0) >= 3;
+    const eff = resolveEffective(d, host, Date.now());
+    return !!(eff && eff.enabled && eff.features && eff.features.webglDisable);
   }
 
   function apply(data) {

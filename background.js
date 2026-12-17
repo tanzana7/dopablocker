@@ -99,51 +99,27 @@ importScripts("shared.js", "llm-text-filter.js");
     };
   }
 
-  // Effective level that matches content.js. Priority: site power switch,
-  // site custom mode, per-site level override, global custom mode, global level.
-  function effectiveLevelForHost(settings, host, overrides, globalLevel, caps) {
-    if (!settings.enabled) return 0;
-    if (isHostDisabled(settings.disabledSites, host)) return 0;
-    if (isSiteCustomMode(settings.siteCustomModes, host)) {
-      const siteCustom = findSiteCustomSettingsForHost(settings.siteCustomSettings, host);
-      return syntheticLevelFromFeatures(normalizeCustomSettings(siteCustom));
-    }
-    const withCap = (level) => {
-      if (settings.classifierMode !== "model" || !caps) return level;
+  const resolveEffective = S.resolveEffective;
+
+  // Effective level that matches content.js. Everything defers to
+  // shared.js resolveEffective; the model cap only lowers level-driven paths.
+  function effectiveLevelForHost(data, host, caps) {
+    const d = data || {};
+    const eff = resolveEffective(d, host, Date.now());
+    let level = eff.level;
+    if ((eff.path === "level" || eff.path === "override") && d.classifierMode === "model" && caps) {
       const cap = findOverrideForHost(caps, host);
-      return cap ? Math.min(level, cap.level) : level;
-    };
-    const found = findOverrideForHost(overrides, host);
-    if (found) return withCap(found.level);
-    if (settings.mode === "custom") {
-      const merged = mergeCustomSettings(settings.customSettings, findSiteCustomSettingsForHost(settings.siteCustomSettings, host));
-      return syntheticLevelFromFeatures(merged);
+      if (cap) level = Math.min(level, cap.level);
     }
-    return withCap(clampLevel(globalLevel, 0));
+    return level;
   }
 
   // Effective level for a host, computed from a storage snapshot. Used to
   // abort text/model requests when the host's level has dropped to 0.
   async function effectiveLevelFromData(data, host) {
     if (!host) return null;
-    const settings = settingsOf(data);
-    const expiryMap = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
-    const now = Date.now();
-    const rawOverrides = normalizeOverrides(data.siteOverrides);
-    const overrides = {};
-    for (const k of Object.keys(rawOverrides)) {
-      if (expiryMap[k] && now > expiryMap[k]) continue;
-      overrides[k] = rawOverrides[k];
-    }
-    const filteredSiteCustom = {};
-    for (const k of Object.keys(settings.siteCustomSettings || {})) {
-      if (expiryMap[k] && now > expiryMap[k]) continue;
-      filteredSiteCustom[k] = settings.siteCustomSettings[k];
-    }
-    settings.siteCustomSettings = filteredSiteCustom;
-    const globalLevel = clampLevel(data.globalLevel, 0);
-    const caps = settings.classifierMode === "model" ? await readModelCaps() : null;
-    return effectiveLevelForHost(settings, host, overrides, globalLevel, caps);
+    const caps = (data && data.classifierMode === "model") ? await readModelCaps() : null;
+    return effectiveLevelForHost(data, host, caps);
   }
 
   async function getStorage(keys) {
@@ -194,24 +170,12 @@ importScripts("shared.js", "llm-text-filter.js");
     const settings = settingsOf(data);
     const enabled = settings.enabled;
     const blockerOn = data.siteBlockerEnabled !== false;
-    const globalLevel = clampLevel(data.globalLevel, 0);
     const expiryMap = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
     const now = Date.now();
-    const rawOverrides = normalizeOverrides(data.siteOverrides);
-    const overrides = {};
-    for (const k of Object.keys(rawOverrides)) {
-      if (expiryMap[k] && now > expiryMap[k]) continue;
-      overrides[k] = rawOverrides[k];
-    }
-    const filteredSiteCustom = {};
-    for (const k of Object.keys(settings.siteCustomSettings || {})) {
-      if (expiryMap[k] && now > expiryMap[k]) continue;
-      filteredSiteCustom[k] = settings.siteCustomSettings[k];
-    }
-    settings.siteCustomSettings = filteredSiteCustom;
+    const activeKeys = (map) => Object.keys(map || {}).filter((k) => !(expiryMap[k] && now > expiryMap[k]));
     const blockedDomains = normalizeDomains(data.blockedDomains || []);
     const caps = settings.classifierMode === "model" ? await readModelCaps() : null;
-    const effLevel = (host) => effectiveLevelForHost(settings, host, overrides, globalLevel, caps);
+    const effLevel = (host) => effectiveLevelForHost(data, host, caps);
 
     let existing = [];
     try {
@@ -220,10 +184,10 @@ importScripts("shared.js", "llm-text-filter.js");
     const removeIds = existing.map((r) => r.id);
 
     const candidateKeys = Array.from(new Set([
-      ...Object.keys(overrides),
-      ...Object.keys(settings.siteCustomSettings || {}),
+      ...activeKeys(normalizeOverrides(data.siteOverrides)),
+      ...activeKeys(normalizeSiteCustomSettings(data.siteCustomSettings)),
       ...Object.keys(settings.disabledSites || {}),
-      ...Object.keys(settings.siteCustomModes || {}),
+      ...activeKeys(normalizeSiteCustomModes(data.siteCustomModes)),
       ...(caps ? Object.keys(caps) : []),
     ]));
     const addRules = [];
@@ -474,30 +438,15 @@ importScripts("shared.js", "llm-text-filter.js");
       const data = await getStorage(SETTINGS_KEYS);
       if (myGen !== reconcileGen) return;
       const settings = settingsOf(data);
-      const expiryMap = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
-      const now = Date.now();
-      const rawOverrides = normalizeOverrides(data.siteOverrides);
-      const overrides = {};
-      for (const k of Object.keys(rawOverrides)) {
-        if (expiryMap[k] && now > expiryMap[k]) continue;
-        overrides[k] = rawOverrides[k];
-      }
-      const filteredSiteCustom = {};
-      for (const k of Object.keys(settings.siteCustomSettings || {})) {
-        if (expiryMap[k] && now > expiryMap[k]) continue;
-        filteredSiteCustom[k] = settings.siteCustomSettings[k];
-      }
-      settings.siteCustomSettings = filteredSiteCustom;
       const active = settings.enabled && data.siteBlockerEnabled !== false;
       const blockedUrl = chrome.runtime.getURL("blocked.html");
       const blockedDomains = normalizeDomains(data.blockedDomains || []);
-      const globalLevel = clampLevel(data.globalLevel, 0);
       const caps = settings.classifierMode === "model" ? await readModelCaps() : null;
       if (myGen !== reconcileGen) return;
       const shouldBlock = (host) => {
         if (!active || !host) return false;
         if (!blockedDomains.some((d) => hostMatchesDomain(host, d))) return false;
-        return effectiveLevelForHost(settings, host, overrides, globalLevel, caps) >= 3;
+        return effectiveLevelForHost(data, host, caps) >= 3;
       };
 
       const tabs = await new Promise((resolve) => {
@@ -557,17 +506,8 @@ importScripts("shared.js", "llm-text-filter.js");
         const blockedDomains = normalizeDomains(data.blockedDomains || []);
         // The DNR filter also covers subdomains, so match them here too.
         if (!blockedDomains.some((d) => hostMatchesDomain(host, d))) return;
-        const expiryMap = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
-        const now = Date.now();
-        const rawOverrides = normalizeOverrides(data.siteOverrides);
-        const overrides = {};
-        for (const k of Object.keys(rawOverrides)) {
-          if (expiryMap[k] && now > expiryMap[k]) continue;
-          overrides[k] = rawOverrides[k];
-        }
-        const globalLevel = clampLevel(data.globalLevel, 0);
-        const caps = settings.classifierMode === "model" ? await readModelCaps() : null;
-        if (effectiveLevelForHost(settings, host, overrides, globalLevel, caps) < 3) return;
+        const eff = await effectiveLevelFromData(data, host);
+        if (eff === null || eff < 3) return;
         rememberBlockedUrl(details.tabId, details.url);
       });
     });
@@ -635,7 +575,7 @@ importScripts("shared.js", "llm-text-filter.js");
           }
           LLM.classifyTextBatch(Array.from(unique.values(), (entry) => entry.text), { apiKey, preset, pacer: textPacer, beforeRequest: async () => {
             const latest = await getStorage(SETTINGS_KEYS.concat(["textFilterEnabled", "adaptionApiKey"]));
-            if (!(latest.enabled !== false && latest.textFilterEnabled !== false && !!String(latest.adaptionApiKey || "").trim() && String(latest.adaptionApiKey || "").trim() === apiKey)) return false;
+            if (!(latest.enabled !== false && latest.textFilterEnabled === true && !!String(latest.adaptionApiKey || "").trim() && String(latest.adaptionApiKey || "").trim() === apiKey)) return false;
             if (senderHost) {
               const eff = await effectiveLevelFromData(latest, senderHost);
               if (eff === 0) return false;

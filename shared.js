@@ -188,6 +188,61 @@
     return 0;
   }
 
+  function levelFeatures(level) {
+    const lvl = clampLevel(level || 0, 0);
+    const f = normalizeCustomSettings({});
+    if (lvl >= 1) { f.mono = true; f.favicon = true; f.animStop = true; }
+    if (lvl >= 2) { f.imageFrame = true; f.mediaMute = true; f.shortsBlock = true; }
+    if (lvl >= 3) { f.imageRemove = true; f.videoCanvasBlock = true; f.webglDisable = true; }
+    return f;
+  }
+
+  // Single source of the effective decision for a host. Every reader
+  // (content, background, early, popup, text filter) must use this so the
+  // order and the missing-value handling always agree.
+  // Order: extension off -> site power off -> site custom mode -> per-site
+  // override -> global custom mode -> global level. Expired entries in
+  // siteOverrideExpiry are ignored for siteOverrides, siteCustomSettings and
+  // siteCustomModes.
+  function resolveEffective(data, host, now) {
+    const d = data || {};
+    const ts = typeof now === "number" ? now : Date.now();
+    const h = normalizeHost(host);
+    const expiry = (d.siteOverrideExpiry && typeof d.siteOverrideExpiry === "object") ? d.siteOverrideExpiry : {};
+    const active = (key) => !(expiry[key] && ts > expiry[key]);
+    const offFeatures = normalizeCustomSettings(null);
+    const base = { enabled: d.enabled !== false, host: h, off: false, siteCustomMode: false, override: null, overrideKey: null, features: offFeatures, level: 0, baseUserLevel: 0 };
+    if (d.enabled === false) return Object.assign({}, base, { path: "off", off: true });
+    if (isHostDisabled(normalizeDisabledSites(d.disabledSites), h)) {
+      return Object.assign({}, base, { path: "off", off: true });
+    }
+    if (isSiteCustomMode(normalizeSiteCustomModes(d.siteCustomModes), h) && active(h)) {
+      const map = normalizeSiteCustomSettings(d.siteCustomSettings);
+      const cs = normalizeCustomSettings(map[h]);
+      const lvl = syntheticLevelFromFeatures(cs);
+      return Object.assign({}, base, { path: "siteCustom", siteCustomMode: true, features: cs, level: lvl, baseUserLevel: lvl });
+    }
+    const rawOverrides = normalizeOverrides(d.siteOverrides);
+    const activeOverrides = {};
+    for (const k of Object.keys(rawOverrides)) {
+      if (!active(k)) continue;
+      activeOverrides[k] = rawOverrides[k];
+    }
+    const found = findOverrideForHost(activeOverrides, h);
+    if (found) {
+      const cs = levelFeatures(found.level);
+      const lvl = clampLevel(found.level, 0);
+      return Object.assign({}, base, { path: "override", override: found, overrideKey: found.key, features: cs, level: lvl, baseUserLevel: lvl });
+    }
+    if (d.mode === "custom") {
+      const cs = normalizeCustomSettings(d.customSettings);
+      const lvl = syntheticLevelFromFeatures(cs);
+      return Object.assign({}, base, { path: "custom", features: cs, level: lvl, baseUserLevel: lvl });
+    }
+    const lvl = clampLevel(d.globalLevel, 0);
+    return Object.assign({}, base, { path: "level", features: levelFeatures(lvl), level: lvl, baseUserLevel: lvl });
+  }
+
   // Site custom settings are keyed by exact host (no parent inheritance),
   // unlike level overrides. This keeps partial feature sets from leaking across
   // domains.
@@ -325,6 +380,8 @@
     normalizeSiteCustomModes,
     isSiteCustomMode,
     syntheticLevelFromFeatures,
+    levelFeatures,
+    resolveEffective,
     CUSTOM_FEATURES,
     log: logEvent,
     selectLevelChange: selectLevelChange,
