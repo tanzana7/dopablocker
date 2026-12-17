@@ -1549,7 +1549,7 @@
         monoReAdds = 0;
         lastMonoReAddAt = 0;
       }
-      if (o.favicon && !n.favicon) {
+      if (o.favicon && !n.favicon && (faviconOriginals.size > 0 || (insertedFaviconLink && insertedFaviconLink.isConnected))) {
         // Collect original hrefs from saved entries.
         const descriptors = [];
         for (const [link, entry] of Array.from(faviconOriginals)) {
@@ -1761,7 +1761,7 @@
         if (ov) ov.remove();
         // Only restore favicons that we actually blanked; otherwise leave the
         // page's own icon links untouched.
-        if (faviconOriginals.size > 0 || insertedFaviconLink) {
+        if (faviconOriginals.size > 0 || (insertedFaviconLink && insertedFaviconLink.isConnected)) {
         // Collect original hrefs from saved entries.
         const descriptors = [];
         for (const [link, entry] of Array.from(faviconOriginals)) {

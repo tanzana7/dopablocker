@@ -242,8 +242,12 @@
       const ok = await setStorage({ globalLevel: newLevel });
       if (!ok) { const h = $("levelHint"); if (h) h.textContent = "保存できませんでした。"; return; }
       highlightLevel(lvl);
-      const d = await getStorage(["siteOverrides"]);
-      const overrides = normalizeOverrides(d.siteOverrides);
+      const d = await getStorage(["siteOverrides", "siteOverrideExpiry"]);
+      const expiryMap = (d.siteOverrideExpiry && typeof d.siteOverrideExpiry === "object") ? d.siteOverrideExpiry : {};
+      const now = Date.now();
+      const rawOverrides = normalizeOverrides(d.siteOverrides);
+      const overrides = {};
+      for (const k of Object.keys(rawOverrides)) { if (expiryMap[k] && now > expiryMap[k]) continue; overrides[k] = rawOverrides[k]; }
       renderOverrideHint(overrides, newLevel);
       await applyToActiveTab();
       setTimeout(refreshDebug, 300);
@@ -281,6 +285,7 @@
         const ok = await setStorage({ siteOverrides: overrides, siteOverrideExpiry: expiryMap, escapeOverrides: escapeOverrides });
     if (!ok) { e.target.value = previousValue; const h = $("overrideHint"); if (h) h.textContent = "保存できませんでした。"; return; }
     renderOverrideHint(overrides, clampLevel(data.globalLevel, 0));
+    updateOverrideResidual({ siteOverrides: overrides, siteOverrideExpiry: expiryMap, escapeOverrides: escapeOverrides }, host);
     await applyToActiveTab();
     setTimeout(refreshDebug, 300);
   });
@@ -304,6 +309,8 @@
       clearResidualBtn.style.display = "none";
       const sel = $("siteOverride");
       if (sel) sel.value = "";
+      const freshLevel = await getStorage(["globalLevel"]);
+      renderOverrideHint(overrides, clampLevel(freshLevel.globalLevel, 0));
       await applyToActiveTab();
       setTimeout(refreshDebug, 300);
     });

@@ -27,6 +27,11 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
 
   function normalizedText(text) { return String(text || "").replace(/\s+/g, " ").trim(); }
 
+  function candidateText(text) {
+    const value = normalizedText(text);
+    return value.length > 500 ? value.slice(0, 500) : value;
+  }
+
   function isClassifiableText(text) {
     const value = normalizedText(text);
     if (Array.from(value).length < 8 || /^https?:\/\/\S+$/i.test(value)) return false;
@@ -113,8 +118,7 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
       el.matches("[data-testid='tweetText'],blockquote,[data-testid='tweet']") ? 2 : 1;
   }
   function enqueue(el, text) {
-    text = normalizedText(text);
-    if (text.length > 500) text = text.slice(0, 500);
+    text = candidateText(text);
     const priorSourceText = sourceTexts.get(el);
     if (priorSourceText === text) return;
     const target = resolveHideTarget(el);
@@ -166,7 +170,7 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
   function invalidateChangedTarget(target) {
     const state = targetStates.get(target);
     if (!state) return;
-    if (!state.sourceEl.isConnected || !contains(target, state.sourceEl) || normalizedText(state.sourceEl.innerText || state.sourceEl.textContent) !== state.text) {
+    if (!state.sourceEl.isConnected || !contains(target, state.sourceEl) || candidateText(state.sourceEl.innerText || state.sourceEl.textContent) !== state.text) {
       target.removeAttribute("data-db-text-hidden");
       targetStates.delete(target);
       processed.delete(target);
@@ -196,8 +200,7 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
     if (rootNode.nodeType === 1 && rootNode.matches && rootNode.matches(CANDIDATES)) nodes.push(rootNode);
     if (rootNode.querySelectorAll) nodes.push(...rootNode.querySelectorAll(CANDIDATES));
     nodes.forEach((el) => {
-      let text = normalizedText(el.innerText || el.textContent);
-      if (text.length > 500) text = text.slice(0, 500);
+      let text = candidateText(el.innerText || el.textContent);
       const prior = sourceTexts.get(el);
       if (prior !== undefined && prior !== text) {
         let hiddenNode = el;
@@ -255,7 +258,7 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
       response.results.forEach((result, index) => {
         const item = batch[index];
         const state = item && targetStates.get(item.target);
-        if (!item || item.gen !== gen || !item.target || !item.target.isConnected || processed.get(item.target) !== item.text || !state || state.sourceEl !== item.source || !item.source.isConnected || !contains(item.target, item.source) || normalizedText(item.source.innerText || item.source.textContent) !== item.text) return;
+        if (!item || item.gen !== gen || !item.target || !item.target.isConnected || processed.get(item.target) !== item.text || !state || state.sourceEl !== item.source || !item.source.isConnected || !contains(item.target, item.source) || candidateText(item.source.innerText || item.source.textContent) !== item.text) return;
         if (!result || result.label == null) {
           errorCount++;
           lastError = result && result.error ? result.error : "invalid model output";

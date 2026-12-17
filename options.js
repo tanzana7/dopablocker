@@ -112,12 +112,14 @@
       const btn = document.createElement("button");
       btn.textContent = "削除";
       btn.addEventListener("click", async () => {
-        const fresh = await getStorage(["siteCustomSettings", "siteOverrideExpiry"]);
+        const fresh = await getStorage(["siteCustomSettings", "siteOverrideExpiry", "escapeOverrides"]);
         const m = normalizeSiteCustomSettings ? normalizeSiteCustomSettings(fresh.siteCustomSettings) : (fresh.siteCustomSettings || {});
         delete m[k];
         const expiry = (fresh.siteOverrideExpiry && typeof fresh.siteOverrideExpiry === "object") ? fresh.siteOverrideExpiry : {};
         delete expiry[k];
-        const ok = await setStorage({ siteCustomSettings: m, siteOverrideExpiry: expiry });
+        const escapeOverrides = (fresh.escapeOverrides && typeof fresh.escapeOverrides === "object") ? fresh.escapeOverrides : {};
+        delete escapeOverrides[k];
+        const ok = await setStorage({ siteCustomSettings: m, siteOverrideExpiry: expiry, escapeOverrides: escapeOverrides });
         if (!ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
         renderSiteCustomSettings();
       });
@@ -175,13 +177,13 @@
   });
 
   $("clearOverridesBtn").addEventListener("click", async () => {
-    const ok = await setStorage({ siteOverrides: {} });
+    const ok = await setStorage({ siteOverrides: {}, siteOverrideExpiry: {}, escapeOverrides: {} });
     if (!ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
     renderOverrides();
   });
   const clearSiteCustomBtn = $("clearSiteCustomBtn");
   if (clearSiteCustomBtn) clearSiteCustomBtn.addEventListener("click", async () => {
-    const ok = await setStorage({ siteCustomSettings: {} });
+    const ok = await setStorage({ siteCustomSettings: {}, siteOverrideExpiry: {}, escapeOverrides: {} });
     if (!ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
     renderSiteCustomSettings();
   });
