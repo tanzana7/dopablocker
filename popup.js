@@ -263,7 +263,7 @@
     if (!(__u.startsWith("http://") || __u.startsWith("https://"))) return;
     const data = await getStorage(["siteOverrides", "globalLevel"]);
     const overrides = normalizeOverrides(data.siteOverrides);
-    const previousValue = (typeof ov === "number") ? String(ov) : "";
+    const previousValue = (typeof overrides[host] === "number") ? String(overrides[host]) : "";
     const v = e.target.value;
     if (v === "") delete overrides[host]; else overrides[host] = clampLevel(parseInt(v, 10), 0);
     const data2 = await getStorage(["siteOverrideExpiry"]);

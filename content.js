@@ -887,6 +887,7 @@
     for (const ph of Array.from(createdPlaceholders)) {
       if (ph.isConnected) continue;
       const owner = placeholderOwner.get(ph);
+      try { ph.remove(); } catch (e) {}
       createdPlaceholders.delete(ph);
       placeholderOwner.delete(ph);
       if (owner && placeholderOf.get(owner) === ph) placeholderOf.delete(owner);
@@ -2092,7 +2093,14 @@
     if (settings.enabled !== false) {
       if (settings.mode === "custom" || mode === "custom") {
         const cs = normalizeCustomSettings(settings.customSettings || customSettings || {});
-        const siteCustom = (S.findSiteCustomSettingsForHost ? S.findSiteCustomSettingsForHost(settings.siteCustomSettings || siteCustomSettings, hostname()) : ((settings.siteCustomSettings || siteCustomSettings || {})[hostname()]));
+        const rawSiteCustom = (settings.siteCustomSettings || siteCustomSettings || {});
+        const activeSiteCustom = {};
+        for (const k of Object.keys(rawSiteCustom)) {
+          const exp = expiryMap[k];
+          if (exp && nowTs > exp) continue;
+          activeSiteCustom[k] = rawSiteCustom[k];
+        }
+        const siteCustom = (S.findSiteCustomSettingsForHost ? S.findSiteCustomSettingsForHost(activeSiteCustom, hostname()) : (activeSiteCustom[hostname()]));
         const merged = mergeCustomSettings(cs, siteCustom);
         baseLevel = (S.syntheticLevelFromFeatures ? S.syntheticLevelFromFeatures(merged) : 0);
       } else {

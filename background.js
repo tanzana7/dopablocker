@@ -97,6 +97,30 @@ importScripts("shared.js", "llm-text-filter.js");
     return base;
   }
 
+  // Effective level for a host, computed from a storage snapshot. Used to
+  // abort text/model requests when the host's level has dropped to 0.
+  async function effectiveLevelFromData(data, host) {
+    if (!host) return null;
+    const settings = settingsOf(data);
+    const expiryMap = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
+    const now = Date.now();
+    const rawOverrides = normalizeOverrides(data.siteOverrides);
+    const overrides = {};
+    for (const k of Object.keys(rawOverrides)) {
+      if (expiryMap[k] && now > expiryMap[k]) continue;
+      overrides[k] = rawOverrides[k];
+    }
+    const filteredSiteCustom = {};
+    for (const k of Object.keys(settings.siteCustomSettings || {})) {
+      if (expiryMap[k] && now > expiryMap[k]) continue;
+      filteredSiteCustom[k] = settings.siteCustomSettings[k];
+    }
+    settings.siteCustomSettings = filteredSiteCustom;
+    const globalLevel = clampLevel(data.globalLevel, 0);
+    const caps = settings.classifierMode === "model" ? await readModelCaps() : null;
+    return effectiveLevelForHost(settings, host, overrides, globalLevel, caps);
+  }
+
   async function getStorage(keys) {
     return new Promise((resolve) => {
       try {
@@ -382,6 +406,13 @@ importScripts("shared.js", "llm-text-filter.js");
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
     if (Object.prototype.hasOwnProperty.call(changes, "adaptionApiKey")) apiKeyGeneration++;
+    // Invalidate in-flight text-filter requests when relevant settings change.
+    if (RULE_KEYS.some((k) => Object.prototype.hasOwnProperty.call(changes, k)) ||
+        Object.prototype.hasOwnProperty.call(changes, "textFilterEnabled") ||
+        Object.prototype.hasOwnProperty.call(changes, "textFilterPreset") ||
+        Object.prototype.hasOwnProperty.call(changes, "adaptionApiKey")) {
+      textFilterCacheEpoch++;
+    }
     // Content scripts and the popup touch other keys; only rebuild for ours.
     if (!RULE_KEYS.some((k) => Object.prototype.hasOwnProperty.call(changes, k))) return;
     try {
@@ -526,10 +557,15 @@ importScripts("shared.js", "llm-text-filter.js");
       (async () => {
         await textCacheReady;
         pruneTextCache();
-        const data = await getStorage(["enabled", "textFilterEnabled", "adaptionApiKey", "textFilterPreset"]);
+        const senderHost = (function () { try { const u = (sender && (sender.url || (sender.tab && sender.tab.url))) || ""; return u ? normalizeHost(new URL(u).hostname) : ""; } catch (e) { return ""; } })();
+        const data = await getStorage(SETTINGS_KEYS.concat(["textFilterEnabled", "textFilterPreset", "adaptionApiKey"]));
         const apiKey = String(data.adaptionApiKey || "").trim();
         if (data.enabled === false || data.textFilterEnabled === false) { sendResponse({ ok: false, reason: "disabled" }); return; }
         if (!apiKey) { sendResponse({ ok: false, reason: "no key" }); return; }
+        if (senderHost) {
+          const eff = await effectiveLevelFromData(data, senderHost);
+          if (eff === 0) { sendResponse({ ok: false, reason: "disabled" }); return; }
+        }
         const preset = LLM.TEXT_FILTER_PRESETS[msg.preset] ? msg.preset :
           (LLM.TEXT_FILTER_PRESETS[data.textFilterPreset] ? data.textFilterPreset : LLM.DEFAULT_PRESET);
         const texts = Array.isArray(msg.texts) ? msg.texts : [];
@@ -571,8 +607,12 @@ importScripts("shared.js", "llm-text-filter.js");
             return;
           }
           LLM.classifyTextBatch(Array.from(unique.values(), (entry) => entry.text), { apiKey, preset, pacer: textPacer, beforeRequest: async () => {
-            const latest = await getStorage(["enabled", "textFilterEnabled", "adaptionApiKey"]);
+            const latest = await getStorage(SETTINGS_KEYS.concat(["textFilterEnabled", "adaptionApiKey"]));
             if (!(latest.enabled !== false && latest.textFilterEnabled !== false && !!String(latest.adaptionApiKey || "").trim() && String(latest.adaptionApiKey || "").trim() === apiKey)) return false;
+            if (senderHost) {
+              const eff = await effectiveLevelFromData(latest, senderHost);
+              if (eff === 0) return false;
+            }
             return await tryConsumeTextFilterCredit();
           } })
             .then(async (results) => {
@@ -636,7 +676,7 @@ importScripts("shared.js", "llm-text-filter.js");
       (async () => {
         const classifyStartedAt = Date.now();
         try {
-          const d = await getStorage(["enabled", "classifierMode", "adaptionApiKey", "adaptionModel", "adaptionStackId", "stackId", "model"]);
+          const d = await getStorage(SETTINGS_KEYS.concat(["adaptionApiKey", "adaptionModel", "adaptionStackId", "stackId", "model"]));
           const key = d.adaptionApiKey;
           if (!key) { try { DBLog.log("model_classify", normalizeHost((() => { try { return new URL(msg.url || "").hostname; } catch (e) { return ""; } })()), { ok: false, reason: "no key", durationMs: Date.now() - classifyStartedAt }); } catch (e) {} sendResponse({ ok: false, reason: "no key" }); return; }
           let model = "gemma-4-31b-it";
@@ -661,13 +701,17 @@ importScripts("shared.js", "llm-text-filter.js");
             "canvases: " + Number((msg.counts && msg.counts.canvases) || 0);
 
           if (d.enabled === false || d.classifierMode !== "model") { sendResponse({ ok: false, reason: "disabled" }); return; }
+          if (host) {
+            const eff = await effectiveLevelFromData(d, host);
+            if (eff === 0) { sendResponse({ ok: false, reason: "disabled" }); return; }
+          }
           try {
             const usage = await getTextFilterUsage();
             if (usage.count + 1 > TEXT_FILTER_DAILY_LIMIT) { sendResponse({ ok: false, reason: "credit limit" }); return; }
           } catch (e) {}
           const apiResult = await LLM.callResponsesApi(key, { model: model, input: prompt, max_output_tokens: 200, temperature: 0 }, {
             pacer: textPacer, timeoutMs: 8000,
-            beforeRequest: async () => { const latest = await getStorage(["enabled", "classifierMode", "adaptionApiKey"]); if (!(latest.enabled !== false && latest.classifierMode === "model" && String(latest.adaptionApiKey || "").trim() === String(key).trim())) return false; return await tryConsumeTextFilterCredit(); },
+            beforeRequest: async () => { const latest = await getStorage(SETTINGS_KEYS.concat(["enabled", "classifierMode", "adaptionApiKey"])); if (!(latest.enabled !== false && latest.classifierMode === "model" && String(latest.adaptionApiKey || "").trim() === String(key).trim())) return false; if (host) { const eff = await effectiveLevelFromData(latest, host); if (eff === 0) return false; } return await tryConsumeTextFilterCredit(); },
           });
           const res = apiResult.response;
           if (apiResult.requestFailed) {
