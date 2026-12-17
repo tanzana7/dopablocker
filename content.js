@@ -96,6 +96,7 @@
   // ---------- Restore state (undo a level drop without a reload) ----------
   // WeakMap: element -> original inline style attribute (null = none).
   const originalStyle = new WeakMap();
+  const originalDims = new WeakMap();
   // Elements whose inline style we changed to hide them.
   const modifiedElements = new Set();
   const hiddenByLevel2 = new Set(); // small images hidden at Level 2
@@ -227,7 +228,7 @@
       html.db-max [role="button"] img, html.db-max [role="button"] svg,
       html.db-max [role="button"] i, html.db-max [role="button"] [class~="icon"],
       html.db-max [role="button"] [class*="icon-"],
-      html.db-max input:not([type="hidden"]), html.db-max select, html.db-max textarea {
+      html.db-max select, html.db-max textarea {
         display: inline !important;
         max-width: 2em; max-height: 2em;
       }
@@ -856,6 +857,12 @@
   }
   function hideElement(el, bucket) {
     if (!el) return;
+    if (!originalDims.has(el)) {
+      try {
+        const r = el.getBoundingClientRect();
+        originalDims.set(el, { w: (r && r.width) || 0, h: (r && r.height) || 0 });
+      } catch (e) { originalDims.set(el, { w: 0, h: 0 }); }
+    }
     saveStyle(el);
     modifiedElements.add(el);
     if (bucket) bucket.add(el);
@@ -912,24 +919,45 @@
     try {
       if (!features.imageFrame) {
         for (const el of Array.from(hiddenByLevel2)) {
-          if (el) { restoreStyle(el); hiddenByLevel2.delete(el); }
+          if (!el || !el.isConnected) continue;
+          restoreStyle(el);
+          hiddenByLevel2.delete(el);
         }
       }
       if (!features.imageRemove) {
         for (const el of Array.from(hiddenByLevel4)) {
-          if (el) { restoreStyle(el); hiddenByLevel4.delete(el); }
+          if (!el || !el.isConnected) continue;
+          restoreStyle(el);
+          hiddenByLevel4.delete(el);
         }
       }
       if (!features.videoCanvasBlock) {
+        for (const ph of Array.from(createdPlaceholders)) {
+          const owner = placeholderOwner.get(ph);
+          if (owner && ((owner.tagName || "").toUpperCase() === "VIDEO" || (owner.tagName || "").toUpperCase() === "CANVAS")) {
+            if (!owner.isConnected) continue;
+            removePlaceholder(owner);
+            restoreStyle(owner);
+          }
+        }
         for (const el of Array.from(hiddenByLevel3)) {
-          if (el) { restoreStyle(el); hiddenByLevel3.delete(el); }
+          if (!el || !el.isConnected) continue;
+          restoreStyle(el);
+          hiddenByLevel3.delete(el);
         }
       }
-      if (!features.mediaMute) {
+      if (!features.mediaMute && !features.videoCanvasBlock) {
         for (const el of Array.from(mutedElements)) {
           if (!el || !el.isConnected) continue;
           const origMuted = mediaOriginalMuted.get(el);
           try { el.muted = (origMuted === undefined ? false : origMuted); } catch (e) {}
+          const origAutoplay = mediaOriginalAutoplay.get(el);
+          try {
+            if (origAutoplay === null || origAutoplay === undefined) el.removeAttribute("autoplay");
+            else el.setAttribute("autoplay", origAutoplay);
+          } catch (e) {}
+          const wasPaused = mediaOriginalPaused.get(el);
+          if (wasPaused === false) { try { el.play(); } catch (e) {} }
           mediaOriginalMuted.delete(el);
           mediaOriginalAutoplay.delete(el);
           mediaOriginalPaused.delete(el);
@@ -963,8 +991,11 @@
       const rect = el.getBoundingClientRect();
       const attrW = parseFloat(el.getAttribute("width"));
       const attrH = parseFloat(el.getAttribute("height"));
-      const w = rect.width > 0 ? rect.width : (isFinite(attrW) ? attrW : 0);
-      const h = rect.height > 0 ? rect.height : (isFinite(attrH) ? attrH : 0);
+      const od = originalDims.get(el) || { w: 0, h: 0 };
+      const nw = el.naturalWidth || 0;
+      const nh = el.naturalHeight || 0;
+      const w = rect.width > 0 ? rect.width : (isFinite(attrW) ? attrW : (od.w > 0 ? od.w : (nw > 0 ? nw : 0)));
+      const h = rect.height > 0 ? rect.height : (isFinite(attrH) ? attrH : (od.h > 0 ? od.h : (nh > 0 ? nh : 0)));
       if (w > 0) ph.style.width = Math.round(w) + "px";
       if (h >= 32) ph.style.minHeight = Math.round(h) + "px";
     } catch (e) {}
@@ -1002,8 +1033,11 @@
           const rect = el.getBoundingClientRect();
           const attrW = parseFloat(el.getAttribute("width"));
           const attrH = parseFloat(el.getAttribute("height"));
-          const w = rect.width > 0 ? rect.width : (isFinite(attrW) ? attrW : 0);
-          const h = rect.height > 0 ? rect.height : (isFinite(attrH) ? attrH : 0);
+          const od = originalDims.get(el) || { w: 0, h: 0 };
+          const nw = el.naturalWidth || 0;
+          const nh = el.naturalHeight || 0;
+          const w = rect.width > 0 ? rect.width : (isFinite(attrW) ? attrW : (od.w > 0 ? od.w : (nw > 0 ? nw : 0)));
+          const h = rect.height > 0 ? rect.height : (isFinite(attrH) ? attrH : (od.h > 0 ? od.h : (nh > 0 ? nh : 0)));
 
           hideElement(el, hiddenByLevel2);
 
@@ -1111,22 +1145,6 @@
   }
 
   // ---------- Process pending roots ----------
-  function restoreDisconnected() {
-    try {
-      if (!features.mediaMute && !features.videoCanvasBlock) {
-        for (const el of Array.from(mutedElements)) {
-          if (el && el.isConnected) {
-            const orig = mediaOriginalMuted.get(el);
-            try { el.muted = (orig === undefined ? false : orig); } catch (e) {}
-            mediaOriginalMuted.delete(el);
-            mediaOriginalAutoplay.delete(el);
-            mediaOriginalPaused.delete(el);
-            mutedElements.delete(el);
-          }
-        }
-      }
-    } catch (e) {}
-  }
   function processPending() {
     if (isProcessing) {
       processQueued = true;
@@ -1587,10 +1605,14 @@
             if (owner.isConnected) restoreStyle(owner);
           }
         }
+        const remainingHidden2 = new Set();
         for (const el of Array.from(hiddenByLevel2)) {
-          if (el) restoreStyle(el);
+          if (!el) continue;
+          if (!el.isConnected) { remainingHidden2.add(el); continue; }
+          restoreStyle(el);
         }
         hiddenByLevel2.clear();
+        for (const el of remainingHidden2) hiddenByLevel2.add(el);
       }
       if (o.imageRemove && !n.imageRemove) {
         const remaining = new Set();
@@ -1652,6 +1674,7 @@
         const remainingHidden4 = new Set();
         for (const el of Array.from(hiddenByLevel4)) {
           if (!el) continue;
+          if (!el.isConnected) { remainingHidden4.add(el); continue; }
           if (features.imageFrame && (el.tagName || "").toUpperCase() === "IMG") {
             // MAX -> 2: keep the image hidden, but regenerate its text placeholder.
             try { processedLevels.delete(el); } catch (e) {}
@@ -1669,7 +1692,14 @@
             if (owner.isConnected) restoreStyle(owner);
           }
         }
+        const remainingHidden3 = new Set();
+        for (const el of Array.from(hiddenByLevel3)) {
+          if (!el) continue;
+          if (!el.isConnected) { remainingHidden3.add(el); continue; }
+          restoreStyle(el);
+        }
         hiddenByLevel3.clear();
+        for (const el of remainingHidden3) hiddenByLevel3.add(el);
         imagePlaceholdersRemoved = false;
       }
       if (newLevel < 2) {
@@ -1680,12 +1710,18 @@
             if (owner.isConnected) restoreStyle(owner);
           }
         }
+        const remainingHidden2b = new Set();
         for (const el of Array.from(hiddenByLevel2)) {
-          if (el) restoreStyle(el);
+          if (!el) continue;
+          if (!el.isConnected) { remainingHidden2b.add(el); continue; }
+          restoreStyle(el);
         }
         hiddenByLevel2.clear();
+        for (const el of remainingHidden2b) hiddenByLevel2.add(el);
+        const remainingMuted = new Set();
         for (const el of Array.from(mutedElements)) {
-          if (!el || !el.isConnected) continue;
+          if (!el) continue;
+          if (!el.isConnected) { remainingMuted.add(el); continue; }
           const origMuted = mediaOriginalMuted.get(el);
           try { el.muted = (origMuted === undefined ? false : origMuted); } catch (e) {}
           const origAutoplay = mediaOriginalAutoplay.get(el);
@@ -1693,13 +1729,14 @@
             if (origAutoplay === null || origAutoplay === undefined) el.removeAttribute("autoplay");
             else el.setAttribute("autoplay", origAutoplay);
           } catch (e) {}
-        }
-        for (const el of Array.from(mutedElements)) {
+          const wasPaused = mediaOriginalPaused.get(el);
+          if (wasPaused === false) { try { el.play(); } catch (e) {} }
           mediaOriginalMuted.delete(el);
           mediaOriginalAutoplay.delete(el);
           mediaOriginalPaused.delete(el);
         }
         mutedElements.clear();
+        for (const el of remainingMuted) mutedElements.add(el);
         imagePlaceholdersRemoved = false;
       }
       if (newLevel < 1) {

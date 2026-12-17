@@ -549,10 +549,13 @@ importScripts("shared.js", "llm-text-filter.js");
             sendResponse({ ok: false, reason: "credit limit" });
             return;
           }
-          await addTextFilterUsage(estimatedCalls);
           LLM.classifyTextBatch(Array.from(unique.values(), (entry) => entry.text), { apiKey, preset, pacer: textPacer, beforeRequest: async () => {
             const latest = await getStorage(["enabled", "textFilterEnabled", "adaptionApiKey"]);
-            return latest.enabled !== false && latest.textFilterEnabled !== false && !!String(latest.adaptionApiKey || "").trim() && String(latest.adaptionApiKey || "").trim() === apiKey;
+            if (!(latest.enabled !== false && latest.textFilterEnabled !== false && !!String(latest.adaptionApiKey || "").trim() && String(latest.adaptionApiKey || "").trim() === apiKey)) return false;
+            const usage = await getTextFilterUsage();
+            if (usage.count >= TEXT_FILTER_DAILY_LIMIT) return false;
+            await addTextFilterUsage(1);
+            return true;
           } })
             .then(async (results) => {
               if (requestEpoch !== textFilterCacheEpoch) {
@@ -643,11 +646,10 @@ importScripts("shared.js", "llm-text-filter.js");
           try {
             const usage = await getTextFilterUsage();
             if (usage.count + 1 > TEXT_FILTER_DAILY_LIMIT) { sendResponse({ ok: false, reason: "credit limit" }); return; }
-            await addTextFilterUsage(1);
           } catch (e) {}
           const apiResult = await LLM.callResponsesApi(key, { model: model, input: prompt, max_output_tokens: 200, temperature: 0 }, {
             pacer: textPacer, timeoutMs: 8000,
-            beforeRequest: async () => { const latest = await getStorage(["enabled", "classifierMode", "adaptionApiKey"]); return latest.enabled !== false && latest.classifierMode === "model" && String(latest.adaptionApiKey || "").trim() === String(key).trim(); },
+            beforeRequest: async () => { const latest = await getStorage(["enabled", "classifierMode", "adaptionApiKey"]); if (!(latest.enabled !== false && latest.classifierMode === "model" && String(latest.adaptionApiKey || "").trim() === String(key).trim())) return false; const usage = await getTextFilterUsage(); if (usage.count >= TEXT_FILTER_DAILY_LIMIT) return false; await addTextFilterUsage(1); return true; },
           });
           const res = apiResult.response;
           if (apiResult.requestFailed) {

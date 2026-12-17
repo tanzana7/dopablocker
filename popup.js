@@ -74,7 +74,7 @@
     const ov = overrides[host];
     const sel = $("siteOverride");
     if (sel) {
-      sel.disabled = !isHttp;
+      sel.disabled = !isHttp || currentMode === "custom";
       sel.value = (typeof ov === "number") ? String(ov) : "";
     }
     renderOverrideHint(overrides, clampLevel(data.globalLevel, 0));
