@@ -201,7 +201,12 @@
     if (!el) return;
     const eff = effectiveNow();
     if (eff.path === "off") { el.textContent = (!isEnabled ? "拡張全体がオフ" : "このサイトでオフ") + "（有効レベル 0）"; return; }
-    if (eff.escaped) { el.textContent = "一時解除中（実効レベル " + eff.level + "）"; return; }
+    if (eff.escaped) {
+      // The escape leaves the model cap in force, so prefer the live level.
+      const shown = typeof lastEffectiveLevel === "number" ? lastEffectiveLevel : eff.level;
+      el.textContent = "一時解除中（実効レベル " + shown + "）";
+      return;
+    }
     if (eff.path === "siteCustom") { el.textContent = "サイトカスタム 実効レベル " + eff.level; return; }
     if (eff.path === "override") { el.textContent = "上書き: レベル " + eff.level; return; }
     if (eff.path === "custom") { el.textContent = "全体カスタム 実効レベル " + eff.level; return; }
@@ -505,6 +510,7 @@
       if (cls) cls.textContent = "";
       lastEffectiveLevel = null;
       paintStatus();
+      paintLevelSub(sliderIndex());
       await renderMonoDiagnosis(null);
       await refreshDnrError();
       return;
@@ -516,6 +522,7 @@
     if (cls) cls.textContent = "判定理由: " + ((info.reasons && info.reasons.join(", ")) || "-") + " " + suffix;
     if (typeof info.effectiveLevel === "number") lastEffectiveLevel = info.effectiveLevel;
     paintStatus();
+    paintLevelSub(sliderIndex());
     if (info.textFilter) renderTextFilterStatus(info.textFilter.hasApiKey, info.textFilter);
     try {
       const ldata = await getStorage(["dbLogs"]);
@@ -782,13 +789,44 @@
       const tab = await activeTab();
       try { host = normalizeHost(new URL(tab.url).hostname); } catch (e2) {}
       if (!host) return;
-      // Only the temporary escape is dropped: the per-site settings it shadowed
-      // are untouched, so the site returns to its original configuration.
-      const data = await getStorage(["escapeOverrides"]);
+      const data = await getStorage(["escapeOverrides", "siteOverrideExpiry", "siteCustomModes", "siteCustomSettings", "siteOverrides"]);
       const nextEscape = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? Object.assign({}, data.escapeOverrides) : {};
+      const entry = nextEscape[host];
+      const isLegacy = !!(entry && typeof entry.maxLevel !== "number");
       delete nextEscape[host];
-      if (!(await save({ escapeOverrides: nextEscape }))) return;
+      const patch = { escapeOverrides: nextEscape };
+      let nextExpiry = siteOverrideExpiry;
+      let nextModes = siteCustomModes;
+      let nextSiteCustom = siteCustomSettings;
+      let nextOverrides = overrides;
+      if (isLegacy) {
+        // Before Prompt 51 the escape was mirrored into the per-site settings,
+        // so dropping only the escape would leave this host muted for good.
+        nextExpiry = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? Object.assign({}, data.siteOverrideExpiry) : {};
+        nextModes = normalizeSiteCustomModes(data.siteCustomModes);
+        nextSiteCustom = normalizeSiteCustomSettings(data.siteCustomSettings);
+        nextOverrides = normalizeOverrides(data.siteOverrides);
+        delete nextExpiry[host];
+        delete nextModes[host];
+        delete nextSiteCustom[host];
+        delete nextOverrides[host];
+        patch.siteOverrideExpiry = nextExpiry;
+        patch.siteCustomModes = nextModes;
+        patch.siteCustomSettings = nextSiteCustom;
+        patch.siteOverrides = nextOverrides;
+      }
+      if (!(await save(patch))) return;
       escapeOverrides = nextEscape;
+      if (isLegacy) {
+        siteOverrideExpiry = nextExpiry;
+        siteCustomModes = nextModes;
+        siteCustomSettings = nextSiteCustom;
+        overrides = nextOverrides;
+        siteCustomMode = isSiteCustomMode(siteCustomModes, host);
+        syncSiteCustomPanel();
+        syncCustomPanel();
+        syncDisabled();
+      }
       updateOverrideResidual({ escapeOverrides: nextEscape }, host);
       renderOverrideHint(currentLevel);
       paintAll();

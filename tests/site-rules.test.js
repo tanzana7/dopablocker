@@ -382,3 +382,40 @@ test("#4: buildExactHostRegex は exact host だけを対象にする", () => {
     assert.ok(!matchesUrl(regexFilter, url), `対象外であること: ${url}`);
   }
 });
+
+test("#4: buildExactHostRegex は末尾ドット付き URL も exact host として扱う", () => {
+  const regexFilter = DBShared.buildExactHostRegex("shop.example.com");
+
+  for (const url of ["https://shop.example.com./", "https://shop.example.com.:8443/a"]) {
+    assert.ok(matchesUrl(regexFilter, url), `対象であること: ${url}`);
+  }
+  assert.ok(!matchesUrl(regexFilter, "https://shop.example.com.evil.com/"), "evil.com は対象外であること");
+});
+
+test("#1: サイト別カスタムのあるホストは除外しても、そのサブドメインへのブロックは維持する", () => {
+  const rules = buildRules(
+    makeState({
+      globalLevel: 3,
+      classifierMode: "model",
+      modelCaps: { "parent.example.com": 0 },
+      siteCustomModes: { "parent.example.com": true },
+      siteCustomSettings: { "parent.example.com": { imageRemove: true } },
+    }),
+    { blockedDomains: ["example.com"] },
+  );
+
+  const redirect = redirectRuleFor(rules, "||example.com^");
+  assert.ok(redirect, "||example.com^ の redirect ルールが必要");
+  assert.ok(
+    excludedDomains(redirect).includes("parent.example.com"),
+    "parent.example.com は除外ドメインとして扱う（child.parent.example.com を巻き込まない）",
+  );
+
+  const exactRedirects = regexRulesFor(rules, "redirect", "https://parent.example.com/");
+  assert.equal(exactRedirects.length, 1, "parent.example.com の exact host redirect が必要");
+  assert.ok(matchesUrl(exactRedirects[0].condition.regexFilter, "https://parent.example.com/"));
+  assert.ok(
+    !matchesUrl(exactRedirects[0].condition.regexFilter, "https://child.parent.example.com/"),
+    "サブドメインへ波及しない",
+  );
+});

@@ -218,11 +218,12 @@
     return out;
   }
 
-  // Matches exactly this host (optional "www.", optional port) and nothing
-  // deeper, so the site blocker's allow rule cannot leak to subdomains.
+  // Matches exactly this host (optional "www.", optional trailing FQDN dot,
+  // optional port) and nothing deeper, so the site blocker's allow rule cannot
+  // leak to subdomains such as "shop.example.com.evil.com".
   function buildExactHostRegex(host) {
     const h = normalizeHost(host);
-    return "^https?://(www\\.)?" + h.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?::\\d+)?(?:[/?#]|$)";
+    return "^https?://(www\\.)?" + h.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\.?(?::\\d+)?(?:[/?#]|$)";
   }
 
   // Single source of the effective decision for a host. Every reader
@@ -353,10 +354,10 @@
           const excluded = [];
           for (const k of candidates) {
             if (k === host || !hostMatchesDomain(k, host)) continue;
-            // Only keys whose whole subtree resolves below MAX: an exact-host
-            // setting (disabledSites, escapeOverrides, siteCustomModes) never
-            // qualifies, so lowering one host cannot unblock its siblings.
-            if (levelOf(k) < 3 && levelOf("__sub__." + k) < 3) {
+            // Exclude any subtree that resolves below MAX, even when the key
+            // itself is MAX: the exact-host rule below still blocks that host, so
+            // only its descendants are released.
+            if (levelOf("__sub__." + k) < 3) {
               const d = normalizeDomain(k);
               if (d) excluded.push(d);
             }

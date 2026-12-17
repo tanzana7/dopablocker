@@ -310,22 +310,41 @@ importScripts("shared.js", "llm-text-filter.js");
   }
   // A temporary escape shadows the per-site settings, which stay in storage.
   // Dropping the expired entry is all that is needed to restore them.
+  // Legacy escapes (no maxLevel, written before Prompt 51) were also mirrored
+  // into siteOverrides, so that leftover copy has to go with them or the host
+  // would stay muted after the escape expires.
   function pruneExpiredEscapes() {
     return new Promise((resolve) => {
       try {
-        chrome.storage.local.get(["escapeOverrides"], (data) => {
+        chrome.storage.local.get(["escapeOverrides", "siteOverrideExpiry", "siteOverrides"], (data) => {
           const map = (data && data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : null;
           if (!map) { resolve(); return; }
+          const expiry = (data && data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
+          const overrides = (data && data.siteOverrides && typeof data.siteOverrides === "object") ? data.siteOverrides : {};
           const now = Date.now();
           const next = {};
+          const legacyHosts = [];
           let dropped = false;
           for (const k of Object.keys(map)) {
             const at = escapeExpiryAt(map[k]);
-            if (at !== null && at <= now) { dropped = true; continue; }
+            if (at !== null && at <= now) {
+              dropped = true;
+              if (map[k] && typeof map[k].maxLevel !== "number") legacyHosts.push(k);
+              continue;
+            }
             next[k] = map[k];
           }
           if (!dropped) { resolve(); return; }
-          try { chrome.storage.local.set({ escapeOverrides: next }, () => resolve()); } catch (e) { resolve(); }
+          const patch = { escapeOverrides: next };
+          let legacy = false;
+          for (const k of legacyHosts) {
+            // Oldest form: the muted override carried no expiry of its own.
+            if (expiry[k] || overrides[k] !== 2) continue;
+            delete overrides[k];
+            legacy = true;
+          }
+          if (legacy) patch.siteOverrides = overrides;
+          try { chrome.storage.local.set(patch, () => resolve()); } catch (e) { resolve(); }
         });
       } catch (e) { resolve(); }
     });
