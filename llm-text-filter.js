@@ -168,7 +168,7 @@
         if (attempt + 1 >= attempts) break;
         const retryAfter = response.headers && response.headers.get("Retry-After");
         const waitMs = retryAfter && Number.isFinite(Number(retryAfter))
-          ? (Number(retryAfter) + 1) * 1000
+          ? Math.min(30000, (Number(retryAfter) + 1) * 1000)
           : Math.min(30000, 1000 * (2 ** attempt));
         await (opts.sleep || ((ms) => new Promise((resolve) => setTimeout(resolve, ms))))(waitMs);
       } catch (error) {
@@ -182,8 +182,9 @@
     return { error: lastError || new Error("request failed"), requestFailed: true };
   }
 
-  async function judgeBatch(texts, member, apiKey, opts) {
+  async function judgeBatch(texts, member, apiKey, opts, depth) {
     opts = opts || {};
+    depth = typeof depth === "number" ? depth : 0;
     const prompt = member.prompt === "ja_v3" ? JA_V3 : LAB_V6;
     async function run(batch, outputTokens) {
       const body = {
@@ -204,10 +205,10 @@
       return { labels, requestFailed: false };
     }
     const result = await run(texts, 4096);
-    if (!result.requestFailed && result.labels.includes(null) && texts.length > 1) {
+    if (depth < 1 && !result.requestFailed && result.labels.includes(null) && texts.length > 1) {
       const mid = Math.floor(texts.length / 2);
-      const left = await judgeBatch(texts.slice(0, mid), member, apiKey, opts);
-      const right = await judgeBatch(texts.slice(mid), member, apiKey, opts);
+      const left = await judgeBatch(texts.slice(0, mid), member, apiKey, opts, depth + 1);
+      const right = await judgeBatch(texts.slice(mid), member, apiKey, opts, depth + 1);
       return { labels: left.labels.concat(right.labels), requestFailed: left.requestFailed || right.requestFailed };
     }
     return result;

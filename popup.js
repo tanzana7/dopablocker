@@ -72,7 +72,11 @@
     try { host = normalizeHost(new URL(tabUrl).hostname); } catch (e) { host = ""; }
     $("siteHost").textContent = host || "(不明なページ)";
 
-    const overrides = normalizeOverrides(data.siteOverrides);
+    const expiryMap0 = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
+    const now0 = Date.now();
+    const rawOverrides0 = normalizeOverrides(data.siteOverrides);
+    const overrides = {};
+    for (const k of Object.keys(rawOverrides0)) { if (expiryMap0[k] && now0 > expiryMap0[k]) continue; overrides[k] = rawOverrides0[k]; }
     const ov = overrides[host];
     const sel = $("siteOverride");
     if (sel) {
@@ -261,15 +265,20 @@
     if (currentMode !== "level") return;
     const __u = String(tab && tab.url ? tab.url : "");
     if (!(__u.startsWith("http://") || __u.startsWith("https://"))) return;
-    const data = await getStorage(["siteOverrides", "globalLevel"]);
-    const overrides = normalizeOverrides(data.siteOverrides);
+    const data = await getStorage(["siteOverrides", "globalLevel", "siteOverrideExpiry", "escapeOverrides"]);
+    const expiryMap0 = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
+    const now0 = Date.now();
+    const rawOverrides0 = normalizeOverrides(data.siteOverrides);
+    const overrides = {};
+    for (const k of Object.keys(rawOverrides0)) { if (expiryMap0[k] && now0 > expiryMap0[k]) continue; overrides[k] = rawOverrides0[k]; }
     const previousValue = (typeof overrides[host] === "number") ? String(overrides[host]) : "";
     const v = e.target.value;
     if (v === "") delete overrides[host]; else overrides[host] = clampLevel(parseInt(v, 10), 0);
-    const data2 = await getStorage(["siteOverrideExpiry"]);
-    const expiryMap = (data2.siteOverrideExpiry && typeof data2.siteOverrideExpiry === "object") ? data2.siteOverrideExpiry : {};
+    const expiryMap = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
     delete expiryMap[host];
-        const ok = await setStorage({ siteOverrides: overrides, siteOverrideExpiry: expiryMap });
+    const escapeOverrides = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : {};
+    delete escapeOverrides[host];
+        const ok = await setStorage({ siteOverrides: overrides, siteOverrideExpiry: expiryMap, escapeOverrides: escapeOverrides });
     if (!ok) { e.target.value = previousValue; const h = $("overrideHint"); if (h) h.textContent = "保存できませんでした。"; return; }
     renderOverrideHint(overrides, clampLevel(data.globalLevel, 0));
     await applyToActiveTab();

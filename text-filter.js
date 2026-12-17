@@ -113,11 +113,13 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
       el.matches("[data-testid='tweetText'],blockquote,[data-testid='tweet']") ? 2 : 1;
   }
   function enqueue(el, text) {
+    text = normalizedText(text);
+    if (text.length > 500) text = text.slice(0, 500);
     const priorSourceText = sourceTexts.get(el);
     if (priorSourceText === text) return;
-    sourceTexts.set(el, text);
     const target = resolveHideTarget(el);
     if (!target || excluded(target)) return;
+    sourceTexts.set(el, text);
     if (el.tagName === "A" && el.querySelector && el.querySelector("h1,h2,h3,h4,h5,h6,[role='heading'],p")) return;
     const priority = candidatePriority(el);
     const currentState = targetStates.get(target);
@@ -194,7 +196,8 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
     if (rootNode.nodeType === 1 && rootNode.matches && rootNode.matches(CANDIDATES)) nodes.push(rootNode);
     if (rootNode.querySelectorAll) nodes.push(...rootNode.querySelectorAll(CANDIDATES));
     nodes.forEach((el) => {
-      const text = normalizedText(el.innerText || el.textContent);
+      let text = normalizedText(el.innerText || el.textContent);
+      if (text.length > 500) text = text.slice(0, 500);
       const prior = sourceTexts.get(el);
       if (prior !== undefined && prior !== text) {
         let hiddenNode = el;
@@ -246,7 +249,7 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
       if (!response || !response.ok || !Array.isArray(response.results)) {
         errorCount += batch.length;
         lastError = response && response.reason ? response.reason : "request failed";
-        batch.forEach((item) => processed.delete(item.target));
+        batch.forEach((item) => { processed.delete(item.target); if (item && item.source) sourceTexts.delete(item.source); });
         return;
       }
       response.results.forEach((result, index) => {
@@ -257,6 +260,7 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
           errorCount++;
           lastError = result && result.error ? result.error : "invalid model output";
           processed.delete(item.target);
+          if (item && item.source) sourceTexts.delete(item.source);
         } else if (result.label === 1) {
           item.target.setAttribute("data-db-text-hidden", "1");
           state.status = "classified";
@@ -269,6 +273,7 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
       if (requestGen === gen) {
         errorCount += batch.length;
         lastError = String(error && error.message || error);
+        batch.forEach((item) => { processed.delete(item.target); if (item && item.source) sourceTexts.delete(item.source); });
       }
     } finally {
       if (requestGen === gen) {

@@ -58,12 +58,14 @@
       const btn = document.createElement("button");
       btn.textContent = "削除";
       btn.addEventListener("click", async () => {
-        const fresh = await getStorage(["siteOverrides", "siteOverrideExpiry"]);
+        const fresh = await getStorage(["siteOverrides", "siteOverrideExpiry", "escapeOverrides"]);
         const ov = normalizeOverrides(fresh.siteOverrides);
         delete ov[k];
         const expiry = (fresh.siteOverrideExpiry && typeof fresh.siteOverrideExpiry === "object") ? fresh.siteOverrideExpiry : {};
         delete expiry[k];
-        const ok = await setStorage({ siteOverrides: ov, siteOverrideExpiry: expiry });
+        const escapeOverrides = (fresh.escapeOverrides && typeof fresh.escapeOverrides === "object") ? fresh.escapeOverrides : {};
+        delete escapeOverrides[k];
+        const ok = await setStorage({ siteOverrides: ov, siteOverrideExpiry: expiry, escapeOverrides: escapeOverrides });
         if (!ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
         renderOverrides();
       });
@@ -148,12 +150,15 @@
 
   // global level / enabled save on change
   $("globalLevel").addEventListener("change", async (e) => {
+    const before = await getStorage(["globalLevel"]);
+    const prev = String(clampLevel(before.globalLevel, 0));
     const ok = await setStorage({ globalLevel: clampLevel(parseInt(e.target.value, 10), 1) });
-    if (!ok) $("domainStatus").textContent = "保存できませんでした。";
+    if (!ok) { e.target.value = prev; $("domainStatus").textContent = "保存できませんでした。"; }
   });
   $("enabled").addEventListener("change", async (e) => {
+    const prev = !e.target.checked;
     const ok = await setStorage({ enabled: e.target.checked });
-    if (!ok) $("domainStatus").textContent = "保存できませんでした。";
+    if (!ok) { e.target.checked = prev; $("domainStatus").textContent = "保存できませんでした。"; }
   });
 
   $("saveDomains").addEventListener("click", async () => {
@@ -263,7 +268,7 @@
       adaptionApiKey: $("apiKey").value.trim(),
     });
     if (!ok) {
-      $("textFilterEnabled").checked = !wasChecked;
+      $("textFilterEnabled").checked = wasChecked;
       $("textFilterStatus").textContent = "保存できませんでした";
       return;
     }

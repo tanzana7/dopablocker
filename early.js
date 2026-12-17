@@ -24,11 +24,20 @@
       const host = normalizeHost((function () {
         try { return (window.top && window.top !== window.self && window.top.location) ? window.top.location.hostname : location.hostname; } catch (e) { return location.hostname; }
       })());
-      const merged = mergeCustomSettings(data.customSettings, findSiteCustomSettingsForHost(normalizeSiteCustomSettings(data.siteCustomSettings), host));
+      const expiry = (data && data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
+      const now = Date.now();
+      const rawSiteCustom = normalizeSiteCustomSettings(data && data.siteCustomSettings);
+      const filteredSiteCustom = {};
+      for (const k of Object.keys(rawSiteCustom)) { if (expiry[k] && now > expiry[k]) continue; filteredSiteCustom[k] = rawSiteCustom[k]; }
+      const merged = mergeCustomSettings(data.customSettings, findSiteCustomSettingsForHost(filteredSiteCustom, host));
       return !!merged.webglDisable;
     }
     const globalLevel = clampLevel(data && data.globalLevel, 0);
-    const overrides = normalizeOverrides(data && data.siteOverrides);
+    const expiry = (data && data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
+    const now = Date.now();
+    const rawOverrides = normalizeOverrides(data && data.siteOverrides);
+    const overrides = {};
+    for (const k of Object.keys(rawOverrides)) { if (expiry[k] && now > expiry[k]) continue; overrides[k] = rawOverrides[k]; }
     // Iframe: base the decision on the top frame's host when it is readable;
     // otherwise fall back to this frame's own host.
     let hostName = "";
@@ -56,7 +65,7 @@
 
   function load() {
     try {
-      chrome.storage.local.get(["enabled", "globalLevel", "siteOverrides", "siteCustomSettings", "mode", "customSettings"], (data) => {
+      chrome.storage.local.get(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "siteCustomSettings", "mode", "customSettings"], (data) => {
         apply(data);
       });
     } catch (e) {}

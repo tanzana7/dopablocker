@@ -302,7 +302,7 @@ importScripts("shared.js", "llm-text-filter.js");
   const textPacer = new LLM.Pacer({ rpm: 22 });
   const TEXT_FILTER_DAILY_LIMIT = 1000;
   async function readTextFilterUsageUnlocked() {
-    const data = await sessionGet(["textFilterUsage"]);
+    const data = await getStorage(["textFilterUsage"]);
     const day = new Date().toISOString().slice(0, 10);
     const u = data && data.textFilterUsage;
     if (!u || u.day !== day || typeof u.count !== "number") return { day: day, count: 0 };
@@ -315,7 +315,7 @@ importScripts("shared.js", "llm-text-filter.js");
     return runTextUsage(async () => {
       const u = await readTextFilterUsageUnlocked();
       u.count += Math.max(0, n || 0);
-      await sessionSet({ textFilterUsage: u });
+      await new Promise((resolve) => { try { chrome.storage.local.set({ textFilterUsage: u }, () => resolve()); } catch (e) { resolve(); } });
     });
   }
   async function tryConsumeTextFilterCredit() {
@@ -323,7 +323,7 @@ importScripts("shared.js", "llm-text-filter.js");
       const u = await readTextFilterUsageUnlocked();
       if (u.count >= TEXT_FILTER_DAILY_LIMIT) return false;
       u.count += 1;
-      await sessionSet({ textFilterUsage: u });
+      await new Promise((resolve) => { try { chrome.storage.local.set({ textFilterUsage: u }, () => resolve()); } catch (e) { resolve(); } });
       return true;
     });
   }
