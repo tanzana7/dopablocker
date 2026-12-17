@@ -201,7 +201,15 @@
       const ldata = await getStorage(["dbLogs"]);
       const logs = Array.isArray(ldata.dbLogs) ? ldata.dbLogs : [];
       let last = null;
-      for (let i = logs.length - 1; i >= 0; i--) { if (logs[i] && logs[i].type === "level_change") { last = logs[i]; break; } }
+      for (let i = logs.length - 1; i >= 0; i--) {
+        if (logs[i] && logs[i].type === "level_change") {
+          const d = logs[i].details || {};
+          // Ignore stale entries that no longer match the current effective level.
+          if (info && d.to !== undefined && info.effectiveLevel !== undefined && d.to !== info.effectiveLevel) continue;
+          last = logs[i];
+          break;
+        }
+      }
       const el = $("levelChangeInfo");
       if (el) {
         if (last) {

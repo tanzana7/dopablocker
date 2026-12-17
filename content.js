@@ -290,7 +290,10 @@
     }
     const wasBlank = (function () { try { return link.getAttribute("href") === BLANK_FAVICON; } catch (e) { return false; } })();
     try {
-      if (!wasBlank) link.href = BLANK_FAVICON;
+      if (!wasBlank) {
+        try { link.setAttribute("href", BLANK_FAVICON); } catch (e) {}
+        try { link.href = BLANK_FAVICON; } catch (e) {}
+      }
     } catch (e) {}
     if (!wasBlank) logEvent("favicon", hostname(), { action: "blank" });
   }
@@ -304,9 +307,10 @@
       if (insertedFaviconLink && !insertedFaviconLink.isConnected) insertedFaviconLink = null;
       if (!document.querySelector('link[rel*="icon"]') && !insertedFaviconLink) {
         const l = document.createElement("link");
-        l.rel = "icon";
+        try { l.setAttribute("rel", "icon"); } catch (e) { l.rel = "icon"; }
         l.setAttribute("data-db-internal", "1");
-        l.href = BLANK_FAVICON;
+        try { l.setAttribute("href", BLANK_FAVICON); } catch (e) {}
+        try { l.href = BLANK_FAVICON; } catch (e) {}
         (document.head || document.documentElement).appendChild(l);
         insertedFaviconLink = l;
         logEvent("favicon", hostname(), { action: "blank", inserted: true });
