@@ -562,6 +562,9 @@
       lastMonoReAddAt = 0;
       return;
     }
+    // Make sure the overlay's CSS exists before we create it, so a level change
+    // that happens before the next processPending pass still shows grey.
+    try { ensureStyle(); } catch (e) {}
     let el = document.getElementById(id);
     if (level < 1) {
       if (el) el.remove();
@@ -573,7 +576,10 @@
     if (el) return;
 
     // Limited self-heal: at most MAX_MONO_READDS attempts, 1 per second.
+    // Reset the counter after a quiet period so a site that deletes the
+    // membrane repeatedly cannot permanently disable monochrome.
     const now = Date.now();
+    if (now - lastMonoReAddAt > 5000) monoReAdds = 0;
     if (monoReAdds > 0) {
       if (monoReAdds >= MAX_MONO_READDS) return;
       if (now - lastMonoReAddAt < MONO_READD_INTERVAL_MS) return;
@@ -1881,6 +1887,7 @@
     currentLevel = level;
     if (currentLevel < 3) imagePlaceholdersRemoved = false;
     if (currentLevel > maxAppliedLevel) maxAppliedLevel = currentLevel;
+    try { ensureStyle(); } catch (e) {}
     applyClasses(currentLevel);
     setLevelAttr(currentLevel);
     if (features.favicon) {
