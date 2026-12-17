@@ -7,6 +7,7 @@
   const normalizeHost = (h) => (S.normalizeHost ? S.normalizeHost(h) : String(h || "").toLowerCase());
   const normalizeOverrides = (m) => (S.normalizeOverrides ? S.normalizeOverrides(m) : (m || {}));
   const normalizeSiteCustomSettings = (m) => (S.normalizeSiteCustomSettings ? S.normalizeSiteCustomSettings(m) : (m || {}));
+  const normalizeSiteCustomModes = (m) => (S.normalizeSiteCustomModes ? S.normalizeSiteCustomModes(m) : (m || {}));
   const normalizeCustomSettings = (o) => (S.normalizeCustomSettings ? S.normalizeCustomSettings(o) : (o || {}));
   const CUSTOM_FEATURES = S.CUSTOM_FEATURES || [];
 
@@ -97,32 +98,37 @@
   }
 
   async function renderSiteCustomSettings() {
-    const data = await getStorage(["siteCustomSettings", "siteOverrideExpiry"]);
+    const data = await getStorage(["siteCustomSettings", "siteCustomModes", "siteOverrideExpiry"]);
     const expiry = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
     const now = Date.now();
-    const raw = normalizeSiteCustomSettings ? normalizeSiteCustomSettings(data.siteCustomSettings) : (data.siteCustomSettings || {});
-    const map = {};
-    for (const k of Object.keys(raw)) { if (expiry[k] && now > expiry[k]) continue; map[k] = raw[k]; }
+    const map = normalizeSiteCustomSettings(data.siteCustomSettings);
+    const modes = normalizeSiteCustomModes(data.siteCustomModes);
     const list = $("siteCustomList");
     if (!list) return;
     list.innerHTML = "";
-    const keys = Object.keys(map).sort();
+    const keys = [...new Set([...Object.keys(map), ...Object.keys(modes)])]
+      .filter((k) => !expiry[k] || now <= expiry[k]).sort();
     if (!keys.length) { list.textContent = "（サイト別カスタム設定はありません）"; return; }
     keys.forEach((k) => {
       const div = document.createElement("div");
       const span = document.createElement("span");
-      span.textContent = k + " → " + JSON.stringify(map[k]);
+      span.textContent = Object.hasOwn(map, k) ? k + " → " + JSON.stringify(map[k]) : k;
       const btn = document.createElement("button");
       btn.textContent = "削除";
       btn.addEventListener("click", async () => {
-        const fresh = await getStorage(["siteOverrides", "siteCustomSettings", "siteOverrideExpiry", "escapeOverrides"]);
-        const m = normalizeSiteCustomSettings ? normalizeSiteCustomSettings(fresh.siteCustomSettings) : (fresh.siteCustomSettings || {});
-        delete m[k];
+        const fresh = await getStorage(["siteOverrides", "siteCustomSettings", "siteCustomModes", "siteOverrideExpiry", "escapeOverrides"]);
+        const siteCustomSettings = normalizeSiteCustomSettings(fresh.siteCustomSettings);
+        const siteCustomModes = normalizeSiteCustomModes(fresh.siteCustomModes);
+        delete siteCustomSettings[k];
+        delete siteCustomModes[k];
         const overrides = normalizeOverrides(fresh.siteOverrides);
         const expiry = (fresh.siteOverrideExpiry && typeof fresh.siteOverrideExpiry === "object") ? fresh.siteOverrideExpiry : {};
         const escapeOverrides = (fresh.escapeOverrides && typeof fresh.escapeOverrides === "object") ? fresh.escapeOverrides : {};
-        if (!overrides || overrides[k] === undefined) { delete expiry[k]; delete escapeOverrides[k]; }
-        const ok = await setStorage({ siteCustomSettings: m, siteOverrideExpiry: expiry, escapeOverrides: escapeOverrides });
+        if (overrides[k] === undefined) {
+          delete expiry[k];
+          if (isLegacyEscapeOverride(escapeOverrides[k])) delete escapeOverrides[k];
+        }
+        const ok = await setStorage({ siteCustomSettings, siteCustomModes, siteOverrideExpiry: expiry, escapeOverrides });
         if (!ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
         renderSiteCustomSettings();
       });
@@ -216,7 +222,7 @@
     for (const k of Object.keys(escapeOverrides)) {
       if ((!overrides || overrides[k] === undefined) && isLegacyEscapeOverride(escapeOverrides[k])) delete escapeOverrides[k];
     }
-    const ok = await setStorage({ siteCustomSettings: {}, siteOverrideExpiry: expiry, escapeOverrides: escapeOverrides });
+    const ok = await setStorage({ siteCustomSettings: {}, siteCustomModes: {}, siteOverrideExpiry: expiry, escapeOverrides: escapeOverrides });
     if (!ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
     renderSiteCustomSettings();
   });
@@ -329,7 +335,7 @@
       }
       if (changes.siteOverrides || changes.siteOverrideExpiry) renderOverrides();
       if (changes.dnrError) refreshDnrError();
-      if (changes.siteCustomSettings || changes.siteOverrideExpiry) renderSiteCustomSettings();
+      if (changes.siteCustomSettings || changes.siteCustomModes || changes.siteOverrideExpiry) renderSiteCustomSettings();
     });
   } catch (e) {}
 
