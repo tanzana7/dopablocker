@@ -3,125 +3,133 @@
 <head>
   <meta charset="UTF-8" />
   <title>Dopamine Blocker 設定</title>
-  <style>
-    body { font-family: system-ui, sans-serif; max-width: 720px; margin: 24px auto; padding: 0 16px; }
-    h1 { font-size: 18px; }
-    h2 { font-size: 15px; margin: 24px 0 8px; border-bottom: 1px solid #ddd; padding-bottom: 4px; }
-    label { display: block; font-size: 13px; margin: 12px 0 4px; }
-    textarea, input[type=text], input[type=password] { width: 100%; padding: 6px; font-size: 12px; box-sizing: border-box; }
-    textarea { height: 140px; font-family: monospace; }
-    .row { margin-bottom: 16px; }
-    button { padding: 8px 14px; cursor: pointer; }
-    .hint { font-size: 11px; color: #666; }
-    .list { border: 1px solid #ddd; padding: 8px; max-height: 200px; overflow: auto; font-size: 12px; }
-    .list div { display: flex; justify-content: space-between; padding: 2px 0; }
-  </style>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light dark" />
+  <link rel="stylesheet" href="options.css" />
 </head>
 <body>
-  <h1>設定</h1>
-  <div id="currentState" class="hint" style="margin-bottom:12px;"></div>
-  <div id="dnrError" class="hint" style="display:none;color:#c00;margin-bottom:12px;"></div>
+  <main class="settings">
+    <header class="settings-header">
+      <h1>設定</h1>
+      <div id="currentState" class="hint" role="status"></div>
+    </header>
+    <div id="dnrError" class="hint error" role="alert" style="display:none;"></div>
 
-  <h2>全体設定</h2>
-  <div class="row">
-    <label>グローバルレベル</label>
-    <select id="globalLevel">
-      <option value="0">0 オフ</option>
-      <option value="1">1 軽い</option>
-      <option value="2">2 中</option>
-      <option value="3">MAX</option>
-    </select>
-    <div class="hint">すべてのサイトに適用される基本レベルです。</div>
-  </div>
-  <div class="row">
-    <label><input type="checkbox" id="enabled" /> 拡張を有効にする</label>
-  </div>
+    <section aria-labelledby="general-title">
+      <h2 id="general-title">全体設定</h2>
+      <div class="row">
+        <label for="globalLevel">グローバルレベル</label>
+        <select id="globalLevel">
+          <option value="0">0 オフ</option>
+          <option value="1">1 軽い</option>
+          <option value="2">2 中</option>
+          <option value="3">MAX</option>
+        </select>
+        <div class="hint">すべてのサイトに適用される基本レベルです。</div>
+      </div>
+      <div class="row">
+        <label><input type="checkbox" id="enabled" /> 拡張を有効にする</label>
+      </div>
+    </section>
 
-  <h2>サイト別</h2>
-  <div class="row">
-    <div class="hint">親ドメインの設定はサブドメインに継承されます。wwwの有無で食い違いません。</div>
-    <div id="overrideList" class="list"></div>
-    <button id="clearOverridesBtn" style="margin-top:6px;">すべてのサイト別設定を削除</button>
-    <div class="hint" style="margin-top:8px;">サイト別カスタム設定（blocked脱出で作成されたものを含む）</div>
-    <div id="siteCustomList" class="list"></div>
-    <button id="clearSiteCustomBtn" style="margin-top:6px;">すべてのサイト別カスタム設定を削除</button>
-  </div>
+    <section aria-labelledby="sites-title">
+      <h2 id="sites-title">サイト別</h2>
+      <div class="row">
+        <div class="hint">親ドメインの設定はサブドメインに継承されます。wwwの有無で食い違いません。</div>
+        <div id="overrideList" class="list"></div>
+        <button id="clearOverridesBtn">すべてのサイト別設定を削除</button>
+        <div class="hint">サイト別カスタム設定（blocked脱出で作成されたものを含む）</div>
+        <div id="siteCustomList" class="list"></div>
+        <button id="clearSiteCustomBtn">すべてのサイト別カスタム設定を削除</button>
+      </div>
+    </section>
 
-  <h2>ブロック対象</h2>
-  <div class="row">
-    <label>ブロック対象ドメイン（1行1ドメイン、サブドメインも含む）</label>
-    <textarea id="domains"></textarea>
-    <div class="hint">例: youtube.com, twitter.com。https:// や www. やパスは保存時に正規化されます。サブドメイン（music.youtube.com 等）もブロックされます。</div>
-    <div class="hint">ブロックは、そのサイトの有効レベルが MAX（3）のときだけ発動します。</div>
-    <button id="saveDomains" style="margin-top:6px;">保存</button>
-    <span id="domainStatus"></span>
-  </div>
+    <section aria-labelledby="blocked-title">
+      <h2 id="blocked-title">ブロック対象</h2>
+      <div class="row">
+        <label for="domains">ブロック対象ドメイン（1行1ドメイン、サブドメインも含む）</label>
+        <textarea id="domains"></textarea>
+        <div class="hint">例: youtube.com, twitter.com。https:// や www. やパスは保存時に正規化されます。サブドメイン（music.youtube.com 等）もブロックされます。</div>
+        <div class="hint">ブロックは、そのサイトの有効レベルが MAX（3）のときだけ発動します。</div>
+        <button id="saveDomains" class="primary">保存</button>
+        <span id="domainStatus" role="status"></span>
+      </div>
+    </section>
 
-  <h2>カスタムモード</h2>
-  <div class="row">
-    <div class="hint">レベルとは別に、機能単位でON/OFFを選べます。カスタム設定は保存され、レベルモードと切り替えても保持されます。</div>
-    <label class="toggle"><input type="checkbox" data-feat="mono" /> モノクロ</label>
-    <label class="toggle"><input type="checkbox" data-feat="favicon" /> ファビコン排除</label>
-    <label class="toggle"><input type="checkbox" data-feat="animStop" /> アニメーション停止</label>
-    <label class="toggle"><input type="checkbox" data-feat="imageFrame" /> 画像テキスト枠</label>
-    <label class="toggle"><input type="checkbox" data-feat="imageRemove" /> 画像削除</label>
-    <label class="toggle"><input type="checkbox" data-feat="mediaMute" /> 自動再生停止＋ミュート</label>
-    <label class="toggle"><input type="checkbox" data-feat="shortsBlock" /> Shorts遷移阻止</label>
-    <label class="toggle"><input type="checkbox" data-feat="videoCanvasBlock" /> 動画・Canvasブロック</label>
-    <label class="toggle"><input type="checkbox" data-feat="webglDisable" /> WebGL無効化</label>
-    <div class="hint">保存ボタンを押すまでチェックは反映されません。</div>
-    <button id="saveCustom" style="margin-top:6px;">カスタム設定を保存</button>
-    <button id="disableCustom" style="margin-top:6px;">カスタムモードをオフにする</button>
-    <span id="customStatus"></span>
-  </div>
+    <section aria-labelledby="custom-title">
+      <h2 id="custom-title">カスタムモード</h2>
+      <div class="row">
+        <div class="hint">レベルとは別に、機能単位でON/OFFを選べます。カスタム設定は保存され、レベルモードと切り替えても保持されます。</div>
+        <label class="toggle"><input type="checkbox" data-feat="mono" /> モノクロ</label>
+        <label class="toggle"><input type="checkbox" data-feat="favicon" /> ファビコン排除</label>
+        <label class="toggle"><input type="checkbox" data-feat="animStop" /> アニメーション停止</label>
+        <label class="toggle"><input type="checkbox" data-feat="imageFrame" /> 画像テキスト枠</label>
+        <label class="toggle"><input type="checkbox" data-feat="imageRemove" /> 画像削除</label>
+        <label class="toggle"><input type="checkbox" data-feat="mediaMute" /> 自動再生停止＋ミュート</label>
+        <label class="toggle"><input type="checkbox" data-feat="shortsBlock" /> Shorts遷移阻止</label>
+        <label class="toggle"><input type="checkbox" data-feat="videoCanvasBlock" /> 動画・Canvasブロック</label>
+        <label class="toggle"><input type="checkbox" data-feat="webglDisable" /> WebGL無効化</label>
+        <div class="hint">保存ボタンを押すまでチェックは反映されません。</div>
+        <button id="saveCustom" class="primary">カスタム設定を保存</button>
+        <button id="disableCustom">カスタムモードをオフにする</button>
+        <span id="customStatus" role="status"></span>
+      </div>
+    </section>
 
-  <h2>文章フィルター（LLM）</h2>
-  <div class="row">
-    <label><input type="checkbox" id="textFilterEnabled" /> 刺激的な文章を非表示</label>
-    <label for="apiKey">Adaption API キー</label>
-    <input id="apiKey" type="password" />
-    <div class="hint">キーは端末内の chrome.storage.local に保存されます。モデルとプロンプトは設定済みで、キーだけで動作します。未設定時は外部通信しません。</div>
-    <div class="hint">有効にすると、表示中のページから見出し・リンクタイトル・キャプション・投稿本文を Adaption API に送信して判定します。Level 0 またはサイト別 0 のページでは送信しません。同意してから有効にしてください。</div>
-    <button id="saveTextFilter" style="margin-top:8px;">保存</button>
-    <button id="clearTextFilterCache" style="margin-top:8px;">キャッシュを消去</button>
-    <span id="textFilterStatus"></span>
-  </div>
+    <section aria-labelledby="text-filter-title">
+      <h2 id="text-filter-title">文章フィルター（LLM）</h2>
+      <div class="row">
+        <label><input type="checkbox" id="textFilterEnabled" /> 刺激的な文章を非表示</label>
+        <label for="apiKey">Adaption API キー</label>
+        <input id="apiKey" type="password" autocomplete="off" aria-describedby="apiKeyHint textFilterHint" />
+        <div id="apiKeyHint" class="hint">キーは端末内の chrome.storage.local に保存されます。モデルとプロンプトは設定済みで、キーだけで動作します。未設定時は外部通信しません。</div>
+        <div id="textFilterHint" class="hint">有効にすると、表示中のページから見出し・リンクタイトル・キャプション・投稿本文を Adaption API に送信して判定します。Level 0 またはサイト別 0 のページでは送信しません。同意してから有効にしてください。</div>
+        <button id="saveTextFilter" class="primary">保存</button>
+        <button id="clearTextFilterCache">キャッシュを消去</button>
+        <span id="textFilterStatus" role="status"></span>
+      </div>
+    </section>
 
-  <h2>モデル判定</h2>
-  <div class="row">
-    <label>判定モード</label>
-    <label><input type="radio" name="mode" value="rule" checked /> ルール</label>
-    <label><input type="radio" name="mode" value="model" /> モデル（Adaption API）</label>
-    <div class="hint" id="modelNote">モデル判定は Adaption API を使います。失敗時はルール判定にフォールバックします。</div>
-    <div class="hint">モデル判定モードでは、現在のページのホスト名・タイトル・画像/動画/Canvasの要素数を Adaption API に送信します。API キー未設定時は送信しません。</div>
-  </div>
-  <div class="row">
-    <label>モデル ID</label>
-    <input id="model" type="text" />
-    <div class="hint">例: gemma-4-31b-it。空欄なら gemma-4-31b-it を使います。</div>
-  </div>
-  <div class="row">
-    <label>スタック ID</label>
-    <input id="stackId" type="text" />
-    <div class="hint">スタック ID がある場合はモデル ID より優先されます。</div>
-  </div>
-  <div class="hint">上の Adaption API キーを使用します。</div>
-  <div class="row">
-    <button id="saveModel">保存</button>
-    <span id="modelStatus"></span>
-  </div>
+    <section aria-labelledby="model-title">
+      <h2 id="model-title">モデル判定</h2>
+      <div class="row">
+        <label>判定モード</label>
+        <label><input type="radio" name="mode" value="rule" checked /> ルール</label>
+        <label><input type="radio" name="mode" value="model" /> モデル（Adaption API）</label>
+        <div class="hint" id="modelNote">モデル判定は Adaption API を使います。失敗時はルール判定にフォールバックします。</div>
+        <div class="hint">モデル判定モードでは、現在のページのホスト名・タイトル・画像/動画/Canvasの要素数を Adaption API に送信します。API キー未設定時は送信しません。</div>
+      </div>
+      <div class="row">
+        <label for="model">モデル ID</label>
+        <input id="model" type="text" />
+        <div class="hint">例: gemma-4-31b-it。空欄なら gemma-4-31b-it を使います。</div>
+      </div>
+      <div class="row">
+        <label for="stackId">スタック ID</label>
+        <input id="stackId" type="text" />
+        <div class="hint">スタック ID がある場合はモデル ID より優先されます。</div>
+      </div>
+      <div class="hint">上の Adaption API キーを使用します。</div>
+      <div class="row">
+        <button id="saveModel" class="primary">保存</button>
+        <span id="modelStatus" role="status"></span>
+      </div>
+    </section>
 
-  <h2>ログ</h2>
-  <div class="row">
-    <div class="hint">端末内のみ保存（最大500件）。直近100件を新しい順に表示します。APIキーやページ本文は記録しません。</div>
-    <div id="logList" class="list" style="max-height:320px;"></div>
-    <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;">
-      <button id="copyLogsBtn">コピー</button>
-      <button id="clearLogsBtn">クリア</button>
-      <button id="downloadLogsBtn">ログをファイルに保存</button>
-    </div>
-    <span id="logStatus" class="hint"></span>
-  </div>
+    <section aria-labelledby="logs-title">
+      <h2 id="logs-title">ログ</h2>
+      <div class="row">
+        <div class="hint">端末内のみ保存（最大500件）。直近100件を新しい順に表示します。APIキーやページ本文は記録しません。</div>
+        <div id="logList" class="list" style="max-height:320px;"></div>
+        <div class="actions">
+          <button id="copyLogsBtn">コピー</button>
+          <button id="clearLogsBtn">クリア</button>
+          <button id="downloadLogsBtn">ログをファイルに保存</button>
+        </div>
+        <span id="logStatus" role="status" class="hint"></span>
+      </div>
+    </section>
+  </main>
 
   <script src="shared.js"></script>
   <script src="options.js"></script>
