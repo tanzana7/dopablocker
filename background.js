@@ -266,21 +266,42 @@ importScripts("shared.js", "llm-text-filter.js");
   let apiKeyGeneration = 0;
   let textFilterCacheEpoch = 0;
   let textCacheWriteChain = Promise.resolve();
+  let textUsageWriteChain = Promise.resolve();
+  function runTextUsage(task) {
+    const run = () => task();
+    const p = textUsageWriteChain.then(run, run);
+    textUsageWriteChain = p.then(() => {}, () => {});
+    return p;
+  }
   const TEXT_CACHE_TTL_MS = 30 * 60 * 1000;
   const TEXT_CACHE_LIMIT = 1000;
   const textPacer = new LLM.Pacer({ rpm: 22 });
   const TEXT_FILTER_DAILY_LIMIT = 1000;
-  async function getTextFilterUsage() {
+  async function readTextFilterUsageUnlocked() {
     const data = await sessionGet(["textFilterUsage"]);
     const day = new Date().toISOString().slice(0, 10);
     const u = data && data.textFilterUsage;
     if (!u || u.day !== day || typeof u.count !== "number") return { day: day, count: 0 };
     return { day: day, count: u.count };
   }
+  async function getTextFilterUsage() {
+    return runTextUsage(readTextFilterUsageUnlocked);
+  }
   async function addTextFilterUsage(n) {
-    const u = await getTextFilterUsage();
-    u.count += Math.max(0, n || 0);
-    await sessionSet({ textFilterUsage: u });
+    return runTextUsage(async () => {
+      const u = await readTextFilterUsageUnlocked();
+      u.count += Math.max(0, n || 0);
+      await sessionSet({ textFilterUsage: u });
+    });
+  }
+  async function tryConsumeTextFilterCredit() {
+    return runTextUsage(async () => {
+      const u = await readTextFilterUsageUnlocked();
+      if (u.count >= TEXT_FILTER_DAILY_LIMIT) return false;
+      u.count += 1;
+      await sessionSet({ textFilterUsage: u });
+      return true;
+    });
   }
 
   function textCacheKey(preset, text) { return preset + "\n" + text; }
@@ -552,10 +573,7 @@ importScripts("shared.js", "llm-text-filter.js");
           LLM.classifyTextBatch(Array.from(unique.values(), (entry) => entry.text), { apiKey, preset, pacer: textPacer, beforeRequest: async () => {
             const latest = await getStorage(["enabled", "textFilterEnabled", "adaptionApiKey"]);
             if (!(latest.enabled !== false && latest.textFilterEnabled !== false && !!String(latest.adaptionApiKey || "").trim() && String(latest.adaptionApiKey || "").trim() === apiKey)) return false;
-            const usage = await getTextFilterUsage();
-            if (usage.count >= TEXT_FILTER_DAILY_LIMIT) return false;
-            await addTextFilterUsage(1);
-            return true;
+            return await tryConsumeTextFilterCredit();
           } })
             .then(async (results) => {
               if (requestEpoch !== textFilterCacheEpoch) {
@@ -649,7 +667,7 @@ importScripts("shared.js", "llm-text-filter.js");
           } catch (e) {}
           const apiResult = await LLM.callResponsesApi(key, { model: model, input: prompt, max_output_tokens: 200, temperature: 0 }, {
             pacer: textPacer, timeoutMs: 8000,
-            beforeRequest: async () => { const latest = await getStorage(["enabled", "classifierMode", "adaptionApiKey"]); if (!(latest.enabled !== false && latest.classifierMode === "model" && String(latest.adaptionApiKey || "").trim() === String(key).trim())) return false; const usage = await getTextFilterUsage(); if (usage.count >= TEXT_FILTER_DAILY_LIMIT) return false; await addTextFilterUsage(1); return true; },
+            beforeRequest: async () => { const latest = await getStorage(["enabled", "classifierMode", "adaptionApiKey"]); if (!(latest.enabled !== false && latest.classifierMode === "model" && String(latest.adaptionApiKey || "").trim() === String(key).trim())) return false; return await tryConsumeTextFilterCredit(); },
           });
           const res = apiResult.response;
           if (apiResult.requestFailed) {

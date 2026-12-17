@@ -225,10 +225,8 @@
       /* Keep controls usable: restore icons and descendants inside interactive elements. */
       html.db-max button img, html.db-max button svg, html.db-max button i,
       html.db-max button [class~="icon"], html.db-max button [class*="icon-"],
-      html.db-max [role="button"] img, html.db-max [role="button"] svg,
-      html.db-max [role="button"] i, html.db-max [role="button"] [class~="icon"],
-      html.db-max [role="button"] [class*="icon-"],
-      html.db-max select, html.db-max textarea {
+            html.db-max [role="button"] img, html.db-max [role="button"] svg, html.db-max [role="button"] i, html.db-max [role="button"] [class~="icon"],
+      html.db-max [role="button"] [class*="icon-"] {
         display: inline !important;
         max-width: 2em; max-height: 2em;
       }
@@ -883,6 +881,9 @@
   // When a placeholder disappears, forget that we processed its owner so it
   // gets queued again instead of staying frozen in its hidden state.
   function prunePlaceholders() {
+    // Reading mode detaches the original body nodes, so their placeholders look
+    // orphaned even though they will be restored. Do not prune them then.
+    if (readingMode) return;
     for (const ph of Array.from(createdPlaceholders)) {
       if (ph.isConnected) continue;
       const owner = placeholderOwner.get(ph);
@@ -927,6 +928,9 @@
       if (!features.imageRemove) {
         for (const el of Array.from(hiddenByLevel4)) {
           if (!el || !el.isConnected) continue;
+          // Keep images hidden while the Level 2 image frame is still active,
+          // so MAX -> 2 does not flash every image back on screen.
+          if (features.imageFrame && (el.tagName || "").toUpperCase() === "IMG") continue;
           restoreStyle(el);
           hiddenByLevel4.delete(el);
         }
@@ -1293,7 +1297,13 @@
     if (observer) return;
     observer = new MutationObserver((mutations) => {
       const anyFeatureNow = features.mono || features.favicon || features.animStop || features.imageFrame || features.imageRemove || features.mediaMute || features.videoCanvasBlock || features.webglDisable || (window.DBTextFilter && window.DBTextFilter.getStats().active);
-    if (!anyFeatureNow) return;
+    if (!anyFeatureNow) {
+      // Even with every feature off, reconnected elements that were hidden at a
+      // higher level still need their restore pass.
+      const hasTracked = hiddenByLevel2.size || hiddenByLevel3.size || hiddenByLevel4.size || mutedElements.size || modifiedElements.size || transformedElements.size;
+      if (hasTracked) scheduleProcess();
+      return;
+    }
 
       let hasRelevant = false;
       let selfHealNeeded = false;
@@ -1615,6 +1625,12 @@
         for (const el of remainingHidden2) hiddenByLevel2.add(el);
       }
       if (o.imageRemove && !n.imageRemove) {
+        // Drop any image placeholders that outlived MAX so they cannot stay as
+        // orphans next to the restored image.
+        for (const ph of Array.from(createdPlaceholders)) {
+          const owner = placeholderOwner.get(ph);
+          if (owner && (owner.tagName || "").toUpperCase() === "IMG") removePlaceholder(owner);
+        }
         const remaining = new Set();
         for (const el of Array.from(hiddenByLevel4)) {
           if (el && features.imageFrame && (el.tagName || "").toUpperCase() === "IMG") {
@@ -1959,7 +1975,6 @@
     const fromUser = !!(opts && (opts.fromUser || opts.invalidateClassifier));
     const immediate = !!(opts && (opts.immediate || opts.fromUser));
     const data = await storageGet(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "classifierMode", "blockedDomains", "mode", "customSettings", "siteCustomSettings", "readingImages", "adaptionApiKey", "adaptionModel", "adaptionStackId", "model", "stackId", "textFilterEnabled", "textFilterPreset"]);
-    try { syncTextFilter(data, readingMode); } catch (e) {}
     // Dedupe identical consecutive applies (e.g. storage event + direct message).
     // Judge before advancing the generation counter. Include URL/title/API key so
     // SPA navigations, title changes and API key changes re-run the classifier.
@@ -1992,6 +2007,8 @@
     }
     siteCustomSettings = filteredSiteCustom;
     readingImages = data.readingImages !== false;
+
+    try { syncTextFilter(data, readingMode); } catch (e) {}
 
     // A parent-domain override applies to subdomains, like the blocked list.
     const baseUserLevel = enabled ? levelForHost(siteOverrides, hostname(), globalLevel) : 0;

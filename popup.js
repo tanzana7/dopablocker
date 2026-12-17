@@ -22,6 +22,7 @@
   let currentClassifierMode = "rule";
   let currentLevel = 0;
   let host = "";
+  let pageIsHttp = false;
   let debugPollId = null;
 
   // Ask the content script in the active tab to apply settings at once.
@@ -38,7 +39,7 @@
   function applyCustomModeUI(on) {
     document.querySelectorAll(".level-btn").forEach((b) => { b.disabled = !!on; });
     const so = $("siteOverride");
-    if (so) so.disabled = !!on;
+    if (so) so.disabled = !!on || !pageIsHttp;
     const hint = $("levelHint");
     if (hint) hint.textContent = on
       ? "カスタムモード中はレベルボタン・サイト別上書きは無効です。"
@@ -55,7 +56,6 @@
     $("modeBadge").textContent = currentMode === "custom" ? "カスタム（実効レベル " + initSynth + "）" : "レベル";
     $("customModeToggle").checked = (currentMode === "custom");
     $("customPanel").style.display = currentMode === "custom" ? "block" : "none";
-    applyCustomModeUI(currentMode === "custom");
     const cs = normalizeCustomSettings(data.customSettings);
     document.querySelectorAll("[data-feat]").forEach((cb) => { cb.checked = !!cs[cb.getAttribute("data-feat")]; });
     $("readingImages").checked = (data.readingImages !== false);
@@ -67,6 +67,8 @@
     let tabUrl = "";
     try { tabUrl = tab && tab.url ? tab.url : ""; } catch (e) { tabUrl = ""; }
     const isHttp = /^https?:\/\//i.test(tabUrl);
+    pageIsHttp = isHttp;
+    applyCustomModeUI(currentMode === "custom");
     try { host = normalizeHost(new URL(tabUrl).hostname); } catch (e) { host = ""; }
     $("siteHost").textContent = host || "(不明なページ)";
 
@@ -314,12 +316,12 @@
   });
 
   $("saveCustomBtn").addEventListener("click", async () => {
+    const prevData = await getStorage(["customSettings"]);
+    const prevCs = normalizeCustomSettings(prevData.customSettings);
     const cs = {};
     document.querySelectorAll("[data-feat]").forEach((cb) => { cs[cb.getAttribute("data-feat")] = cb.checked; });
     const okSave = await setStorage({ customSettings: normalizeCustomSettings(cs) });
     if (!okSave) {
-      const d = await getStorage(["customSettings"]);
-      const prevCs = normalizeCustomSettings(d.customSettings);
       document.querySelectorAll("[data-feat]").forEach((cb) => { cb.checked = !!prevCs[cb.getAttribute("data-feat")]; });
       $("levelHint").textContent = "保存できませんでした。";
       return;
