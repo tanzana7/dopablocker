@@ -252,6 +252,7 @@
       const newLevel = clampLevel(lvl, 1);
       const ok = await setStorage({ globalLevel: newLevel });
       if (!ok) { const h = $("levelHint"); if (h) h.textContent = "保存できませんでした。"; return; }
+      const hl = $("levelHint"); if (hl && hl.textContent === "保存できませんでした。") hl.textContent = "";
       highlightLevel(lvl);
       const d = await getStorage(["siteOverrides", "siteOverrideExpiry"]);
       const expiryMap = (d.siteOverrideExpiry && typeof d.siteOverrideExpiry === "object") ? d.siteOverrideExpiry : {};
@@ -269,6 +270,7 @@
     const prev = !e.target.checked;
     const ok = await setStorage({ enabled: e.target.checked });
     if (!ok) { e.target.checked = prev; const h = $("levelHint"); if (h) h.textContent = "保存できませんでした。"; return; }
+    const hl2 = $("levelHint"); if (hl2 && hl2.textContent === "保存できませんでした。") hl2.textContent = "";
     await applyToActiveTab();
     setTimeout(refreshDebug, 300);
   });
@@ -280,7 +282,7 @@
     if (currentMode !== "level") return;
     const __u = String(tab && tab.url ? tab.url : "");
     if (!(__u.startsWith("http://") || __u.startsWith("https://"))) return;
-    const data = await getStorage(["siteOverrides", "globalLevel", "siteOverrideExpiry", "escapeOverrides"]);
+    const data = await getStorage(["siteOverrides", "globalLevel", "siteOverrideExpiry", "escapeOverrides", "siteCustomSettings"]);
     const expiryMap0 = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
     const now0 = Date.now();
     const rawOverrides0 = normalizeOverrides(data.siteOverrides);
@@ -288,13 +290,22 @@
     for (const k of Object.keys(rawOverrides0)) { if (expiryMap0[k] && now0 > expiryMap0[k]) continue; overrides[k] = rawOverrides0[k]; }
     const previousValue = (typeof overrides[host] === "number") ? String(overrides[host]) : "";
     const v = e.target.value;
+    const hadEscape = !!(data.escapeOverrides && data.escapeOverrides[host]);
     if (v === "") delete overrides[host]; else overrides[host] = clampLevel(parseInt(v, 10), 0);
     const expiryMap = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
     delete expiryMap[host];
     const escapeOverrides = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : {};
     delete escapeOverrides[host];
-        const ok = await setStorage({ siteOverrides: overrides, siteOverrideExpiry: expiryMap, escapeOverrides: escapeOverrides });
+    const siteCustom = normalizeSiteCustomSettings ? normalizeSiteCustomSettings(data.siteCustomSettings) : (data.siteCustomSettings || {});
+    if (hadEscape) delete siteCustom[host];
+    const freshMaps = await getStorage(["siteOverrideExpiry", "escapeOverrides"]);
+    const mergedExpiry = (freshMaps.siteOverrideExpiry && typeof freshMaps.siteOverrideExpiry === "object") ? { ...freshMaps.siteOverrideExpiry } : {};
+    delete mergedExpiry[host];
+    const mergedEscape = (freshMaps.escapeOverrides && typeof freshMaps.escapeOverrides === "object") ? { ...freshMaps.escapeOverrides } : {};
+    delete mergedEscape[host];
+        const ok = await setStorage({ siteOverrides: overrides, siteOverrideExpiry: mergedExpiry, escapeOverrides: mergedEscape, siteCustomSettings: siteCustom });
     if (!ok) { e.target.value = previousValue; const h = $("overrideHint"); if (h) h.textContent = "保存できませんでした。"; return; }
+    const oh = $("overrideHint"); if (oh && oh.textContent === "保存できませんでした。") oh.textContent = "";
     renderOverrideHint(overrides, clampLevel(data.globalLevel, 0));
     updateOverrideResidual({ siteOverrides: overrides, siteOverrideExpiry: expiryMap, escapeOverrides: escapeOverrides }, host);
     await applyToActiveTab();
@@ -309,28 +320,31 @@
       if (!host) return;
       const data = await getStorage(["siteOverrides", "siteCustomSettings", "siteOverrideExpiry", "escapeOverrides"]);
       const overrides = normalizeOverrides(data.siteOverrides);
-      delete overrides[host];
       const siteCustom = normalizeSiteCustomSettings ? normalizeSiteCustomSettings(data.siteCustomSettings) : (data.siteCustomSettings || {});
-      delete siteCustom[host];
       const expiryMap = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
       const escapeOverrides = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : {};
-      let escapeHost = null;
-      let key = host;
-      const now0 = Date.now();
-      while (key) {
-        const entry = escapeOverrides[key];
-        if (entry && (!entry.expiresAt || now0 <= entry.expiresAt)) { escapeHost = key; break; }
-        if (key.indexOf(".") === -1) break;
-        key = key.slice(key.indexOf(".") + 1);
-      }
+      const escapeHost = findEscapeHost(escapeOverrides, host);
       if (escapeHost) {
         delete escapeOverrides[escapeHost];
         delete expiryMap[escapeHost];
+        delete overrides[escapeHost];
+        delete siteCustom[escapeHost];
       }
       delete escapeOverrides[host];
       delete expiryMap[host];
-      const ok = await setStorage({ siteOverrides: overrides, siteCustomSettings: siteCustom, siteOverrideExpiry: expiryMap, escapeOverrides: escapeOverrides });
+      if (escapeHost === host || escapeHost === null) {
+        delete overrides[host];
+        delete siteCustom[host];
+      }
+      const freshMaps = await getStorage(["siteOverrideExpiry", "escapeOverrides"]);
+      const mergedExpiry = (freshMaps.siteOverrideExpiry && typeof freshMaps.siteOverrideExpiry === "object") ? { ...freshMaps.siteOverrideExpiry } : {};
+      const mergedEscape = (freshMaps.escapeOverrides && typeof freshMaps.escapeOverrides === "object") ? { ...freshMaps.escapeOverrides } : {};
+      const keysToDelete = [host];
+      if (escapeHost && escapeHost !== host) keysToDelete.push(escapeHost);
+      for (const k of keysToDelete) { delete mergedExpiry[k]; delete mergedEscape[k]; }
+      const ok = await setStorage({ siteOverrides: overrides, siteCustomSettings: siteCustom, siteOverrideExpiry: mergedExpiry, escapeOverrides: mergedEscape });
       if (!ok) { const h = $("overrideHint"); if (h) h.textContent = "保存できませんでした。"; return; }
+      const oh2 = $("overrideHint"); if (oh2 && oh2.textContent === "保存できませんでした。") oh2.textContent = "";
       $("overrideResidual").style.display = "none";
       clearResidualBtn.style.display = "none";
       const sel = $("siteOverride");
@@ -350,6 +364,7 @@
     const prev = !on;
     const okMode = await setStorage({ mode: on ? "custom" : "level" });
     if (!okMode) { e.target.checked = prev; $("levelHint").textContent = "保存できませんでした。"; return; }
+    const hl3 = $("levelHint"); if (hl3 && hl3.textContent === "保存できませんでした。") hl3.textContent = "";
     $("customPanel").style.display = on ? "block" : "none";
     const toggleData = on ? await getStorage(["customSettings"]) : {};
     const toggleSynth = on ? (S.syntheticLevelFromFeatures ? S.syntheticLevelFromFeatures(normalizeCustomSettings(toggleData.customSettings)) : 0) : 0;
@@ -384,6 +399,7 @@
     const prev = !e.target.checked;
     const ok = await setStorage({ siteBlockerEnabled: e.target.checked });
     if (!ok) { e.target.checked = prev; $("levelHint").textContent = "保存できませんでした。"; return; }
+    const hl6 = $("levelHint"); if (hl6 && hl6.textContent === "保存できませんでした。") hl6.textContent = "";
     await applyToActiveTab();
     setTimeout(refreshDebug, 300);
   });
@@ -399,6 +415,7 @@
     const prev = !e.target.checked;
     const ok = await setStorage({ textFilterEnabled: e.target.checked });
     if (!ok) { e.target.checked = prev; const h = $("levelHint"); if (h) h.textContent = "保存できませんでした。"; return; }
+    const hl5 = $("levelHint"); if (hl5 && hl5.textContent === "保存できませんでした。") hl5.textContent = "";
     const data = await getStorage(["adaptionApiKey"]);
     renderTextFilterStatus(data.adaptionApiKey, null);
     await applyToActiveTab();

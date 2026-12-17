@@ -29,7 +29,12 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
 
   function candidateText(text) {
     const value = normalizedText(text);
-    const truncated = value.length > 500 ? value.slice(0, 500) : value;
+    let truncated = value.length > 500 ? value.slice(0, 500) : value;
+    // Do not split a surrogate pair at the 500-character boundary.
+    if (truncated.length === 500) {
+      const last = truncated.charCodeAt(499);
+      if (last >= 0xD800 && last <= 0xDBFF) truncated = truncated.slice(0, 499);
+    }
     return truncated.trimEnd();
   }
 

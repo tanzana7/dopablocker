@@ -64,7 +64,7 @@
         const custom = normalizeSiteCustomSettings ? normalizeSiteCustomSettings(fresh.siteCustomSettings) : (fresh.siteCustomSettings || {});
         const expiry = (fresh.siteOverrideExpiry && typeof fresh.siteOverrideExpiry === "object") ? fresh.siteOverrideExpiry : {};
         const escapeOverrides = (fresh.escapeOverrides && typeof fresh.escapeOverrides === "object") ? fresh.escapeOverrides : {};
-        if (!custom || !custom[k]) { delete expiry[k]; delete escapeOverrides[k]; }
+        if (!custom || custom[k] === undefined) { delete expiry[k]; delete escapeOverrides[k]; }
         const ok = await setStorage({ siteOverrides: ov, siteOverrideExpiry: expiry, escapeOverrides: escapeOverrides });
         if (!ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
         renderOverrides();
@@ -118,7 +118,7 @@
         const overrides = normalizeOverrides(fresh.siteOverrides);
         const expiry = (fresh.siteOverrideExpiry && typeof fresh.siteOverrideExpiry === "object") ? fresh.siteOverrideExpiry : {};
         const escapeOverrides = (fresh.escapeOverrides && typeof fresh.escapeOverrides === "object") ? fresh.escapeOverrides : {};
-        if (!overrides || !overrides[k]) { delete expiry[k]; delete escapeOverrides[k]; }
+        if (!overrides || overrides[k] === undefined) { delete expiry[k]; delete escapeOverrides[k]; }
         const ok = await setStorage({ siteCustomSettings: m, siteOverrideExpiry: expiry, escapeOverrides: escapeOverrides });
         if (!ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
         renderSiteCustomSettings();
@@ -183,8 +183,11 @@
     const escapeOverrides = (fresh.escapeOverrides && typeof fresh.escapeOverrides === "object") ? fresh.escapeOverrides : {};
     const ov = normalizeOverrides(fresh.siteOverrides);
     for (const k of Object.keys(ov)) {
-      if (!custom || !custom[k]) { delete expiry[k]; delete escapeOverrides[k]; }
+      if (!custom || custom[k] === undefined) { delete expiry[k]; delete escapeOverrides[k]; }
     }
+    // Clean orphan keys that belong to neither map.
+    for (const k of Object.keys(expiry)) { if (!custom || custom[k] === undefined) delete expiry[k]; }
+    for (const k of Object.keys(escapeOverrides)) { if (!custom || custom[k] === undefined) delete escapeOverrides[k]; }
     const ok = await setStorage({ siteOverrides: {}, siteOverrideExpiry: expiry, escapeOverrides: escapeOverrides });
     if (!ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
     renderOverrides();
@@ -197,8 +200,11 @@
     const escapeOverrides = (fresh.escapeOverrides && typeof fresh.escapeOverrides === "object") ? fresh.escapeOverrides : {};
     const m = normalizeSiteCustomSettings ? normalizeSiteCustomSettings(fresh.siteCustomSettings) : (fresh.siteCustomSettings || {});
     for (const k of Object.keys(m)) {
-      if (!overrides || !overrides[k]) { delete expiry[k]; delete escapeOverrides[k]; }
+      if (!overrides || overrides[k] === undefined) { delete expiry[k]; delete escapeOverrides[k]; }
     }
+    // Clean orphan keys that belong to neither map.
+    for (const k of Object.keys(expiry)) { if (!overrides || overrides[k] === undefined) delete expiry[k]; }
+    for (const k of Object.keys(escapeOverrides)) { if (!overrides || overrides[k] === undefined) delete escapeOverrides[k]; }
     const ok = await setStorage({ siteCustomSettings: {}, siteOverrideExpiry: expiry, escapeOverrides: escapeOverrides });
     if (!ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
     renderSiteCustomSettings();
@@ -281,12 +287,15 @@
 
   $("saveTextFilter").addEventListener("click", async () => {
     const wasChecked = $("textFilterEnabled").checked;
+    const wasApiKey = $("apiKey").value;
     const ok = await setStorage({
       textFilterEnabled: $("textFilterEnabled").checked,
       adaptionApiKey: $("apiKey").value.trim(),
     });
     if (!ok) {
-      $("textFilterEnabled").checked = wasChecked;
+      const d = await getStorage(["textFilterEnabled", "adaptionApiKey"]);
+      $("textFilterEnabled").checked = d.textFilterEnabled === true;
+      $("apiKey").value = d.adaptionApiKey || "";
       $("textFilterStatus").textContent = "保存できませんでした";
       return;
     }

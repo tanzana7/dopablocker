@@ -88,6 +88,7 @@
     }
   }
   let faviconWatchTimer = null;
+  let faviconRestoreTimer = null;
   let imagePlaceholdersRemoved = false;
   let insertedFaviconLink = null;
   const PRUNE_INTERVAL_MS = 10000;
@@ -315,6 +316,7 @@
 
   function syncFaviconWatch() {
     if (features.favicon && enabled) {
+      if (faviconRestoreTimer) { try { clearTimeout(faviconRestoreTimer); } catch (e) {} faviconRestoreTimer = null; }
       if (!faviconWatchTimer) {
         faviconWatchTimer = setInterval(() => { try { replaceFavicons(); } catch (e) {} }, 1000);
       }
@@ -1552,6 +1554,22 @@
       if (o.favicon && !n.favicon && (faviconOriginals.size > 0 || (insertedFaviconLink && insertedFaviconLink.isConnected))) {
         // Collect original hrefs from saved entries.
         const descriptors = [];
+        // Include icon links added recently that are not yet tracked, so a
+        // level drop within ~1s of a site adding an icon does not delete it.
+        try {
+          document.querySelectorAll('link[rel*="icon"]').forEach((link) => {
+            if (faviconOriginals.has(link)) return;
+            let href = null;
+            try { href = link.getAttribute("href"); } catch (e) { href = null; }
+            if (!href || href === BLANK_FAVICON) return;
+            try { if (link.getAttribute("data-db-internal") === "1") return; } catch (e) {}
+            let rel = "icon";
+            try { rel = link.getAttribute("rel") || rel; } catch (e) {}
+            const attrs = {};
+            ["type","sizes","media","crossorigin"].forEach((a) => { try { const v = link.getAttribute(a); if (v !== null) attrs[a] = v; } catch (e) {} });
+            descriptors.push({ rel: rel, href: href, attrs: attrs });
+          });
+        } catch (e) {}
         for (const [link, entry] of Array.from(faviconOriginals)) {
           try {
             let href = null;
@@ -1585,7 +1603,10 @@
         faviconOriginals.clear();
         logEvent("favicon", hostname(), { action: "restore" });
         // Append new links after a short delay so the browser re-fetches.
-        setTimeout(() => {
+        if (faviconRestoreTimer) { try { clearTimeout(faviconRestoreTimer); } catch (e) {} }
+        faviconRestoreTimer = setTimeout(() => {
+          faviconRestoreTimer = null;
+          if (features.favicon) return;
           try {
             const head = document.head || document.documentElement;
             for (const d of descriptors) {
@@ -1657,6 +1678,8 @@
             if (origAutoplay === null || origAutoplay === undefined) el.removeAttribute("autoplay");
             else el.setAttribute("autoplay", origAutoplay);
           } catch (e) {}
+          const wasPaused = mediaOriginalPaused.get(el);
+          if (wasPaused === false) { try { el.play(); } catch (e) {} }
           mediaOriginalMuted.delete(el);
           mediaOriginalAutoplay.delete(el);
           mediaOriginalPaused.delete(el);
@@ -1764,6 +1787,22 @@
         if (faviconOriginals.size > 0 || (insertedFaviconLink && insertedFaviconLink.isConnected)) {
         // Collect original hrefs from saved entries.
         const descriptors = [];
+        // Include icon links added recently that are not yet tracked, so a
+        // level drop within ~1s of a site adding an icon does not delete it.
+        try {
+          document.querySelectorAll('link[rel*="icon"]').forEach((link) => {
+            if (faviconOriginals.has(link)) return;
+            let href = null;
+            try { href = link.getAttribute("href"); } catch (e) { href = null; }
+            if (!href || href === BLANK_FAVICON) return;
+            try { if (link.getAttribute("data-db-internal") === "1") return; } catch (e) {}
+            let rel = "icon";
+            try { rel = link.getAttribute("rel") || rel; } catch (e) {}
+            const attrs = {};
+            ["type","sizes","media","crossorigin"].forEach((a) => { try { const v = link.getAttribute(a); if (v !== null) attrs[a] = v; } catch (e) {} });
+            descriptors.push({ rel: rel, href: href, attrs: attrs });
+          });
+        } catch (e) {}
         for (const [link, entry] of Array.from(faviconOriginals)) {
           try {
             let href = null;
@@ -1797,7 +1836,10 @@
         faviconOriginals.clear();
         logEvent("favicon", hostname(), { action: "restore" });
         // Append new links after a short delay so the browser re-fetches.
-        setTimeout(() => {
+        if (faviconRestoreTimer) { try { clearTimeout(faviconRestoreTimer); } catch (e) {} }
+        faviconRestoreTimer = setTimeout(() => {
+          faviconRestoreTimer = null;
+          if (features.favicon) return;
           try {
             const head = document.head || document.documentElement;
             for (const d of descriptors) {
