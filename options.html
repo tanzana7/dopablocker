@@ -55,7 +55,10 @@
     </section>
 
     <section aria-labelledby="custom-title">
-      <h2 id="custom-title">カスタムモード</h2>
+      <div class="section-heading">
+        <h2 id="custom-title">カスタムモード</h2>
+        <span id="customModeState" class="mode-state" role="status"></span>
+      </div>
       <div class="row">
         <label class="toggle"><input type="checkbox" data-feat="mono" /> モノクロ</label>
         <label class="toggle"><input type="checkbox" data-feat="favicon" /> ファビコン排除</label>
@@ -114,7 +117,7 @@
       <h2 id="logs-title">ログ</h2>
       <div class="row">
         <div class="hint">端末内のログから直近100件を表示します。API キーとページ本文は記録対象外です。</div>
-        <div id="logList" class="list" style="max-height:320px;"></div>
+        <div id="logList" class="list" role="region" aria-labelledby="logs-title" tabindex="0"></div>
         <div class="actions">
           <button id="copyLogsBtn">コピー</button>
           <button id="clearLogsBtn">クリア</button>

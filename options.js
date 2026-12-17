@@ -26,11 +26,15 @@
 
   function updateCurrentState(data) {
     const el = $("currentState");
-    if (!el) return;
     const enabled = data && data.enabled !== false;
     const blocker = data && data.siteBlockerEnabled !== false;
-    const appMode = (data && data.mode === "custom") ? "カスタム" : "レベル";
-    el.textContent = "現在: " + (enabled ? "有効" : "無効") + " / モード: " + appMode + " / サイトブロッカー: " + (blocker ? "ON" : "OFF");
+    const custom = data && data.mode === "custom";
+    if (el) {
+      const appMode = custom ? "カスタム" : "レベル";
+      el.textContent = "現在: " + (enabled ? "有効" : "無効") + " / モード: " + appMode + " / サイトブロッカー: " + (blocker ? "ON" : "OFF");
+    }
+    const customModeState = $("customModeState");
+    if (customModeState) customModeState.textContent = custom && enabled ? "有効" : "無効";
   }
   async function refreshDnrError() {
     const data = await getStorage(["dnrError"]);
@@ -85,7 +89,6 @@
     if (!recent.length) { el.textContent = "（ログはありません）"; return; }
     recent.forEach((e) => {
       const div = document.createElement("div");
-      div.style.cssText = "white-space:pre-wrap;border-bottom:1px solid #eee;padding:4px 0;font-size:11px;";
       let detail = "";
       try { detail = JSON.stringify(e.details || {}); } catch (err) { detail = String(e.details || ""); }
       div.textContent = (e.t || "") + " [" + (e.type || "") + "] " + (e.host || "") + " " + detail;
