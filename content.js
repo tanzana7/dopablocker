@@ -74,6 +74,7 @@
   let mode = "level"; // "level" | "custom"
   let customSettings = {};
   let siteCustomSettings = {};
+  let lastSettingsData = null;
   let features = { mono:false, favicon:false, animStop:false, imageFrame:false, imageRemove:false, mediaMute:false, shortsBlock:false, videoCanvasBlock:false, webglDisable:false };
   let effectivePath = "level";
   let siteCustomFeatures = null;
@@ -455,7 +456,7 @@
   async function diagnoseMonoResidual(reason, removed) {
     try {
       const host = hostname();
-      const data = await storageGet(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "mode", "customSettings", "siteCustomSettings", "disabledSites", "siteCustomModes"]);
+      const data = await storageGet(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "escapeOverrides", "mode", "customSettings", "siteCustomSettings", "disabledSites", "siteCustomModes"]);
       const storageFailed = !!storageLastError;
       const rawOverrides = normalizeOverrides(data.siteOverrides);
       const expiryMap = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
@@ -480,7 +481,7 @@
       const siteCustom = S.findSiteCustomSettingsForHost ? S.findSiteCustomSettingsForHost(activeSiteCustom, host) : (activeSiteCustom[host] || null);
       const mergedCustom = resolveEffective({
         enabled: data.enabled, globalLevel: data.globalLevel, siteOverrides: data.siteOverrides,
-        siteOverrideExpiry: data.siteOverrideExpiry, siteCustomSettings: data.siteCustomSettings,
+        siteOverrideExpiry: data.siteOverrideExpiry, escapeOverrides: data.escapeOverrides, siteCustomSettings: data.siteCustomSettings,
         disabledSites: data.disabledSites, siteCustomModes: data.siteCustomModes,
         mode: data.mode, customSettings: data.customSettings,
       }, host, nowTs).features;
@@ -2351,6 +2352,9 @@
     }
     logEvent("apply", hostname(), { userLevel: baseUserLevel, effectiveLevel: effectiveLevel, features: Object.assign({}, features), mode: mode });
     appliedEffectiveLevel = effectiveLevel;
+    // The text filter follows the settled level: the model cap and the
+    // reading-mode switch have already been applied above.
+    try { syncTextFilter(lastSettingsData, readingMode, effectiveLevel, effectivePath); } catch (e) {}
   }
 
   let applyChain = Promise.resolve();
@@ -2358,11 +2362,12 @@
     if (!isTopFrame()) return;
     const fromUser = !!(opts && (opts.fromUser || opts.invalidateClassifier));
     const immediate = !!(opts && (opts.immediate || opts.fromUser));
-    const data = await storageGet(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "siteCustomSettings", "disabledSites", "siteCustomModes", "classifierMode", "blockedDomains", "mode", "customSettings", "readingImages", "adaptionApiKey", "adaptionModel", "adaptionStackId", "model", "stackId", "textFilterEnabled", "textFilterPreset"]);
+    const data = await storageGet(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "escapeOverrides", "siteCustomSettings", "disabledSites", "siteCustomModes", "classifierMode", "blockedDomains", "mode", "customSettings", "readingImages", "adaptionApiKey", "adaptionModel", "adaptionStackId", "model", "stackId", "textFilterEnabled", "textFilterPreset"]);
+    lastSettingsData = data;
     // Dedupe identical consecutive applies (e.g. storage event + direct message).
     // Judge before advancing the generation counter. Include URL/title/API key so
     // SPA navigations, title changes and API key changes re-run the classifier.
-    const sig = JSON.stringify([data.enabled, data.globalLevel, data.siteOverrides, data.siteOverrideExpiry, data.siteCustomSettings, data.disabledSites, data.siteCustomModes, data.classifierMode, data.blockedDomains, data.mode, data.customSettings, data.readingImages, data.adaptionApiKey, data.adaptionModel, data.adaptionStackId, data.model, data.stackId, data.textFilterEnabled, data.textFilterPreset, location.href, document.title]);
+    const sig = JSON.stringify([data.enabled, data.globalLevel, data.siteOverrides, data.siteOverrideExpiry, data.escapeOverrides, data.siteCustomSettings, data.disabledSites, data.siteCustomModes, data.classifierMode, data.blockedDomains, data.mode, data.customSettings, data.readingImages, data.adaptionApiKey, data.adaptionModel, data.adaptionStackId, data.model, data.stackId, data.textFilterEnabled, data.textFilterPreset, location.href, document.title]);
     const bypassDedupe = !!(opts && (opts.fromUser || opts.immediate || opts.invalidateClassifier));
     if (!bypassDedupe && sig === lastSettingsSignature) return;
     const gen = ++activeApplyGen;
@@ -2403,6 +2408,7 @@
       globalLevel: data.globalLevel,
       siteOverrides: data.siteOverrides,
       siteOverrideExpiry: data.siteOverrideExpiry,
+      escapeOverrides: data.escapeOverrides,
       siteCustomSettings: data.siteCustomSettings,
       disabledSites: data.disabledSites,
       siteCustomModes: data.siteCustomModes,
@@ -2416,7 +2422,6 @@
     const baseUserLevel = clampLevel(eff.baseUserLevel, 0);
     userLevel = baseUserLevel;
     currentBaseUserLevel = baseUserLevel;
-    try { syncTextFilter(data, readingMode, baseUserLevel, effectivePath); } catch (e) {}
 
     const wantsClassifier = levelDrivenPath() && enabled && baseUserLevel > 0 && isTopFrame();
     if (!wantsClassifier) {
@@ -2482,7 +2487,7 @@
   // reading-mode toggles recompute them from the stored snapshot.
   async function syncTextFilter(data, paused, baseUserLevel, effectivePathArg) {
     if (!window.DBTextFilter || !window.DBTextFilter.configure) return;
-    const settings = data || await storageGet(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "siteCustomSettings", "disabledSites", "siteCustomModes", "mode", "customSettings", "textFilterEnabled", "textFilterPreset", "adaptionApiKey"]);
+    const settings = data || await storageGet(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "escapeOverrides", "siteCustomSettings", "disabledSites", "siteCustomModes", "mode", "customSettings", "textFilterEnabled", "textFilterPreset", "adaptionApiKey"]);
     const key = String(settings.adaptionApiKey || "").trim();
     let keyTag = 2166136261;
     for (let i = 0; i < key.length; i++) keyTag = Math.imul(keyTag ^ key.charCodeAt(i), 16777619);
@@ -2494,6 +2499,7 @@
         globalLevel: settings.globalLevel,
         siteOverrides: settings.siteOverrides,
         siteOverrideExpiry: settings.siteOverrideExpiry,
+        escapeOverrides: settings.escapeOverrides,
         siteCustomSettings: settings.siteCustomSettings || siteCustomSettings,
         disabledSites: settings.disabledSites,
         siteCustomModes: settings.siteCustomModes || siteCustomModes,
@@ -2656,7 +2662,7 @@
       readingContainer = container;
       document.documentElement.classList.add("db-reading-mode");
       readingMode = true;
-      syncTextFilter(null, true);
+      syncTextFilter(lastSettingsData, true, appliedEffectiveLevel, effectivePath);
       readingImagesApplied = readingImages;
       readingUrl = location.href;
       window.scrollTo(0, 0);
@@ -2707,7 +2713,7 @@
     } catch (e) {}
     document.documentElement.classList.remove("db-reading-mode");
     readingMode = false;
-    syncTextFilter(null, false);
+    syncTextFilter(lastSettingsData, false, appliedEffectiveLevel, effectivePath);
     readingUrl = "";
     logReading("end", discard ? "discard" : "restore");
     readingAttemptKey = "";
@@ -2803,7 +2809,7 @@
   try {
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== "local") return;
-      if (changes.enabled || changes.globalLevel || changes.siteOverrides || changes.siteOverrideExpiry || changes.siteCustomSettings || changes.disabledSites || changes.siteCustomModes || changes.blockedDomains || changes.classifierMode || changes.mode || changes.customSettings || changes.readingImages || changes.textFilterEnabled || changes.textFilterPreset ||
+      if (changes.enabled || changes.globalLevel || changes.siteOverrides || changes.siteOverrideExpiry || changes.escapeOverrides || changes.siteCustomSettings || changes.disabledSites || changes.siteCustomModes || changes.blockedDomains || changes.classifierMode || changes.mode || changes.customSettings || changes.readingImages || changes.textFilterEnabled || changes.textFilterPreset ||
           changes.adaptionApiKey || changes.adaptionModel || changes.adaptionStackId || changes.model || changes.stackId) {
         applySettings({ invalidateClassifier: true, fromUser: true, immediate: true });
       }

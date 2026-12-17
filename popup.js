@@ -59,6 +59,7 @@
   let siteCustomSettings = normalizeSiteCustomSettings({});
   let disabledSites = {};
   let siteOverrideExpiry = {};
+  let escapeOverrides = {};
   let siteDisabled = false;
   let siteCustomMode = false;
   let lastEffectiveLevel = null;
@@ -107,6 +108,7 @@
       globalLevel: currentLevel,
       siteOverrides: overrides,
       siteOverrideExpiry: siteOverrideExpiry,
+      escapeOverrides: escapeOverrides,
       siteCustomSettings: siteCustomSettings,
       disabledSites: disabledSites,
       siteCustomModes: siteCustomModes,
@@ -124,6 +126,7 @@
       baseUserLevel: typeof eff.baseUserLevel === "number" ? eff.baseUserLevel : lvl,
       features: normalizeCustomSettings(eff.features),
       overrideKey: eff.overrideKey || null,
+      escaped: !!eff.escaped,
     };
   }
 
@@ -198,6 +201,7 @@
     if (!el) return;
     const eff = effectiveNow();
     if (eff.path === "off") { el.textContent = (!isEnabled ? "拡張全体がオフ" : "このサイトでオフ") + "（有効レベル 0）"; return; }
+    if (eff.escaped) { el.textContent = "一時解除中（実効レベル " + eff.level + "）"; return; }
     if (eff.path === "siteCustom") { el.textContent = "サイトカスタム 実効レベル " + eff.level; return; }
     if (eff.path === "override") { el.textContent = "上書き: レベル " + eff.level; return; }
     if (eff.path === "custom") { el.textContent = "全体カスタム 実効レベル " + eff.level; return; }
@@ -207,6 +211,7 @@
 
   function sourceLabel() {
     const eff = effectiveNow();
+    if (eff.escaped) return "一時解除";
     if (eff.path === "siteCustom") return "サイトカスタム";
     if (eff.path === "override") return "上書き";
     if (inheritedOverride()) return "継承";
@@ -357,6 +362,7 @@
       if (exp && nowTs > exp) continue;
       siteCustomSettings[k] = rawSiteCustom[k];
     }
+    escapeOverrides = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? Object.assign({}, data.escapeOverrides) : {};
 
     const reading = $("readingImages");
     if (reading) reading.checked = (data.readingImages !== false);
@@ -445,16 +451,23 @@
     hint.textContent = "グローバル設定（レベル " + globalLevel + "）に従います。";
   }
 
+  // A temporary escape carries its own expiry and leaves the per-site settings
+  // in place, so an expired entry is simply inactive.
+  function activeEscapeEntry(map, currentHost, now) {
+    const entry = (map && typeof map === "object" && currentHost) ? map[currentHost] : null;
+    if (!entry) return null;
+    if (typeof entry === "object" && typeof entry.expiresAt === "number" && now > entry.expiresAt) return null;
+    return entry;
+  }
+
   function updateOverrideResidual(data, currentHost) {
     const el = $("overrideResidual");
     const btn = $("clearOverrideResidualBtn");
     if (!el || !btn) return;
-    const escapeOverrides = (data && data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : {};
-    const now = Date.now();
-    const entry = escapeOverrides[currentHost];
-    const activeEscape = !!(entry && (!entry.expiresAt || now <= entry.expiresAt));
-    if (activeEscape) {
-      el.textContent = "このサイトはブロック脱出設定が残っています。期限後に元のレベルへ戻ります。";
+    const map = (data && data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : escapeOverrides;
+    const entry = activeEscapeEntry(map, currentHost, Date.now());
+    if (entry) {
+      el.textContent = "このサイトは一時解除中です。期限後または解除すると元の設定に戻ります。";
       el.hidden = false;
       btn.hidden = false;
     } else {
@@ -632,6 +645,7 @@
     }
 
     siteOverrideExpiry = nextExpiry;
+    escapeOverrides = nextEscape;
     siteCustomMode = toCustom;
     // This slider owns the per-site settings only; currentMode tracks the
     // global mode, which stays whichever the settings page last stored.
@@ -642,6 +656,7 @@
     syncCustomPanel();
     syncDisabled();
     paintAll();
+    updateOverrideResidual({ escapeOverrides: nextEscape }, host);
     await applyToActiveTab();
     if (before !== idx) setTimeout(refreshDebug, 300);
   }
@@ -659,11 +674,12 @@
     const map = Object.assign({}, normalizeDisabledSites(data.disabledSites));
     const patch = { disabledSites: map };
     let nextExpiry = siteOverrideExpiry;
+    let nextEscape = escapeOverrides;
     if (on) {
       delete map[host];
       nextExpiry = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? Object.assign({}, data.siteOverrideExpiry) : {};
       delete nextExpiry[host];
-      const nextEscape = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? Object.assign({}, data.escapeOverrides) : {};
+      nextEscape = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? Object.assign({}, data.escapeOverrides) : {};
       delete nextEscape[host];
       patch.siteOverrideExpiry = nextExpiry;
       patch.escapeOverrides = nextEscape;
@@ -679,6 +695,8 @@
     }
     disabledSites = map;
     siteOverrideExpiry = nextExpiry;
+    escapeOverrides = nextEscape;
+    updateOverrideResidual({ escapeOverrides: nextEscape }, host);
     await applyToActiveTab();
     setTimeout(refreshDebug, 300);
   }
@@ -764,34 +782,18 @@
       const tab = await activeTab();
       try { host = normalizeHost(new URL(tab.url).hostname); } catch (e2) {}
       if (!host) return;
-      const data = await getStorage(["siteOverrides", "siteCustomSettings", "siteCustomModes", "escapeOverrides", "siteOverrideExpiry", "mode"]);
-      overrides = normalizeOverrides(data.siteOverrides);
-      delete overrides[host];
-      const siteCustom = normalizeSiteCustomSettings(data.siteCustomSettings);
-      delete siteCustom[host];
-      const modes = normalizeSiteCustomModes(data.siteCustomModes);
-      delete modes[host];
-      const escapeOverrides = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? Object.assign({}, data.escapeOverrides) : {};
-      delete escapeOverrides[host];
-      const expiry = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? Object.assign({}, data.siteOverrideExpiry) : {};
-      delete expiry[host];
-      const ok = await save({ siteOverrides: overrides, siteCustomSettings: siteCustom, siteCustomModes: modes, escapeOverrides: escapeOverrides, siteOverrideExpiry: expiry });
-      if (!ok) return;
-      siteOverrideExpiry = expiry;
-      siteCustomSettings = siteCustom;
-      siteCustomModes = modes;
-      siteCustomMode = false;
-      currentMode = data.mode === "custom" ? "custom" : "level";
-      const residual = $("overrideResidual");
-      if (residual) residual.hidden = true;
-      clearResidualBtn.hidden = true;
+      // Only the temporary escape is dropped: the per-site settings it shadowed
+      // are untouched, so the site returns to its original configuration.
+      const data = await getStorage(["escapeOverrides"]);
+      const nextEscape = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? Object.assign({}, data.escapeOverrides) : {};
+      delete nextEscape[host];
+      if (!(await save({ escapeOverrides: nextEscape }))) return;
+      escapeOverrides = nextEscape;
+      updateOverrideResidual({ escapeOverrides: nextEscape }, host);
       renderOverrideHint(currentLevel);
-      syncSiteCustomPanel();
-      syncCustomPanel();
-      syncDisabled();
       paintAll();
       await applyToActiveTab();
-      setTimeout(refreshDebug, 300);
+      await refreshDebug();
     });
   }
 
