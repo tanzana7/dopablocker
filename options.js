@@ -115,7 +115,7 @@
   }
 
   async function init() {
-    const data = await getStorage(["enabled","globalLevel","blockedDomains","classifierMode","adaptionApiKey","adaptionModel","adaptionStackId","customSettings","mode","textFilterEnabled","textFilterPreset"]);
+    const data = await getStorage(["enabled","globalLevel","blockedDomains","classifierMode","adaptionApiKey","adaptionModel","adaptionStackId","model","stackId","customSettings","mode","siteBlockerEnabled","textFilterEnabled","textFilterPreset"]);
     $("enabled").checked = data.enabled !== false;
     $("globalLevel").value = String(clampLevel(data.globalLevel, 0));
     const domains = data.blockedDomains || [];
@@ -123,9 +123,10 @@
     const mode = data.classifierMode || "rule";
     document.querySelectorAll('input[name="mode"]').forEach((r) => { r.checked = (r.value === mode); });
     $("apiKey").value = data.adaptionApiKey || "";
-    $("model").value = data.adaptionModel || "";
-    $("stackId").value = data.adaptionStackId || "";
+    $("model").value = data.adaptionModel || data.model || "";
+    $("stackId").value = data.adaptionStackId || data.stackId || "";
     $("textFilterEnabled").checked = data.textFilterEnabled !== false;
+    updateCurrentState(data);
     const cs = normalizeCustomSettings(data.customSettings);
     document.querySelectorAll("[data-feat]").forEach((cb) => { cb.checked = !!cs[cb.getAttribute("data-feat")]; });
     renderOverrides();
@@ -186,15 +187,25 @@
   const downloadLogsBtn = $("downloadLogsBtn");
   if (downloadLogsBtn) downloadLogsBtn.addEventListener("click", async () => {
     const data = await getStorage(["dbLogs"]);
-    const blob = new Blob([JSON.stringify(Array.isArray(data.dbLogs) ? data.dbLogs : [], null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "dopamine-blocker-logs.json";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    const logs = Array.isArray(data.dbLogs) ? data.dbLogs : [];
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    const stamp = now.getFullYear() + pad(now.getMonth() + 1) + pad(now.getDate()) + "-" + pad(now.getHours()) + pad(now.getMinutes()) + pad(now.getSeconds());
+    const filename = "dopamine-log-" + stamp + ".json";
+    const url = "data:application/json;charset=utf-8," + encodeURIComponent(JSON.stringify(logs, null, 2));
+    try {
+      chrome.downloads.download({ url: url, filename: filename, saveAs: false, conflictAction: "uniquify" }, (id) => {
+        if (chrome.runtime.lastError || id === undefined) {
+          $("logStatus").textContent = "保存できませんでした";
+          return;
+        }
+        $("logStatus").textContent = "保存しました: ダウンロード/" + filename;
+      });
+    } catch (e) {
+      $("logStatus").textContent = "保存できませんでした";
+      return;
+    }
+    setTimeout(() => { const s = $("logStatus"); if (s) s.textContent = ""; }, 4000);
   });
 
   $("saveCustom").addEventListener("click", async () => {
@@ -232,19 +243,31 @@
   });
 
   $("saveTextFilter").addEventListener("click", async () => {
+    const wasChecked = $("textFilterEnabled").checked;
     const ok = await setStorage({
       textFilterEnabled: $("textFilterEnabled").checked,
       adaptionApiKey: $("apiKey").value.trim(),
     });
-    $("textFilterStatus").textContent = ok ? "保存しました" : "保存できませんでした";
-    setTimeout(() => { $("textFilterStatus").textContent = ""; }, 3000);
+    if (!ok) {
+      $("textFilterEnabled").checked = !wasChecked;
+      $("textFilterStatus").textContent = "保存できませんでした";
+      return;
+    }
+    $("textFilterStatus").textContent = "保存しました";
+    setTimeout(() => { const s = $("textFilterStatus"); if (s) s.textContent = ""; }, 3000);
   });
   $("clearTextFilterCache").addEventListener("click", () => {
     chrome.runtime.sendMessage({ type: "clearTextFilterCache" }, (res) => {
       $("textFilterStatus").textContent = res && res.ok ? "キャッシュを消去しました" : "消去できませんでした";
-      setTimeout(() => { $("textFilterStatus").textContent = ""; }, 3000);
+      setTimeout(() => { const s = $("textFilterStatus"); if (s) s.textContent = ""; }, 3000);
     });
   });
+
+  try {
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === "local" && changes.dbLogs) renderLogs();
+    });
+  } catch (e) {}
 
   init();
 })();

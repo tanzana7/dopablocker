@@ -52,6 +52,8 @@
   let appliedEffectiveLevel = 0;
   let lastSettingsSignature = "";
   let lastAppliedUrl = "";
+  let bfcacheRestoreAt = 0;
+  let lastMonoDiagnosis = null;
   let classifierResult = { level: 0, reasons: ["not run"] };
   let modelRequestOk = false;
   let activeApplyGen = 0;
@@ -324,6 +326,190 @@
     try { return !!(chrome && chrome.runtime && chrome.runtime.id); } catch (e) { return false; }
   }
 
+  // Snapshot of the state at the moment the mono membrane is attached.
+  function logMonoOverlayShown() {
+    try {
+      let matched = null;
+      try {
+        if (S.findOverrideForHost) matched = S.findOverrideForHost(siteOverrides, hostname());
+      } catch (e) { matched = null; }
+      const siteCustom = (S.findSiteCustomSettingsForHost ? S.findSiteCustomSettingsForHost(siteCustomSettings, hostname()) : (siteCustomSettings && siteCustomSettings[hostname()])) || null;
+      logEvent("mono_overlay", hostname(), {
+        reason: "mono feature active",
+        effectiveLevel: currentLevelSynthetic(),
+        appliedEffectiveLevel: appliedEffectiveLevel,
+        currentLevel: currentLevel,
+        "features.mono": !!features.mono,
+        features: Object.assign({}, features),
+        mode: mode,
+        hostname: hostname(),
+        globalLevel: globalLevel,
+        userLevel: userLevel,
+        siteOverrideKey: matched ? matched.key : null,
+        siteOverrideLevel: matched ? matched.level : null,
+        customSettings: Object.assign({}, customSettings),
+        siteCustomSettings: siteCustom ? Object.assign({}, siteCustom) : null,
+      });
+    } catch (e) {}
+  }
+
+  const MONO_CAUSE_LABELS = {
+    globalLevel_mismatch: "globalLevel が1以上（設定値と表示の食い違い）",
+    site_override: "サイト別上書きが1以上",
+    custom_mono: "カスタムモードでmonoだけON",
+    model_cap: "モデル判定のcapが残っている",
+    orphan_script: "孤児content scriptの膜残留",
+    bfcache_restore: "bfcache復元で旧表示が残っている",
+    storage_failure: "storage読み取り失敗のフォールバック",
+    unknown: "原因不明",
+  };
+
+  async function readModelCapForHost(h) {
+    try {
+      const key = "modelCap_" + encodeURIComponent(h || hostname());
+      const res = await sessionGet([key]);
+      const v = res && res[key];
+      const MODEL_CAP_TTL_MS = 10 * 60 * 1000;
+      if (!v || typeof v.level !== "number" || typeof v.at !== "number") return null;
+      if (Date.now() - v.at > MODEL_CAP_TTL_MS) return null;
+      return { key: key, level: v.level, at: v.at };
+    } catch (e) { return null; }
+  }
+
+  // Find the most likely cause when the mono membrane is shown while the mono
+  // feature is OFF. Saves the verdict for the popup and writes a full log entry.
+  async function diagnoseMonoResidual(reason, removed) {
+    try {
+      const host = hostname();
+      const data = await storageGet(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "mode", "customSettings", "siteCustomSettings"]);
+      const storageFailed = !!storageLastError;
+      const rawOverrides = normalizeOverrides(data.siteOverrides);
+      const expiryMap = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
+      const nowTs = Date.now();
+      const activeOverrides = {};
+      for (const k of Object.keys(rawOverrides)) {
+        const exp = expiryMap[k];
+        if (exp && nowTs > exp) continue;
+        activeOverrides[k] = rawOverrides[k];
+      }
+      const gLevel = clampLevel(data.globalLevel, 0);
+      const override = S.findOverrideForHost ? S.findOverrideForHost(activeOverrides, host) : null;
+      const stMode = data.mode === "custom" ? "custom" : "level";
+      const stCustom = normalizeCustomSettings(data.customSettings);
+      const rawSiteCustom = normalizeSiteCustomSettings(data.siteCustomSettings);
+      const activeSiteCustom = {};
+      for (const k of Object.keys(rawSiteCustom)) {
+        const exp = expiryMap[k];
+        if (exp && nowTs > exp) continue;
+        activeSiteCustom[k] = rawSiteCustom[k];
+      }
+      const siteCustom = S.findSiteCustomSettingsForHost ? S.findSiteCustomSettingsForHost(activeSiteCustom, host) : (activeSiteCustom[host] || null);
+      const mergedCustom = mergeCustomSettings(stCustom, siteCustom);
+      const modelCap = await readModelCapForHost(host);
+      const alive = extensionAlive();
+
+      let cause = "unknown";
+      if (gLevel >= 1) cause = "globalLevel_mismatch";
+      else if (override && override.level >= 1) cause = "site_override";
+      else if (stMode === "custom" && mergedCustom.mono) cause = "custom_mono";
+      else if (modelCap) cause = "model_cap";
+      else if (!alive) cause = "orphan_script";
+      else if (bfcacheRestoreAt && (Date.now() - bfcacheRestoreAt) < 15000) cause = "bfcache_restore";
+      else if (storageFailed) cause = "storage_failure";
+
+      const causeLabel = MONO_CAUSE_LABELS[cause] || MONO_CAUSE_LABELS.unknown;
+      const removedInfo = removed || { overlay: false, strayOverlayCount: 0, monoClass: false };
+      const line = "モノクロ膜の原因: " + causeLabel + (removedInfo.overlay || removedInfo.strayOverlayCount || removedInfo.monoClass ? "（膜を削除済み）" : "");
+      const fullState = {
+        globalLevel: gLevel,
+        siteOverrides: activeOverrides,
+        siteOverrideMatched: override || null,
+        mode: stMode,
+        customSettings: stCustom,
+        siteCustomSettings: activeSiteCustom,
+        mergedCustomSettings: mergedCustom,
+        effectiveLevel: currentLevelSynthetic(),
+        appliedEffectiveLevel: appliedEffectiveLevel,
+        currentLevel: currentLevel,
+        userLevel: userLevel,
+        features: Object.assign({}, features),
+        hostname: host,
+        enabled: enabled,
+        modelCap: modelCap || null,
+        extensionAlive: alive,
+        bfcacheRestoreAt: bfcacheRestoreAt || null,
+        storageFailed: storageFailed,
+      };
+      const record = {
+        at: Date.now(),
+        hostname: host,
+        cause: cause,
+        causeLabel: causeLabel,
+        line: line,
+        reason: reason || "",
+        removed: removedInfo,
+        fullState: fullState,
+      };
+      lastMonoDiagnosis = record;
+      logEvent("mono_diagnosis", host, Object.assign({}, fullState, {
+        cause: cause,
+        causeLabel: causeLabel,
+        line: line,
+        reason: record.reason,
+        removed: removedInfo,
+        hostname: host,
+      }));
+      try {
+        if (chrome && chrome.storage && chrome.storage.local) {
+          chrome.storage.local.set({ monoDiagnosis: record }, () => { void chrome.runtime.lastError; });
+        }
+      } catch (e) {}
+      return record;
+    } catch (e) { return null; }
+  }
+
+  // Monochrome OFF must never keep the mono membrane. Remove any leftover
+  // overlay or mono class, log the removal, then diagnose the cause.
+  let monoSelfHealLogged = false;
+  function selfHealMonoResidual(reason) {
+    try {
+      if (features.mono) { monoSelfHealLogged = false; return false; }
+      const html = document.documentElement;
+      const hadMonoClass = !!(html && html.classList && (html.classList.contains("db-mono") || html.classList.contains("db-mono-root")));
+      const ov = document.getElementById("db-mono-overlay");
+      const stray = [];
+      try { document.querySelectorAll(".db-mono-overlay").forEach((n) => { stray.push(n); }); } catch (e) {}
+      if (!ov && !hadMonoClass && !stray.length) { monoSelfHealLogged = false; return false; }
+      if (hadMonoClass) { try { html.classList.remove("db-mono", "db-mono-root"); } catch (e) {} }
+      if (ov) { try { ov.remove(); } catch (e) {} }
+      for (const n of stray) { try { n.remove(); } catch (e) {} }
+      monoReAdds = 0;
+      lastMonoReAddAt = 0;
+      const removedInfo = { overlay: !!ov, strayOverlayCount: stray.length, monoClass: hadMonoClass };
+      if (!monoSelfHealLogged) {
+        monoSelfHealLogged = true;
+        logEvent("mono_self_heal", hostname(), {
+          reason: reason || "residual with mono off",
+          effectiveLevel: currentLevelSynthetic(),
+          appliedEffectiveLevel: appliedEffectiveLevel,
+          currentLevel: currentLevel,
+          "features.mono": !!features.mono,
+          mode: mode,
+          hostname: hostname(),
+          globalLevel: globalLevel,
+          userLevel: userLevel,
+          enabled: enabled,
+          overlayInDom: !!ov,
+          strayOverlayCount: stray.length,
+          monoClass: hadMonoClass,
+          removed: removedInfo,
+        });
+      }
+      diagnoseMonoResidual(reason || "residual with mono off", removedInfo);
+      return true;
+    } catch (e) { return false; }
+  }
+
   function updateMonoOverlay(level) {
     const id = "db-mono-overlay";
     if (!extensionAlive()) {
@@ -360,6 +546,7 @@
     // but the root element's own children stay.
     const root = document.documentElement || document.body;
     if (root) root.appendChild(el);
+    logMonoOverlayShown();
   }
 
   // ---------- Media handling ----------
@@ -873,8 +1060,7 @@
     }
     isProcessing = true;
     if (!extensionAlive()) {
-      const stale = document.getElementById("db-mono-overlay");
-      if (stale) try { stale.remove(); } catch (e) {}
+      selfHealMonoResidual("processPending");
       isProcessing = false;
       return;
     }
@@ -891,6 +1077,7 @@
       prunePlaceholders();
       ensureStyle();
       applyClasses();
+      selfHealMonoResidual("processPending");
 
 
       const anyFeature = features.mono || features.favicon || features.animStop || features.imageFrame || features.imageRemove || features.mediaMute || features.shortsBlock || features.videoCanvasBlock || features.webglDisable;
@@ -1230,6 +1417,7 @@
       readingMode: readingMode,
       maxAppliedLevel: maxAppliedLevel,
       storageError: storageLastError,
+      monoDiagnosis: lastMonoDiagnosis,
       reasons: classifierResult.reasons,
       textFilter: (window.DBTextFilter && window.DBTextFilter.getStats) ? window.DBTextFilter.getStats() : null,
     };
@@ -1640,15 +1828,14 @@
     if (!isTopFrame()) return;
     const fromUser = !!(opts && (opts.fromUser || opts.invalidateClassifier));
     const immediate = !!(opts && (opts.immediate || opts.fromUser));
-    const data = await storageGet(["enabled", "globalLevel", "siteOverrides", "classifierMode", "blockedDomains", "mode", "customSettings", "siteCustomSettings", "readingImages", "adaptionApiKey", "adaptionModel", "adaptionStackId", "textFilterEnabled", "textFilterPreset"]);
+    const data = await storageGet(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "classifierMode", "blockedDomains", "mode", "customSettings", "siteCustomSettings", "readingImages", "adaptionApiKey", "adaptionModel", "adaptionStackId", "model", "stackId", "textFilterEnabled", "textFilterPreset"]);
     syncTextFilter(data, readingMode);
     // Dedupe identical consecutive applies (e.g. storage event + direct message).
     // Judge before advancing the generation counter. Include URL/title/API key so
     // SPA navigations, title changes and API key changes re-run the classifier.
-    const sig = JSON.stringify([data.enabled, data.globalLevel, data.siteOverrides, data.classifierMode, data.blockedDomains, data.mode, data.customSettings, data.siteCustomSettings, data.readingImages, data.adaptionApiKey, data.adaptionModel, data.adaptionStackId, data.textFilterEnabled, data.textFilterPreset, location.href, document.title]);
+    const sig = JSON.stringify([data.enabled, data.globalLevel, data.siteOverrides, data.siteOverrideExpiry, data.classifierMode, data.blockedDomains, data.mode, data.customSettings, data.siteCustomSettings, data.readingImages, data.adaptionApiKey, data.adaptionModel, data.adaptionStackId, data.model, data.stackId, data.textFilterEnabled, data.textFilterPreset, location.href, document.title]);
     const bypassDedupe = !!(opts && (opts.fromUser || opts.immediate || opts.invalidateClassifier));
     if (!bypassDedupe && sig === lastSettingsSignature) return;
-    lastSettingsSignature = sig;
     const gen = ++activeApplyGen;
     enabled = data.enabled !== false;
     globalLevel = clampLevel(data.globalLevel, 0);
@@ -2009,7 +2196,8 @@
   // bfcache restore must re-read storage; otherwise a level lowered while the
   // page was hidden stays stale on screen.
   try {
-    window.addEventListener("pageshow", () => {
+    window.addEventListener("pageshow", (ev) => {
+      if (ev && ev.persisted) bfcacheRestoreAt = Date.now();
       lastSettingsSignature = "";
       try { applySettings({ immediate: true }); } catch (e) {}
     });
@@ -2051,10 +2239,7 @@
   // mono membrane. Poll the extension context and remove it when gone.
   try {
     setInterval(() => {
-      if (!extensionAlive()) {
-        const ov = document.getElementById("db-mono-overlay");
-        if (ov) try { ov.remove(); } catch (e) {}
-      }
+      selfHealMonoResidual("interval");
     }, 1000);
   } catch (e) {}
 })();

@@ -46,7 +46,7 @@
   }
 
   async function init() {
-    const data = await getStorage(["enabled","globalLevel","siteOverrides","classifierMode","mode","customSettings","readingImages","siteBlockerEnabled","textFilterEnabled","textFilterPreset","adaptionApiKey"]);
+    const data = await getStorage(["enabled","globalLevel","siteOverrides","siteOverrideExpiry","escapeOverrides","classifierMode","mode","customSettings","readingImages","siteBlockerEnabled","blockedDomains","textFilterEnabled","textFilterPreset","adaptionApiKey"]);
     const enabled = data.enabled !== false;
     $("enabled").checked = enabled;
     currentMode = data.mode === "custom" ? "custom" : "level";
@@ -102,7 +102,8 @@
     await refreshDebug();
     setTimeout(refreshDebug, 500);
     setTimeout(refreshDebug, 1500);
-    setInterval(refreshDebug, 1500);
+    if (debugPollId) clearInterval(debugPollId);
+    debugPollId = setInterval(() => { try { refreshDebug(); } catch (e) {} }, 2000);
   }
 
   // Show the direct override, the inherited parent-domain override, or global.
@@ -146,27 +147,63 @@
     });
   }
 
+  async function renderMonoDiagnosis(liveInfo) {
+    const el = $("monoDiagnosisInfo");
+    if (!el) return;
+    try {
+      const data = await getStorage(["monoDiagnosis"]);
+      let rec = data && data.monoDiagnosis ? data.monoDiagnosis : null;
+      const live = liveInfo && liveInfo.monoDiagnosis ? liveInfo.monoDiagnosis : null;
+      if (live && (!rec || (live.at || 0) >= (rec.at || 0))) rec = live;
+      if (rec && rec.hostname && host && rec.hostname !== host) rec = null;
+      if (rec && rec.line) {
+        el.textContent = rec.line;
+        el.style.display = "block";
+      } else {
+        el.textContent = "";
+        el.style.display = "none";
+      }
+    } catch (e) {}
+  }
+
   async function refreshDebug() {
     const tab = await activeTab();
     const info = await liveDebug(tab && tab.id);
     if (!info) {
       $("siteState").textContent = "状態: 取得できません（リロードが必要な場合があります）";
       $("classifierInfo").textContent = "";
+      await renderMonoDiagnosis(null);
       return;
     }
     const suffix = currentMode === "custom" ? "（カスタムモード）" : (currentClassifierMode === "model" ? "（モデル推奨を上限として適用）" : "（分類器は表示のみ）");
     $("siteState").textContent = "有効レベル: " + info.effectiveLevel + " / ユーザー: " + info.userLevel + " / 判定: " + info.classifierLevel + (info.readingMode ? " / リーディング表示" : "") + (info.storageError ? " / storage失敗: " + info.storageError : "");
     $("classifierInfo").textContent = "判定理由: " + ((info.reasons && info.reasons.join(", ")) || "-") + " " + suffix;
-    const filter = info.textFilter;
-    if (filter) renderTextFilterStatus(filter.hasApiKey ? "set" : "", filter);
+    if (info.textFilter) renderTextFilterStatus(info.textFilter.hasApiKey, info.textFilter);
+    try {
+      const ldata = await getStorage(["dbLogs"]);
+      const logs = Array.isArray(ldata.dbLogs) ? ldata.dbLogs : [];
+      let last = null;
+      for (let i = logs.length - 1; i >= 0; i--) { if (logs[i] && logs[i].type === "level_change") { last = logs[i]; break; } }
+      const el = $("levelChangeInfo");
+      if (el) {
+        if (last) {
+          const d = last.details || {};
+          el.textContent = "直近のレベル変化: " + (d.from !== undefined ? d.from : "?") + " → " + (d.to !== undefined ? d.to : "?") + "（" + (d.reason || "-") + "）";
+        } else {
+          el.textContent = "";
+        }
+      }
+    } catch (e) {}
+    await renderMonoDiagnosis(info);
     await refreshDnrError();
   }
 
   function renderTextFilterStatus(apiKey, stats) {
     const el = $("textFilterStatus");
     if (!el) return;
-    el.classList.toggle("warn", $("textFilterEnabled").checked && !apiKey);
-    if ($("textFilterEnabled").checked && !apiKey) {
+    const hasKey = typeof apiKey === "string" ? !!apiKey.trim() : !!apiKey;
+    el.classList.toggle("warn", $("textFilterEnabled").checked && !hasKey);
+    if ($("textFilterEnabled").checked && !hasKey) {
       el.textContent = "設定で Adaption API キーを入力してください。";
       return;
     }
@@ -305,7 +342,9 @@
   });
 
   $("textFilterEnabled").addEventListener("change", async (e) => {
-    await setStorage({ textFilterEnabled: e.target.checked });
+    const prev = !e.target.checked;
+    const ok = await setStorage({ textFilterEnabled: e.target.checked });
+    if (!ok) { e.target.checked = prev; const h = $("levelHint"); if (h) h.textContent = "保存できませんでした。"; return; }
     const data = await getStorage(["adaptionApiKey"]);
     renderTextFilterStatus(data.adaptionApiKey, null);
     await applyToActiveTab();

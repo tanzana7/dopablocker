@@ -117,7 +117,31 @@ MAX のとき、記事ページ（Readability で本文を抽出でき、本文�
 
 ## 診断
 
-DevTools のコンソールで `__dopamineDebug()` を実行すると、hostname、userLevel、classifierLevel、effectiveLevel、mode、overlayInDom、overlayParent、overlayBackdropFilter、rootFilterFallback、mediaElements、再追加回数、placeholders、readingMode、maxAppliedLevel、reasons、textFilter を返します。
+拡張機能の isolated world のコンソールで `__dopamineDebug()` を実行すると、hostname、userLevel、classifierLevel、effectiveLevel、mode、overlayInDom、overlayParent、overlayBackdropFilter、rootFilterFallback、mediaElements、再追加回数、placeholders、readingMode、maxAppliedLevel、reasons、textFilter を返します。
+
+## ログ機能
+
+診断用に、端末内のみのログを `chrome.storage.local` にリングバッファ（最大500件）で保存します。外部送信はしません。
+
+記録する内容:
+
+- 設定変更（globalLevel、siteOverrides、mode、customSettings、siteBlockerEnabled、classifierMode）
+- applySettings の適用結果（hostname、userLevel、effectiveLevel、features、mode）
+- レベル変化の理由（ユーザー操作／モデル判定／フォールバック）
+- モデル判定の成否と所要時間
+- ファビコン空白化・復元の実行
+- リーディング表示の開始・終了・失敗理由
+- エラー（例外、storage 失敗、DNR エラー）
+
+各エントリには時刻（ISO）、種別、ホスト名、詳細が含まれます。
+
+記録しない内容:
+
+- API キー
+- ページ本文
+
+設定ページ（options）にログ表示欄があり、直近100件を新しい順に表示します。コピーボタン、クリアボタン、ログをJSONファイルとして保存するボタンが利用できます。ポップアップの診断には直近のレベル変化1行を表示します。
+ログ記録が失敗しても拡張本体は動作を続けます。
 
 ## プロンプト26 での追加事項
 

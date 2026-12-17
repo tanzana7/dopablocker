@@ -5,6 +5,7 @@ importScripts("shared.js", "llm-text-filter.js");
   "use strict";
 
   const S = self.DBShared;
+  const DBLog = (self.DBLog && typeof self.DBLog.log === "function") ? self.DBLog : { log: function () {} };
   const LLM = self.DBLLMTextFilter;
   const clampLevel = S.clampLevel;
   const normalizeHost = S.normalizeHost;
@@ -607,12 +608,16 @@ importScripts("shared.js", "llm-text-filter.js");
             "canvases: " + Number((msg.counts && msg.counts.canvases) || 0);
 
           if (d.enabled === false || d.classifierMode !== "model") { sendResponse({ ok: false, reason: "disabled" }); return; }
-          const apiResult = await LLM.callResponsesApi(key, { model, input: prompt, max_output_tokens: 200, temperature: 0 }, {
+          const apiResult = await LLM.callResponsesApi(key, { model: model, input: prompt, max_output_tokens: 200, temperature: 0 }, {
             pacer: textPacer, timeoutMs: 8000,
             beforeRequest: async () => { const latest = await getStorage(["enabled", "classifierMode", "adaptionApiKey"]); return latest.enabled !== false && latest.classifierMode === "model" && String(latest.adaptionApiKey || "").trim() === String(key).trim(); },
           });
           const res = apiResult.response;
-          if (apiResult.requestFailed) { sendResponse({ ok: false, reason: String(apiResult.error && apiResult.error.message || "request failed") }); return; }
+          if (apiResult.requestFailed) {
+            try { DBLog.log("model_classify", host, { ok: false, reason: String(apiResult.error && apiResult.error.message || "request failed"), durationMs: Date.now() - classifyStartedAt }); } catch (e) {}
+            sendResponse({ ok: false, reason: String(apiResult.error && apiResult.error.message || "request failed") });
+            return;
+          }
           if (!res.ok) {
             try { DBLog.log("model_classify", host, { ok: false, reason: "http " + res.status, durationMs: Date.now() - classifyStartedAt }); } catch (e) {}
             sendResponse({ ok: false, reason: "http " + res.status });
