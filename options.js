@@ -58,13 +58,13 @@
       const btn = document.createElement("button");
       btn.textContent = "削除";
       btn.addEventListener("click", async () => {
-        const fresh = await getStorage(["siteOverrides", "siteOverrideExpiry", "escapeOverrides"]);
+        const fresh = await getStorage(["siteOverrides", "siteCustomSettings", "siteOverrideExpiry", "escapeOverrides"]);
         const ov = normalizeOverrides(fresh.siteOverrides);
         delete ov[k];
+        const custom = normalizeSiteCustomSettings ? normalizeSiteCustomSettings(fresh.siteCustomSettings) : (fresh.siteCustomSettings || {});
         const expiry = (fresh.siteOverrideExpiry && typeof fresh.siteOverrideExpiry === "object") ? fresh.siteOverrideExpiry : {};
-        delete expiry[k];
         const escapeOverrides = (fresh.escapeOverrides && typeof fresh.escapeOverrides === "object") ? fresh.escapeOverrides : {};
-        delete escapeOverrides[k];
+        if (!custom || !custom[k]) { delete expiry[k]; delete escapeOverrides[k]; }
         const ok = await setStorage({ siteOverrides: ov, siteOverrideExpiry: expiry, escapeOverrides: escapeOverrides });
         if (!ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
         renderOverrides();
@@ -112,13 +112,13 @@
       const btn = document.createElement("button");
       btn.textContent = "削除";
       btn.addEventListener("click", async () => {
-        const fresh = await getStorage(["siteCustomSettings", "siteOverrideExpiry", "escapeOverrides"]);
+        const fresh = await getStorage(["siteOverrides", "siteCustomSettings", "siteOverrideExpiry", "escapeOverrides"]);
         const m = normalizeSiteCustomSettings ? normalizeSiteCustomSettings(fresh.siteCustomSettings) : (fresh.siteCustomSettings || {});
         delete m[k];
+        const overrides = normalizeOverrides(fresh.siteOverrides);
         const expiry = (fresh.siteOverrideExpiry && typeof fresh.siteOverrideExpiry === "object") ? fresh.siteOverrideExpiry : {};
-        delete expiry[k];
         const escapeOverrides = (fresh.escapeOverrides && typeof fresh.escapeOverrides === "object") ? fresh.escapeOverrides : {};
-        delete escapeOverrides[k];
+        if (!overrides || !overrides[k]) { delete expiry[k]; delete escapeOverrides[k]; }
         const ok = await setStorage({ siteCustomSettings: m, siteOverrideExpiry: expiry, escapeOverrides: escapeOverrides });
         if (!ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
         renderSiteCustomSettings();
@@ -177,13 +177,29 @@
   });
 
   $("clearOverridesBtn").addEventListener("click", async () => {
-    const ok = await setStorage({ siteOverrides: {}, siteOverrideExpiry: {}, escapeOverrides: {} });
+    const fresh = await getStorage(["siteOverrides", "siteCustomSettings", "siteOverrideExpiry", "escapeOverrides"]);
+    const custom = normalizeSiteCustomSettings ? normalizeSiteCustomSettings(fresh.siteCustomSettings) : (fresh.siteCustomSettings || {});
+    const expiry = (fresh.siteOverrideExpiry && typeof fresh.siteOverrideExpiry === "object") ? fresh.siteOverrideExpiry : {};
+    const escapeOverrides = (fresh.escapeOverrides && typeof fresh.escapeOverrides === "object") ? fresh.escapeOverrides : {};
+    const ov = normalizeOverrides(fresh.siteOverrides);
+    for (const k of Object.keys(ov)) {
+      if (!custom || !custom[k]) { delete expiry[k]; delete escapeOverrides[k]; }
+    }
+    const ok = await setStorage({ siteOverrides: {}, siteOverrideExpiry: expiry, escapeOverrides: escapeOverrides });
     if (!ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
     renderOverrides();
   });
   const clearSiteCustomBtn = $("clearSiteCustomBtn");
   if (clearSiteCustomBtn) clearSiteCustomBtn.addEventListener("click", async () => {
-    const ok = await setStorage({ siteCustomSettings: {}, siteOverrideExpiry: {}, escapeOverrides: {} });
+    const fresh = await getStorage(["siteOverrides", "siteCustomSettings", "siteOverrideExpiry", "escapeOverrides"]);
+    const overrides = normalizeOverrides(fresh.siteOverrides);
+    const expiry = (fresh.siteOverrideExpiry && typeof fresh.siteOverrideExpiry === "object") ? fresh.siteOverrideExpiry : {};
+    const escapeOverrides = (fresh.escapeOverrides && typeof fresh.escapeOverrides === "object") ? fresh.escapeOverrides : {};
+    const m = normalizeSiteCustomSettings ? normalizeSiteCustomSettings(fresh.siteCustomSettings) : (fresh.siteCustomSettings || {});
+    for (const k of Object.keys(m)) {
+      if (!overrides || !overrides[k]) { delete expiry[k]; delete escapeOverrides[k]; }
+    }
+    const ok = await setStorage({ siteCustomSettings: {}, siteOverrideExpiry: expiry, escapeOverrides: escapeOverrides });
     if (!ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
     renderSiteCustomSettings();
   });

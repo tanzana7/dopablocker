@@ -128,14 +128,25 @@
     hint.textContent = "グローバル設定（レベル " + globalLevel + "）に従います。";
   }
 
+  function findEscapeHost(escapeOverrides, currentHost) {
+    let key = normalizeHost(currentHost);
+    if (!key) return null;
+    const now = Date.now();
+    while (key) {
+      const entry = escapeOverrides && escapeOverrides[key];
+      if (entry && (!entry.expiresAt || now <= entry.expiresAt)) return key;
+      if (key.indexOf(".") === -1) break;
+      key = key.slice(key.indexOf(".") + 1);
+    }
+    return null;
+  }
   function updateOverrideResidual(data, currentHost) {
     const el = $("overrideResidual");
     const btn = $("clearOverrideResidualBtn");
     if (!el || !btn) return;
     const escapeOverrides = (data && data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : {};
-    const now = Date.now();
-    const entry = escapeOverrides[currentHost];
-    const activeEscape = !!(entry && (!entry.expiresAt || now <= entry.expiresAt));
+    const found = findEscapeHost(escapeOverrides, currentHost);
+    const activeEscape = !!found;
     if (activeEscape) {
       el.style.display = "block";
       el.textContent = "このサイトはブロック脱出設定が残っています。期限後に元のレベルへ戻ります。";
@@ -296,21 +307,39 @@
       const tab = await activeTab();
       try { host = normalizeHost(new URL(tab.url).hostname); } catch (e2) {}
       if (!host) return;
-      const data = await getStorage(["siteOverrides", "siteCustomSettings", "escapeOverrides"]);
+      const data = await getStorage(["siteOverrides", "siteCustomSettings", "siteOverrideExpiry", "escapeOverrides"]);
       const overrides = normalizeOverrides(data.siteOverrides);
       delete overrides[host];
       const siteCustom = normalizeSiteCustomSettings ? normalizeSiteCustomSettings(data.siteCustomSettings) : (data.siteCustomSettings || {});
       delete siteCustom[host];
+      const expiryMap = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
       const escapeOverrides = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : {};
+      let escapeHost = null;
+      let key = host;
+      const now0 = Date.now();
+      while (key) {
+        const entry = escapeOverrides[key];
+        if (entry && (!entry.expiresAt || now0 <= entry.expiresAt)) { escapeHost = key; break; }
+        if (key.indexOf(".") === -1) break;
+        key = key.slice(key.indexOf(".") + 1);
+      }
+      if (escapeHost) {
+        delete escapeOverrides[escapeHost];
+        delete expiryMap[escapeHost];
+      }
       delete escapeOverrides[host];
-      const ok = await setStorage({ siteOverrides: overrides, siteCustomSettings: siteCustom, escapeOverrides: escapeOverrides });
+      delete expiryMap[host];
+      const ok = await setStorage({ siteOverrides: overrides, siteCustomSettings: siteCustom, siteOverrideExpiry: expiryMap, escapeOverrides: escapeOverrides });
       if (!ok) { const h = $("overrideHint"); if (h) h.textContent = "保存できませんでした。"; return; }
       $("overrideResidual").style.display = "none";
       clearResidualBtn.style.display = "none";
       const sel = $("siteOverride");
       if (sel) sel.value = "";
       const freshLevel = await getStorage(["globalLevel"]);
-      renderOverrideHint(overrides, clampLevel(freshLevel.globalLevel, 0));
+      const now = Date.now();
+      const filteredOverrides = {};
+      for (const k of Object.keys(overrides)) { if (expiryMap[k] && now > expiryMap[k]) continue; filteredOverrides[k] = overrides[k]; }
+      renderOverrideHint(filteredOverrides, clampLevel(freshLevel.globalLevel, 0));
       await applyToActiveTab();
       setTimeout(refreshDebug, 300);
     });

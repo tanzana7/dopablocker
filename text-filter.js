@@ -29,7 +29,8 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
 
   function candidateText(text) {
     const value = normalizedText(text);
-    return value.length > 500 ? value.slice(0, 500) : value;
+    const truncated = value.length > 500 ? value.slice(0, 500) : value;
+    return truncated.trimEnd();
   }
 
   function isClassifiableText(text) {
