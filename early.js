@@ -50,9 +50,42 @@
     } catch (e) {}
   }
 
+  const MODEL_CAP_TTL_MS = 10 * 60 * 1000;
+
+  // Same per-host caps content.js caches for the model classifier. Anything
+  // unreadable (session storage unavailable or empty) resolves to {}, so the
+  // stored settings stay the only input, exactly as before.
+  function readModelCaps(done) {
+    const finish = (map) => {
+      const caps = {};
+      try {
+        const all = (map && typeof map === "object") ? map : {};
+        const ts = Date.now();
+        for (const h of Object.keys(all)) {
+          if (!h) continue;
+          const v = all[h];
+          if (!v || typeof v.level !== "number" || typeof v.at !== "number") continue;
+          if (ts - v.at > MODEL_CAP_TTL_MS) continue;
+          caps[h] = clampLevel(v.level, 0);
+        }
+      } catch (e) {}
+      done(caps);
+    };
+    try {
+      if (!(chrome.storage && chrome.storage.session && typeof chrome.storage.session.get === "function")) { finish({}); return; }
+      chrome.storage.session.get(["modelCaps"], (r) => finish(r && r.modelCaps));
+    } catch (e) { finish({}); }
+  }
+
   function load() {
     try {
-      chrome.storage.local.get(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "siteCustomSettings", "disabledSites", "siteCustomModes", "mode", "customSettings"], (data) => {
+      chrome.storage.local.get(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "siteCustomSettings", "disabledSites", "siteCustomModes", "mode", "customSettings", "escapeOverrides", "classifierMode"], (data) => {
+        // The model cap only ever lowers the level, so the attribute written
+        // before page scripts run has to use it as well.
+        if (data && data.classifierMode === "model") {
+          readModelCaps((modelCaps) => apply(Object.assign({}, data, { modelCaps })));
+          return;
+        }
         apply(data);
       });
     } catch (e) {}

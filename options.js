@@ -176,6 +176,10 @@
     setTimeout(() => { $("domainStatus").textContent = ""; }, 4000);
   });
 
+  // 新形式の一時解除（maxLevel を持つエントリ）は siteOverrides / siteCustomSettings に依存しない
+  // 独立設定なので、どちらの一括削除でも旧形式のエントリだけを消して新形式は保持する。
+  const isLegacyEscapeOverride = (entry) => !!(entry && typeof entry.maxLevel !== "number");
+
   $("clearOverridesBtn").addEventListener("click", async () => {
     const fresh = await getStorage(["siteOverrides", "siteCustomSettings", "siteOverrideExpiry", "escapeOverrides"]);
     const custom = normalizeSiteCustomSettings ? normalizeSiteCustomSettings(fresh.siteCustomSettings) : (fresh.siteCustomSettings || {});
@@ -183,11 +187,13 @@
     const escapeOverrides = (fresh.escapeOverrides && typeof fresh.escapeOverrides === "object") ? fresh.escapeOverrides : {};
     const ov = normalizeOverrides(fresh.siteOverrides);
     for (const k of Object.keys(ov)) {
-      if (!custom || custom[k] === undefined) { delete expiry[k]; delete escapeOverrides[k]; }
+      if (!custom || custom[k] === undefined) { delete expiry[k]; if (isLegacyEscapeOverride(escapeOverrides[k])) delete escapeOverrides[k]; }
     }
     // Clean orphan keys that belong to neither map.
     for (const k of Object.keys(expiry)) { if (!custom || custom[k] === undefined) delete expiry[k]; }
-    for (const k of Object.keys(escapeOverrides)) { if (!custom || custom[k] === undefined) delete escapeOverrides[k]; }
+    for (const k of Object.keys(escapeOverrides)) {
+      if ((!custom || custom[k] === undefined) && isLegacyEscapeOverride(escapeOverrides[k])) delete escapeOverrides[k];
+    }
     const ok = await setStorage({ siteOverrides: {}, siteOverrideExpiry: expiry, escapeOverrides: escapeOverrides });
     if (!ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
     renderOverrides();
@@ -200,11 +206,13 @@
     const escapeOverrides = (fresh.escapeOverrides && typeof fresh.escapeOverrides === "object") ? fresh.escapeOverrides : {};
     const m = normalizeSiteCustomSettings ? normalizeSiteCustomSettings(fresh.siteCustomSettings) : (fresh.siteCustomSettings || {});
     for (const k of Object.keys(m)) {
-      if (!overrides || overrides[k] === undefined) { delete expiry[k]; delete escapeOverrides[k]; }
+      if (!overrides || overrides[k] === undefined) { delete expiry[k]; if (isLegacyEscapeOverride(escapeOverrides[k])) delete escapeOverrides[k]; }
     }
     // Clean orphan keys that belong to neither map.
     for (const k of Object.keys(expiry)) { if (!overrides || overrides[k] === undefined) delete expiry[k]; }
-    for (const k of Object.keys(escapeOverrides)) { if (!overrides || overrides[k] === undefined) delete escapeOverrides[k]; }
+    for (const k of Object.keys(escapeOverrides)) {
+      if ((!overrides || overrides[k] === undefined) && isLegacyEscapeOverride(escapeOverrides[k])) delete escapeOverrides[k];
+    }
     const ok = await setStorage({ siteCustomSettings: {}, siteOverrideExpiry: expiry, escapeOverrides: escapeOverrides });
     if (!ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
     renderSiteCustomSettings();
