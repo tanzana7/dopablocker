@@ -16,7 +16,6 @@
   const isSiteCustomMode = (m, h) => (S.isSiteCustomMode ? S.isSiteCustomMode(m, h) : false);
   const normalizeCustomSettings = (o) => (S.normalizeCustomSettings ? S.normalizeCustomSettings(o) : (o || {}));
   const normalizeSiteCustomSettings = (m) => (S.normalizeSiteCustomSettings ? S.normalizeSiteCustomSettings(m) : (m || {}));
-  const mergeCustomSettings = (g, s) => (S.mergeCustomSettings ? S.mergeCustomSettings(g, s) : (Object.assign({}, normalizeCustomSettings(g), s || {})));
   const resolveEffective = (data, host, now) => {
     if (S.resolveEffective) return S.resolveEffective(data, host, now);
     return { enabled: data && data.enabled !== false, path: "off", off: true, level: 0, baseUserLevel: 0, features: normalizeCustomSettings(null), override: null, overrideKey: null };
@@ -74,7 +73,6 @@
   let mode = "level"; // "level" | "custom"
   let customSettings = {};
   let siteCustomSettings = {};
-  let lastSettingsData = null;
   let features = { mono:false, favicon:false, animStop:false, imageFrame:false, imageRemove:false, mediaMute:false, shortsBlock:false, videoCanvasBlock:false, webglDisable:false };
   let effectivePath = "level";
   let siteCustomFeatures = null;
@@ -85,6 +83,7 @@
   let readingImagesApplied = true;
   let readingUrl = "";
   let readingAttemptKey = "";
+  let textFilterSnapshot = null;
   let lastFeatures = { mono:false, favicon:false, animStop:false, imageFrame:false, imageRemove:false, mediaMute:false, shortsBlock:false, videoCanvasBlock:false, webglDisable:false };
 
   let currentLevel = 0;
@@ -456,10 +455,11 @@
   async function diagnoseMonoResidual(reason, removed) {
     try {
       const host = hostname();
-      const data = await storageGet(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "escapeOverrides", "mode", "customSettings", "siteCustomSettings", "disabledSites", "siteCustomModes"]);
+      const data = await storageGet(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "mode", "customSettings", "siteCustomSettings", "disabledSites", "siteCustomModes", "escapeOverrides"]);
       const storageFailed = !!storageLastError;
       const rawOverrides = normalizeOverrides(data.siteOverrides);
       const expiryMap = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
+      const escapeOverrides = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : {};
       const nowTs = Date.now();
       const activeOverrides = {};
       for (const k of Object.keys(rawOverrides)) {
@@ -474,15 +474,17 @@
       const rawSiteCustom = normalizeSiteCustomSettings(data.siteCustomSettings);
       const activeSiteCustom = {};
       for (const k of Object.keys(rawSiteCustom)) {
-        const exp = expiryMap[k];
+        const esc = escapeOverrides[k];
+        const exp = (esc && typeof esc.expiresAt === "number") ? esc.expiresAt : expiryMap[k];
         if (exp && nowTs > exp) continue;
         activeSiteCustom[k] = rawSiteCustom[k];
       }
       const siteCustom = S.findSiteCustomSettingsForHost ? S.findSiteCustomSettingsForHost(activeSiteCustom, host) : (activeSiteCustom[host] || null);
       const mergedCustom = resolveEffective({
         enabled: data.enabled, globalLevel: data.globalLevel, siteOverrides: data.siteOverrides,
-        siteOverrideExpiry: data.siteOverrideExpiry, escapeOverrides: data.escapeOverrides, siteCustomSettings: data.siteCustomSettings,
+        siteOverrideExpiry: data.siteOverrideExpiry, siteCustomSettings: data.siteCustomSettings,
         disabledSites: data.disabledSites, siteCustomModes: data.siteCustomModes,
+        escapeOverrides: data.escapeOverrides,
         mode: data.mode, customSettings: data.customSettings,
       }, host, nowTs).features;
       void siteCustom;
@@ -712,12 +714,17 @@
       if (media.contains(node)) return true;
       // Walk up from the input node, not only from the media, so playback UI
       // that is a sibling of the media (e.g. YouTube player controls) counts.
+      // Only an ancestor that holds this single media counts, so a click in a
+      // feed with many videos never becomes user playback.
       let n = node;
-      for (let i = 0; n && i < 4; i++, n = n.parentElement) {
+      for (let i = 0; n && i < 8; i++, n = n.parentElement) {
         const nt = (n.tagName || "").toLowerCase();
         if (nt === "body" || nt === "html") break;
-        if (nt === "main" || nt === "section" || nt === "article") break;
-        if (n.contains && n.contains(media)) return true;
+        if (n.contains && n.contains(media)) {
+          let mediaCount = 0;
+          try { mediaCount = n.querySelectorAll("video,audio").length; } catch (e) { mediaCount = 0; }
+          return mediaCount <= 1;
+        }
       }
     } catch (e) {}
     return false;
@@ -1297,9 +1304,13 @@
       isProcessing = false;
       return;
     }
+    // The immediate flag is spent on this one pass. Later passes use the
+    // normal queue delay and the scroll deferral again.
+    const forcedNow = forceProcessNow;
+    forceProcessNow = false;
     // Do not run heavy DOM work while the user is scrolling, unless a user
     // action requested an immediate apply.
-    if (!forceProcessNow && Date.now() < scrollingUntil) {
+    if (!forcedNow && Date.now() < scrollingUntil) {
       isProcessing = false;
       processQueued = true;
       scheduleProcess();
@@ -1313,11 +1324,13 @@
       // in the MutationObserver callback. At most 30 per pass.
       let dirtyDrained = 0;
       for (const t of Array.from(dirtyPlaceholders)) {
+        if (!t || !t.isConnected || !placeholderOf.get(t)) {
+          dirtyPlaceholders.delete(t);
+          continue;
+        }
         if (dirtyDrained >= 30) break;
         dirtyPlaceholders.delete(t);
         dirtyDrained++;
-        if (!t || !t.isConnected) continue;
-        if (!placeholderOf.get(t)) continue;
         try { updatePlaceholder(t); } catch (e) {}
       }
       ensureStyle();
@@ -1326,9 +1339,8 @@
 
 
       const anyFeature = features.mono || features.favicon || features.animStop || features.imageFrame || features.imageRemove || features.mediaMute || features.shortsBlock || features.videoCanvasBlock || features.webglDisable;
-      if (!anyFeature && !enabled) {
+      if (!anyFeature && !enabled && pendingRoots.size === 0 && pendingCandidates.length === 0 && dirtyPlaceholders.size === 0) {
         isProcessing = false;
-        forceProcessNow = false;
         return;
       }
 
@@ -1345,7 +1357,10 @@
       pendingRoots.clear();
 
       // Drop roots that are already contained in another pending root, so we
-      // never scan the same subtree twice in one pass.
+      // never scan the same subtree twice in one pass. Sort shallow first so
+      // the containment check never depends on insertion order.
+      const depthOf = (el) => { let d = 0; let n = el; try { while (n && n.parentElement) { d++; n = n.parentElement; } } catch (e) {} return d; };
+      roots.sort((a, b) => depthOf(a) - depthOf(b));
       const filteredRoots = [];
       for (const r of roots) {
         if (!r || !r.isConnected) continue;
@@ -1439,18 +1454,14 @@
     } catch (e) {}
     isProcessing = false;
 
-    if (processQueued || pendingRoots.size > 0) {
+    if (processQueued || pendingRoots.size > 0 || pendingCandidates.length > 0 || dirtyPlaceholders.size > 0) {
       processQueued = false;
       scheduleProcess();
-    } else {
-      forceProcessNow = false;
     }
   }
 
   let scrollingUntil = 0;
   let forceProcessNow = false;
-  let scrollRescanTimer = null;
-  let scrollOverlayTimer = null;
 
   function scheduleProcess() {
     if (processTimer) return;
@@ -2324,18 +2335,24 @@
         if (!ok) {
           readingAttemptKey = "";
           const retryUrl = location.href;
-          setTimeout(() => {
-            try {
-              if (gen === activeApplyGen && enabled && levelDrivenPath() && appliedEffectiveLevel >= 3 && location.href === retryUrl) {
-                const k2 = location.href + "\n" + (readingImages ? "1" : "0");
-                if (readingAttemptKey !== k2 && !readingMode) {
-                  readingAttemptKey = k2;
-                  const ok2 = enterReadingMode(true);
-                  if (!ok2) readingAttemptKey = "";
+          const retryDelays = [1500, 3000, 6000];
+          const scheduleRetry = (attempt) => {
+            if (attempt >= retryDelays.length) return;
+            setTimeout(() => {
+              try {
+                if (gen !== activeApplyGen || !enabled || !levelDrivenPath() || appliedEffectiveLevel < 3 || location.href !== retryUrl || readingMode) return;
+                const k2 = retryUrl + "\n" + (readingImages ? "1" : "0");
+                if (readingAttemptKey === k2) return;
+                readingAttemptKey = k2;
+                const ok2 = enterReadingMode(true);
+                if (!ok2) {
+                  readingAttemptKey = "";
+                  scheduleRetry(attempt + 1);
                 }
-              }
-            } catch (e) {}
-          }, 1500);
+              } catch (e) {}
+            }, retryDelays[attempt]);
+          };
+          scheduleRetry(0);
         }
       }
     }
@@ -2352,9 +2369,6 @@
     }
     logEvent("apply", hostname(), { userLevel: baseUserLevel, effectiveLevel: effectiveLevel, features: Object.assign({}, features), mode: mode });
     appliedEffectiveLevel = effectiveLevel;
-    // The text filter follows the settled level: the model cap and the
-    // reading-mode switch have already been applied above.
-    try { syncTextFilter(lastSettingsData, readingMode, effectiveLevel, effectivePath); } catch (e) {}
   }
 
   let applyChain = Promise.resolve();
@@ -2362,19 +2376,24 @@
     if (!isTopFrame()) return;
     const fromUser = !!(opts && (opts.fromUser || opts.invalidateClassifier));
     const immediate = !!(opts && (opts.immediate || opts.fromUser));
-    const data = await storageGet(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "escapeOverrides", "siteCustomSettings", "disabledSites", "siteCustomModes", "classifierMode", "blockedDomains", "mode", "customSettings", "readingImages", "adaptionApiKey", "adaptionModel", "adaptionStackId", "model", "stackId", "textFilterEnabled", "textFilterPreset"]);
-    lastSettingsData = data;
+    const data = await storageGet(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "siteCustomSettings", "disabledSites", "siteCustomModes", "escapeOverrides", "classifierMode", "blockedDomains", "mode", "customSettings", "readingImages", "adaptionApiKey", "adaptionModel", "adaptionStackId", "model", "stackId", "textFilterEnabled", "textFilterPreset"]);
     // Dedupe identical consecutive applies (e.g. storage event + direct message).
     // Judge before advancing the generation counter. Include URL/title/API key so
     // SPA navigations, title changes and API key changes re-run the classifier.
-    const sig = JSON.stringify([data.enabled, data.globalLevel, data.siteOverrides, data.siteOverrideExpiry, data.escapeOverrides, data.siteCustomSettings, data.disabledSites, data.siteCustomModes, data.classifierMode, data.blockedDomains, data.mode, data.customSettings, data.readingImages, data.adaptionApiKey, data.adaptionModel, data.adaptionStackId, data.model, data.stackId, data.textFilterEnabled, data.textFilterPreset, location.href, document.title]);
+    const sig = JSON.stringify([data.enabled, data.globalLevel, data.siteOverrides, data.siteOverrideExpiry, data.siteCustomSettings, data.disabledSites, data.siteCustomModes, data.escapeOverrides, data.classifierMode, data.blockedDomains, data.mode, data.customSettings, data.readingImages, data.adaptionApiKey, data.adaptionModel, data.adaptionStackId, data.model, data.stackId, data.textFilterEnabled, data.textFilterPreset, location.href, document.title]);
     const bypassDedupe = !!(opts && (opts.fromUser || opts.immediate || opts.invalidateClassifier));
     if (!bypassDedupe && sig === lastSettingsSignature) return;
     const gen = ++activeApplyGen;
     enabled = data.enabled !== false;
     globalLevel = clampLevel(data.globalLevel, 0);
     const expiryMap = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
+    const escapeOverrides = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : {};
+    const siteExpiryFor = (k) => {
+      const e = escapeOverrides[k];
+      return (e && typeof e.expiresAt === "number") ? e.expiresAt : expiryMap[k];
+    };
     const nowTs = Date.now();
+    textFilterSnapshot = data;
     const filteredOverrides = {};
     const rawOverrides = normalizeOverrides(data.siteOverrides);
     for (const k of Object.keys(rawOverrides)) {
@@ -2390,13 +2409,20 @@
     const rawSiteCustom = normalizeSiteCustomSettings(data.siteCustomSettings);
     const filteredSiteCustom = {};
     for (const k of Object.keys(rawSiteCustom)) {
-      const exp = expiryMap[k];
+      const exp = siteExpiryFor(k);
       if (exp && nowTs > exp) continue;
       filteredSiteCustom[k] = rawSiteCustom[k];
     }
     siteCustomSettings = filteredSiteCustom;
     disabledSites = normalizeDisabledSites(data.disabledSites);
-    siteCustomModes = normalizeSiteCustomModes(data.siteCustomModes);
+    const rawSiteCustomModes = normalizeSiteCustomModes(data.siteCustomModes);
+    const filteredSiteCustomModes = {};
+    for (const k of Object.keys(rawSiteCustomModes)) {
+      const exp = siteExpiryFor(k);
+      if (exp && nowTs > exp) continue;
+      filteredSiteCustomModes[k] = rawSiteCustomModes[k];
+    }
+    siteCustomModes = filteredSiteCustomModes;
     readingImages = data.readingImages !== false;
 
     // Priority: site power switch -> site custom mode -> per-site level
@@ -2408,10 +2434,10 @@
       globalLevel: data.globalLevel,
       siteOverrides: data.siteOverrides,
       siteOverrideExpiry: data.siteOverrideExpiry,
-      escapeOverrides: data.escapeOverrides,
       siteCustomSettings: data.siteCustomSettings,
       disabledSites: data.disabledSites,
       siteCustomModes: data.siteCustomModes,
+      escapeOverrides: data.escapeOverrides,
       mode: data.mode,
       customSettings: data.customSettings,
     }, host, nowTs);
@@ -2422,6 +2448,7 @@
     const baseUserLevel = clampLevel(eff.baseUserLevel, 0);
     userLevel = baseUserLevel;
     currentBaseUserLevel = baseUserLevel;
+    try { syncTextFilter(data, readingMode, baseUserLevel, effectivePath); } catch (e) {}
 
     const wantsClassifier = levelDrivenPath() && enabled && baseUserLevel > 0 && isTopFrame();
     if (!wantsClassifier) {
@@ -2487,7 +2514,7 @@
   // reading-mode toggles recompute them from the stored snapshot.
   async function syncTextFilter(data, paused, baseUserLevel, effectivePathArg) {
     if (!window.DBTextFilter || !window.DBTextFilter.configure) return;
-    const settings = data || await storageGet(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "escapeOverrides", "siteCustomSettings", "disabledSites", "siteCustomModes", "mode", "customSettings", "textFilterEnabled", "textFilterPreset", "adaptionApiKey"]);
+    const settings = data || textFilterSnapshot || await storageGet(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "siteCustomSettings", "disabledSites", "siteCustomModes", "escapeOverrides", "mode", "customSettings", "textFilterEnabled", "textFilterPreset", "adaptionApiKey"]);
     const key = String(settings.adaptionApiKey || "").trim();
     let keyTag = 2166136261;
     for (let i = 0; i < key.length; i++) keyTag = Math.imul(keyTag ^ key.charCodeAt(i), 16777619);
@@ -2499,10 +2526,10 @@
         globalLevel: settings.globalLevel,
         siteOverrides: settings.siteOverrides,
         siteOverrideExpiry: settings.siteOverrideExpiry,
-        escapeOverrides: settings.escapeOverrides,
         siteCustomSettings: settings.siteCustomSettings || siteCustomSettings,
         disabledSites: settings.disabledSites,
         siteCustomModes: settings.siteCustomModes || siteCustomModes,
+        escapeOverrides: settings.escapeOverrides,
         mode: settings.mode || mode,
         customSettings: settings.customSettings || customSettings,
       }, hostname(), Date.now());
@@ -2662,7 +2689,7 @@
       readingContainer = container;
       document.documentElement.classList.add("db-reading-mode");
       readingMode = true;
-      syncTextFilter(lastSettingsData, true, appliedEffectiveLevel, effectivePath);
+      syncTextFilter(null, true);
       readingImagesApplied = readingImages;
       readingUrl = location.href;
       window.scrollTo(0, 0);
@@ -2713,7 +2740,7 @@
     } catch (e) {}
     document.documentElement.classList.remove("db-reading-mode");
     readingMode = false;
-    syncTextFilter(lastSettingsData, false, appliedEffectiveLevel, effectivePath);
+    syncTextFilter(null, false);
     readingUrl = "";
     logReading("end", discard ? "discard" : "restore");
     readingAttemptKey = "";
@@ -2809,7 +2836,7 @@
   try {
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== "local") return;
-      if (changes.enabled || changes.globalLevel || changes.siteOverrides || changes.siteOverrideExpiry || changes.escapeOverrides || changes.siteCustomSettings || changes.disabledSites || changes.siteCustomModes || changes.blockedDomains || changes.classifierMode || changes.mode || changes.customSettings || changes.readingImages || changes.textFilterEnabled || changes.textFilterPreset ||
+      if (changes.enabled || changes.globalLevel || changes.siteOverrides || changes.siteOverrideExpiry || changes.siteCustomSettings || changes.disabledSites || changes.siteCustomModes || changes.blockedDomains || changes.classifierMode || changes.mode || changes.customSettings || changes.readingImages || changes.textFilterEnabled || changes.textFilterPreset ||
           changes.adaptionApiKey || changes.adaptionModel || changes.adaptionStackId || changes.model || changes.stackId) {
         applySettings({ invalidateClassifier: true, fromUser: true, immediate: true });
       }

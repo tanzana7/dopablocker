@@ -197,194 +197,57 @@
     return f;
   }
 
-  // Time-limited escapes ("lower" on the blocked page). Keyed by exact host;
-  // maxLevel caps the effective level until expiresAt passes, after which the
-  // untouched per-site settings apply again.
-  function normalizeEscapeOverrides(map, now) {
-    const out = {};
-    if (!map || typeof map !== "object") return out;
-    const ts = typeof now === "number" ? now : Date.now();
-    for (const key of Object.keys(map)) {
-      const host = normalizeHost(key);
-      if (!host) continue;
-      const entry = map[key];
-      if (!entry || typeof entry !== "object") continue;
-      if (entry.expiresAt && ts > entry.expiresAt) continue;
-      out[host] = {
-        maxLevel: clampLevel(entry.maxLevel, 2),
-        expiresAt: typeof entry.expiresAt === "number" ? entry.expiresAt : null,
-      };
-    }
-    return out;
-  }
-
-  // Matches exactly this host (optional "www.", optional trailing FQDN dot,
-  // optional port) and nothing deeper, so the site blocker's allow rule cannot
-  // leak to subdomains such as "shop.example.com.evil.com".
-  function buildExactHostRegex(host) {
-    const h = normalizeHost(host);
-    return "^https?://(www\\.)?" + h.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\.?(?::\\d+)?(?:[/?#]|$)";
-  }
-
   // Single source of the effective decision for a host. Every reader
   // (content, background, early, popup, text filter) must use this so the
   // order and the missing-value handling always agree.
   // Order: extension off -> site power off -> site custom mode -> per-site
   // override -> global custom mode -> global level. Expired entries in
-  // siteOverrideExpiry are ignored for siteOverrides, siteCustomSettings and
-  // siteCustomModes. The model cap and the time-limited escape only ever lower
-  // the decision, and never apply to "off".
+  // siteOverrideExpiry are ignored for siteOverrides. The site custom layer
+  // (siteCustomModes / siteCustomSettings) uses escapeOverrides[host].expiresAt
+  // as its expiry when that entry exists; otherwise siteOverrideExpiry applies.
   function resolveEffective(data, host, now) {
     const d = data || {};
     const ts = typeof now === "number" ? now : Date.now();
     const h = normalizeHost(host);
     const expiry = (d.siteOverrideExpiry && typeof d.siteOverrideExpiry === "object") ? d.siteOverrideExpiry : {};
+    const escapes = (d.escapeOverrides && typeof d.escapeOverrides === "object") ? d.escapeOverrides : {};
     const active = (key) => !(expiry[key] && ts > expiry[key]);
+    const siteCustomActive = (key) => {
+      const esc = escapes[key];
+      const exp = (esc && typeof esc.expiresAt === "number") ? esc.expiresAt : expiry[key];
+      return !(exp && ts > exp);
+    };
     const offFeatures = normalizeCustomSettings(null);
-    const base = { enabled: d.enabled !== false, host: h, off: false, siteCustomMode: false, override: null, overrideKey: null, features: offFeatures, level: 0, baseUserLevel: 0, escaped: false };
-    let result;
-    if (d.enabled === false) {
-      result = Object.assign({}, base, { path: "off", off: true });
-    } else if (isHostDisabled(normalizeDisabledSites(d.disabledSites), h)) {
-      result = Object.assign({}, base, { path: "off", off: true });
-    } else if (isSiteCustomMode(normalizeSiteCustomModes(d.siteCustomModes), h) && active(h)) {
+    const base = { enabled: d.enabled !== false, host: h, off: false, siteCustomMode: false, override: null, overrideKey: null, features: offFeatures, level: 0, baseUserLevel: 0 };
+    if (d.enabled === false) return Object.assign({}, base, { path: "off", off: true });
+    if (isHostDisabled(normalizeDisabledSites(d.disabledSites), h)) {
+      return Object.assign({}, base, { path: "off", off: true });
+    }
+    if (isSiteCustomMode(normalizeSiteCustomModes(d.siteCustomModes), h) && siteCustomActive(h)) {
       const map = normalizeSiteCustomSettings(d.siteCustomSettings);
       const cs = normalizeCustomSettings(map[h]);
       const lvl = syntheticLevelFromFeatures(cs);
-      result = Object.assign({}, base, { path: "siteCustom", siteCustomMode: true, features: cs, level: lvl, baseUserLevel: lvl });
-    } else {
-      const rawOverrides = normalizeOverrides(d.siteOverrides);
-      const activeOverrides = {};
-      for (const k of Object.keys(rawOverrides)) {
-        if (!active(k)) continue;
-        activeOverrides[k] = rawOverrides[k];
-      }
-      const found = findOverrideForHost(activeOverrides, h);
-      if (found) {
-        const cs = levelFeatures(found.level);
-        const lvl = clampLevel(found.level, 0);
-        result = Object.assign({}, base, { path: "override", override: found, overrideKey: found.key, features: cs, level: lvl, baseUserLevel: lvl });
-      } else if (d.mode === "custom") {
-        const cs = normalizeCustomSettings(d.customSettings);
-        const lvl = syntheticLevelFromFeatures(cs);
-        result = Object.assign({}, base, { path: "custom", features: cs, level: lvl, baseUserLevel: lvl });
-      } else {
-        const lvl = clampLevel(d.globalLevel, 0);
-        result = Object.assign({}, base, { path: "level", features: levelFeatures(lvl), level: lvl, baseUserLevel: lvl });
-      }
+      return Object.assign({}, base, { path: "siteCustom", siteCustomMode: true, features: cs, level: lvl, baseUserLevel: lvl });
     }
-    result.levelDriven = result.path === "level" || result.path === "override";
-    if (result.levelDriven && d.classifierMode === "model" && d.modelCaps) {
-      const cap = findOverrideForHost(d.modelCaps, h);
-      if (cap) {
-        result.level = Math.min(result.level, cap.level);
-        result.features = levelFeatures(result.level);
-      }
+    const rawOverrides = normalizeOverrides(d.siteOverrides);
+    const activeOverrides = {};
+    for (const k of Object.keys(rawOverrides)) {
+      if (!active(k)) continue;
+      activeOverrides[k] = rawOverrides[k];
     }
-    if (result.path !== "off") {
-      const esc = h ? normalizeEscapeOverrides(d.escapeOverrides, ts)[h] : undefined;
-      if (esc) {
-        result.escaped = true;
-        const cap = clampLevel(esc.maxLevel, 2);
-        if (result.levelDriven) {
-          result.level = Math.min(result.level, cap);
-          result.baseUserLevel = Math.min(result.baseUserLevel, cap);
-          result.features = levelFeatures(result.level);
-        } else if (result.path === "siteCustom" || result.path === "custom") {
-          const f = Object.assign({}, result.features);
-          if (cap < 3) { f.imageRemove = false; f.videoCanvasBlock = false; f.webglDisable = false; }
-          if (cap < 2) { f.imageFrame = false; f.mediaMute = false; }
-          if (cap < 1) { for (const k of Object.keys(f)) f[k] = false; }
-          const nextLvl = Math.min(syntheticLevelFromFeatures(f), cap);
-          result.level = nextLvl;
-          result.baseUserLevel = nextLvl;
-          result.features = f;
-        }
-      }
+    const found = findOverrideForHost(activeOverrides, h);
+    if (found) {
+      const cs = levelFeatures(found.level);
+      const lvl = clampLevel(found.level, 0);
+      return Object.assign({}, base, { path: "override", override: found, overrideKey: found.key, features: cs, level: lvl, baseUserLevel: lvl });
     }
-    return result;
-  }
-
-  // Site blocker rules. "__sub__.host" is the subdomain view of host: when it
-  // resolves to MAX the whole subtree is redirected, and a host that only
-  // reaches MAX through its own exact setting gets a higher-priority allow rule
-  // so the parent's subtree redirect does not swallow it. A time-limited escape
-  // drops such a host below MAX, which is exactly the allow rule appearing.
-  function buildDnrRules(opts) {
-    const o = opts || {};
-    const state = o.state || {};
-    const ts = typeof o.now === "number" ? o.now : Date.now();
-    const blockedUrl = o.blockedUrl;
-    if (state.enabled === false || state.siteBlockerEnabled === false || !blockedUrl) return [];
-
-    const expiry = (state.siteOverrideExpiry && typeof state.siteOverrideExpiry === "object") ? state.siteOverrideExpiry : {};
-    const activeKey = (key) => !(expiry[key] && ts > expiry[key]);
-    const candidates = new Set();
-    const collect = (map, checkExpiry) => {
-      if (!map || typeof map !== "object") return;
-      for (const key of Object.keys(map)) {
-        const host = normalizeHost(key);
-        if (!host) continue;
-        if (checkExpiry && !activeKey(host)) continue;
-        candidates.add(host);
-      }
-    };
-    collect(state.siteOverrides, true);
-    collect(state.modelCaps, false);
-    collect(state.siteCustomSettings, true);
-    collect(state.siteCustomModes, true);
-    collect(state.disabledSites, false);
-    collect(normalizeEscapeOverrides(state.escapeOverrides, ts), false);
-
-    const levelOf = (host) => resolveEffective(state, host, ts).level;
-    const rules = [];
-    const redirected = new Set();
-    const allowed = new Set();
-
-    for (const domain of normalizeDomains(o.blockedDomains)) {
-      const targets = [domain];
-      for (const host of candidates) {
-        if (host !== domain && hostMatchesDomain(host, domain)) targets.push(host);
-      }
-      for (const host of targets) {
-        const subLvl = levelOf("__sub__." + host);
-        const selfLvl = levelOf(host);
-        if (subLvl >= 3 && !redirected.has(host)) {
-          redirected.add(host);
-          const excluded = [];
-          for (const k of candidates) {
-            if (k === host || !hostMatchesDomain(k, host)) continue;
-            // Exclude any subtree that resolves below MAX, even when the key
-            // itself is MAX: the exact-host rule below still blocks that host, so
-            // only its descendants are released.
-            if (levelOf("__sub__." + k) < 3) {
-              const d = normalizeDomain(k);
-              if (d) excluded.push(d);
-            }
-          }
-          const condition = { urlFilter: "||" + host + "^", resourceTypes: ["main_frame"] };
-          if (excluded.length) condition.excludedRequestDomains = excluded;
-          rules.push({ priority: 1, action: { type: "redirect", redirect: { url: blockedUrl } }, condition: condition });
-        }
-        if (subLvl < 3 && selfLvl >= 3 && !redirected.has(host)) {
-          redirected.add(host);
-          rules.push({
-            priority: 1,
-            action: { type: "redirect", redirect: { url: blockedUrl } },
-            condition: { regexFilter: buildExactHostRegex(host), isUrlFilterCaseSensitive: false, resourceTypes: ["main_frame"] },
-          });
-        }
-        if (subLvl >= 3 && selfLvl < 3 && !allowed.has(host)) {
-          allowed.add(host);
-          rules.push({
-            priority: 2,
-            action: { type: "allow" },
-            condition: { regexFilter: buildExactHostRegex(host), isUrlFilterCaseSensitive: false, resourceTypes: ["main_frame"] },
-          });
-        }
-      }
+    if (d.mode === "custom") {
+      const cs = normalizeCustomSettings(d.customSettings);
+      const lvl = syntheticLevelFromFeatures(cs);
+      return Object.assign({}, base, { path: "custom", features: cs, level: lvl, baseUserLevel: lvl });
     }
-    return rules.map((rule, i) => Object.assign({ id: i + 1 }, rule));
+    const lvl = clampLevel(d.globalLevel, 0);
+    return Object.assign({}, base, { path: "level", features: levelFeatures(lvl), level: lvl, baseUserLevel: lvl });
   }
 
   // Site custom settings are keyed by exact host (no parent inheritance),
@@ -526,9 +389,6 @@
     syntheticLevelFromFeatures,
     levelFeatures,
     resolveEffective,
-    normalizeEscapeOverrides,
-    buildExactHostRegex,
-    buildDnrRules,
     CUSTOM_FEATURES,
     log: logEvent,
     selectLevelChange: selectLevelChange,

@@ -126,7 +126,6 @@
       baseUserLevel: typeof eff.baseUserLevel === "number" ? eff.baseUserLevel : lvl,
       features: normalizeCustomSettings(eff.features),
       overrideKey: eff.overrideKey || null,
-      escaped: !!eff.escaped,
     };
   }
 
@@ -199,14 +198,12 @@
   function paintLevelSub(idx) {
     const el = $("levelSub");
     if (!el) return;
-    const eff = effectiveNow();
-    if (eff.path === "off") { el.textContent = (!isEnabled ? "拡張全体がオフ" : "このサイトでオフ") + "（有効レベル 0）"; return; }
-    if (eff.escaped) {
-      // The escape leaves the model cap in force, so prefer the live level.
-      const shown = typeof lastEffectiveLevel === "number" ? lastEffectiveLevel : eff.level;
-      el.textContent = "一時解除中（実効レベル " + shown + "）";
+    if (typeof idx === "number" && idx !== sliderIndex()) {
+      el.textContent = idx === CUSTOM_INDEX ? "カスタム（プレビュー）" : "プレビュー: " + (LEVEL_NAMES[idx] || LEVEL_NAMES[0]);
       return;
     }
+    const eff = effectiveNow();
+    if (eff.path === "off") { el.textContent = (!isEnabled ? "拡張全体がオフ" : "このサイトでオフ") + "（有効レベル 0）"; return; }
     if (eff.path === "siteCustom") { el.textContent = "サイトカスタム 実効レベル " + eff.level; return; }
     if (eff.path === "override") { el.textContent = "上書き: レベル " + eff.level; return; }
     if (eff.path === "custom") { el.textContent = "全体カスタム 実効レベル " + eff.level; return; }
@@ -216,7 +213,6 @@
 
   function sourceLabel() {
     const eff = effectiveNow();
-    if (eff.escaped) return "一時解除";
     if (eff.path === "siteCustom") return "サイトカスタム";
     if (eff.path === "override") return "上書き";
     if (inheritedOverride()) return "継承";
@@ -350,24 +346,29 @@
     currentLevel = clampLevel(data.globalLevel, 0);
     customSettings = normalizeCustomSettings(data.customSettings);
     const expiryMap = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
+    const escMap = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : {};
+    const siteExpiryFor = (k) => {
+      const e = escMap[k];
+      return (e && typeof e.expiresAt === "number") ? e.expiresAt : expiryMap[k];
+    };
     const nowTs = Date.now();
     siteOverrideExpiry = Object.assign({}, expiryMap);
+    escapeOverrides = Object.assign({}, escMap);
     disabledSites = normalizeDisabledSites(data.disabledSites);
     const rawModes = normalizeSiteCustomModes(data.siteCustomModes);
     siteCustomModes = {};
     for (const k of Object.keys(rawModes)) {
-      const exp = expiryMap[k];
+      const exp = siteExpiryFor(k);
       if (exp && nowTs > exp) continue;
       siteCustomModes[k] = rawModes[k];
     }
     const rawSiteCustom = normalizeSiteCustomSettings(data.siteCustomSettings);
     siteCustomSettings = {};
     for (const k of Object.keys(rawSiteCustom)) {
-      const exp = expiryMap[k];
+      const exp = siteExpiryFor(k);
       if (exp && nowTs > exp) continue;
       siteCustomSettings[k] = rawSiteCustom[k];
     }
-    escapeOverrides = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? Object.assign({}, data.escapeOverrides) : {};
 
     const reading = $("readingImages");
     if (reading) reading.checked = (data.readingImages !== false);
@@ -456,23 +457,16 @@
     hint.textContent = "グローバル設定（レベル " + globalLevel + "）に従います。";
   }
 
-  // A temporary escape carries its own expiry and leaves the per-site settings
-  // in place, so an expired entry is simply inactive.
-  function activeEscapeEntry(map, currentHost, now) {
-    const entry = (map && typeof map === "object" && currentHost) ? map[currentHost] : null;
-    if (!entry) return null;
-    if (typeof entry === "object" && typeof entry.expiresAt === "number" && now > entry.expiresAt) return null;
-    return entry;
-  }
-
   function updateOverrideResidual(data, currentHost) {
     const el = $("overrideResidual");
     const btn = $("clearOverrideResidualBtn");
     if (!el || !btn) return;
-    const map = (data && data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : escapeOverrides;
-    const entry = activeEscapeEntry(map, currentHost, Date.now());
-    if (entry) {
-      el.textContent = "このサイトは一時解除中です。期限後または解除すると元の設定に戻ります。";
+    const escapeOverrides = (data && data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : {};
+    const now = Date.now();
+    const entry = escapeOverrides[currentHost];
+    const activeEscape = !!(entry && (!entry.expiresAt || now <= entry.expiresAt));
+    if (activeEscape) {
+      el.textContent = "このサイトはブロック脱出設定が残っています。期限後に元のレベルへ戻ります。";
       el.hidden = false;
       btn.hidden = false;
     } else {
@@ -508,9 +502,10 @@
       if (stateEl) stateEl.textContent = "状態: 取得できません（リロードが必要な場合があります）";
       const cls = $("classifierInfo");
       if (cls) cls.textContent = "";
+      const lc = $("levelChangeInfo");
+      if (lc) lc.textContent = "";
       lastEffectiveLevel = null;
       paintStatus();
-      paintLevelSub(sliderIndex());
       await renderMonoDiagnosis(null);
       await refreshDnrError();
       return;
@@ -522,7 +517,6 @@
     if (cls) cls.textContent = "判定理由: " + ((info.reasons && info.reasons.join(", ")) || "-") + " " + suffix;
     if (typeof info.effectiveLevel === "number") lastEffectiveLevel = info.effectiveLevel;
     paintStatus();
-    paintLevelSub(sliderIndex());
     if (info.textFilter) renderTextFilterStatus(info.textFilter.hasApiKey, info.textFilter);
     try {
       const ldata = await getStorage(["dbLogs"]);
@@ -575,8 +569,6 @@
   // 0-3 pick a global level in level mode, 4 switches to custom mode.
   async function commitLevel(idx) {
     if (levelLocked()) { paintAll(); return; }
-    const prevIdx = sliderIndex();
-    const prevMode = currentMode;
     if (idx === CUSTOM_INDEX) {
       if (prevMode !== "custom") {
         if (!(await save({ mode: "custom" }))) { paintAll(); return; }
@@ -593,7 +585,6 @@
       renderOverrideHint(newLevel);
       paintAll();
     }
-    if (prevIdx === idx && prevMode === currentMode) return;
     await applyToActiveTab();
     setTimeout(refreshDebug, 300);
   }
@@ -609,9 +600,33 @@
     if (!host) { paintAll(); return; }
 
     const data = await getStorage(["siteOverrides", "siteCustomModes", "siteCustomSettings", "customSettings", "globalLevel", "mode", "siteOverrideExpiry", "escapeOverrides"]);
-    const storedOverrides = normalizeOverrides(data.siteOverrides);
-    const storedModes = normalizeSiteCustomModes(data.siteCustomModes);
-    const storedSiteCustom = normalizeSiteCustomSettings(data.siteCustomSettings);
+    const nowTs = Date.now();
+    const expiryMap = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
+    const escMap = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : {};
+    const siteExpiryFor = (k) => {
+      const e = escMap[k];
+      return (e && typeof e.expiresAt === "number") ? e.expiresAt : expiryMap[k];
+    };
+    const rawOverrides = normalizeOverrides(data.siteOverrides);
+    const storedOverrides = {};
+    for (const k of Object.keys(rawOverrides)) {
+      if (expiryMap[k] && nowTs > expiryMap[k]) continue;
+      storedOverrides[k] = rawOverrides[k];
+    }
+    const rawModes = normalizeSiteCustomModes(data.siteCustomModes);
+    const storedModes = {};
+    for (const k of Object.keys(rawModes)) {
+      const exp = siteExpiryFor(k);
+      if (exp && nowTs > exp) continue;
+      storedModes[k] = rawModes[k];
+    }
+    const rawSiteCustom = normalizeSiteCustomSettings(data.siteCustomSettings);
+    const storedSiteCustom = {};
+    for (const k of Object.keys(rawSiteCustom)) {
+      const exp = siteExpiryFor(k);
+      if (exp && nowTs > exp) continue;
+      storedSiteCustom[k] = rawSiteCustom[k];
+    }
     const before = overrideIndex();
 
     overrides = Object.assign({}, storedOverrides);
@@ -663,7 +678,6 @@
     syncCustomPanel();
     syncDisabled();
     paintAll();
-    updateOverrideResidual({ escapeOverrides: nextEscape }, host);
     await applyToActiveTab();
     if (before !== idx) setTimeout(refreshDebug, 300);
   }
@@ -681,12 +695,11 @@
     const map = Object.assign({}, normalizeDisabledSites(data.disabledSites));
     const patch = { disabledSites: map };
     let nextExpiry = siteOverrideExpiry;
-    let nextEscape = escapeOverrides;
     if (on) {
       delete map[host];
       nextExpiry = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? Object.assign({}, data.siteOverrideExpiry) : {};
       delete nextExpiry[host];
-      nextEscape = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? Object.assign({}, data.escapeOverrides) : {};
+      const nextEscape = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? Object.assign({}, data.escapeOverrides) : {};
       delete nextEscape[host];
       patch.siteOverrideExpiry = nextExpiry;
       patch.escapeOverrides = nextEscape;
@@ -702,8 +715,6 @@
     }
     disabledSites = map;
     siteOverrideExpiry = nextExpiry;
-    escapeOverrides = nextEscape;
-    updateOverrideResidual({ escapeOverrides: nextEscape }, host);
     await applyToActiveTab();
     setTimeout(refreshDebug, 300);
   }
@@ -789,49 +800,33 @@
       const tab = await activeTab();
       try { host = normalizeHost(new URL(tab.url).hostname); } catch (e2) {}
       if (!host) return;
-      const data = await getStorage(["escapeOverrides", "siteOverrideExpiry", "siteCustomModes", "siteCustomSettings", "siteOverrides"]);
+      const data = await getStorage(["siteCustomSettings", "siteCustomModes", "escapeOverrides", "siteOverrideExpiry", "mode"]);
+      const siteCustom = normalizeSiteCustomSettings(data.siteCustomSettings);
+      delete siteCustom[host];
+      const modes = normalizeSiteCustomModes(data.siteCustomModes);
+      delete modes[host];
       const nextEscape = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? Object.assign({}, data.escapeOverrides) : {};
-      const entry = nextEscape[host];
-      const isLegacy = !!(entry && typeof entry.maxLevel !== "number");
       delete nextEscape[host];
-      const patch = { escapeOverrides: nextEscape };
-      let nextExpiry = siteOverrideExpiry;
-      let nextModes = siteCustomModes;
-      let nextSiteCustom = siteCustomSettings;
-      let nextOverrides = overrides;
-      if (isLegacy) {
-        // Before Prompt 51 the escape was mirrored into the per-site settings,
-        // so dropping only the escape would leave this host muted for good.
-        nextExpiry = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? Object.assign({}, data.siteOverrideExpiry) : {};
-        nextModes = normalizeSiteCustomModes(data.siteCustomModes);
-        nextSiteCustom = normalizeSiteCustomSettings(data.siteCustomSettings);
-        nextOverrides = normalizeOverrides(data.siteOverrides);
-        delete nextExpiry[host];
-        delete nextModes[host];
-        delete nextSiteCustom[host];
-        delete nextOverrides[host];
-        patch.siteOverrideExpiry = nextExpiry;
-        patch.siteCustomModes = nextModes;
-        patch.siteCustomSettings = nextSiteCustom;
-        patch.siteOverrides = nextOverrides;
-      }
-      if (!(await save(patch))) return;
+      const expiry = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? Object.assign({}, data.siteOverrideExpiry) : {};
+      delete expiry[host];
+      const ok = await save({ siteCustomSettings: siteCustom, siteCustomModes: modes, escapeOverrides: nextEscape, siteOverrideExpiry: expiry });
+      if (!ok) return;
       escapeOverrides = nextEscape;
-      if (isLegacy) {
-        siteOverrideExpiry = nextExpiry;
-        siteCustomModes = nextModes;
-        siteCustomSettings = nextSiteCustom;
-        overrides = nextOverrides;
-        siteCustomMode = isSiteCustomMode(siteCustomModes, host);
-        syncSiteCustomPanel();
-        syncCustomPanel();
-        syncDisabled();
-      }
-      updateOverrideResidual({ escapeOverrides: nextEscape }, host);
+      siteOverrideExpiry = expiry;
+      siteCustomSettings = siteCustom;
+      siteCustomModes = modes;
+      siteCustomMode = false;
+      currentMode = data.mode === "custom" ? "custom" : "level";
+      const residual = $("overrideResidual");
+      if (residual) residual.hidden = true;
+      clearResidualBtn.hidden = true;
       renderOverrideHint(currentLevel);
+      syncSiteCustomPanel();
+      syncCustomPanel();
+      syncDisabled();
       paintAll();
       await applyToActiveTab();
-      await refreshDebug();
+      setTimeout(refreshDebug, 300);
     });
   }
 
@@ -857,11 +852,27 @@
       const cs = {};
       document.querySelectorAll("[data-site-feat]").forEach((el) => { cs[el.getAttribute("data-site-feat")] = el.checked; });
       const normalized = normalizeCustomSettings(cs);
-      const data = await getStorage(["siteCustomSettings"]);
-      const next = normalizeSiteCustomSettings(data.siteCustomSettings);
+      const data = await getStorage(["siteCustomSettings", "siteOverrideExpiry", "escapeOverrides"]);
+      const nowTs = Date.now();
+      const expiryMap = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
+      const escMap = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : {};
+      const raw = normalizeSiteCustomSettings(data.siteCustomSettings);
+      const next = {};
+      for (const k of Object.keys(raw)) {
+        const e = escMap[k];
+        const exp = (e && typeof e.expiresAt === "number") ? e.expiresAt : expiryMap[k];
+        if (exp && nowTs > exp) continue;
+        next[k] = raw[k];
+      }
       next[host] = normalized;
-      if (!(await save({ siteCustomSettings: next }))) { paintSiteFeats(); return; }
+      const nextExpiry = Object.assign({}, expiryMap);
+      delete nextExpiry[host];
+      const nextEscape = Object.assign({}, escMap);
+      delete nextEscape[host];
+      if (!(await save({ siteCustomSettings: next, siteOverrideExpiry: nextExpiry, escapeOverrides: nextEscape }))) { paintSiteFeats(); return; }
       siteCustomSettings = next;
+      siteOverrideExpiry = nextExpiry;
+      escapeOverrides = nextEscape;
       paintAll();
       await applyToActiveTab();
       setTimeout(refreshDebug, 300);

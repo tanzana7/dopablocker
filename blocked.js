@@ -6,6 +6,9 @@
 
   const S = self.DBShared || {};
   const normalizeHost = (h) => (S.normalizeHost ? S.normalizeHost(h) : String(h || "").toLowerCase());
+  const normalizeOverrides = (m) => (S.normalizeOverrides ? S.normalizeOverrides(m) : (m || {}));
+  const normalizeCustomSettings = (o) => (S.normalizeCustomSettings ? S.normalizeCustomSettings(o) : (o || {}));
+  const normalizeSiteCustomSettings = (m) => (S.normalizeSiteCustomSettings ? S.normalizeSiteCustomSettings(m) : (m || {}));
 
   // Ignore any ?url= parameter: it could be attacker-supplied. Always ask
   // the background for the stored original URL.
@@ -58,10 +61,9 @@
   } catch (e) {}
 
   // Escape the blocked page for this site only, regardless of the cause.
-  // Only a time-limited cap is written: siteOverrides, siteCustomModes,
-  // siteCustomSettings and siteOverrideExpiry stay untouched, so a site custom
-  // MAX or a per-site override MAX is restored when the escape expires or the
-  // user clears it from the popup.
+  // Always write the top layer: site custom mode on with the current effective
+  // feature set minus the MAX-only features. siteOverrides is never touched.
+  // Expiry ends the escape and the original decision comes back.
   document.getElementById("lower").addEventListener("click", function () {
     const host = hostOf(orig);
     // If orig is not known yet, try to derive from the page's referrer? No:
@@ -70,14 +72,27 @@
       el.textContent = "元のURLが分からないため、このサイトだけの設定を変更できません。ブラウザの戻るボタンで戻ってください。";
       return;
     }
-    chrome.storage.local.get(["escapeOverrides"], function (data) {
+    chrome.storage.local.get(["enabled", "globalLevel", "siteOverrides", "mode", "customSettings", "siteCustomSettings", "disabledSites", "siteCustomModes", "escapeOverrides"], function (data) {
       if (chrome.runtime.lastError) {
         el.textContent = "保存できませんでした: " + (chrome.runtime.lastError.message || chrome.runtime.lastError);
         return;
       }
+      const now = Date.now();
+      const expiresAt = now + 24 * 60 * 60 * 1000;
+      const eff = S.resolveEffective ? S.resolveEffective(data || {}, host, now) : { features: normalizeCustomSettings(null) };
+      const baseFeatures = (eff && eff.features) ? eff.features : normalizeCustomSettings(null);
+      const nextFeatures = {};
+      for (const f of (S.CUSTOM_FEATURES || Object.keys(baseFeatures))) nextFeatures[f] = !!baseFeatures[f];
+      nextFeatures.imageRemove = false;
+      nextFeatures.videoCanvasBlock = false;
+      nextFeatures.webglDisable = false;
+      const siteCustom = normalizeSiteCustomSettings(data && data.siteCustomSettings);
+      siteCustom[host] = nextFeatures;
+      const modes = (data && data.siteCustomModes && typeof data.siteCustomModes === "object") ? Object.assign({}, data.siteCustomModes) : {};
+      modes[host] = true;
       const escapeOverrides = (data && data.escapeOverrides && typeof data.escapeOverrides === "object") ? Object.assign({}, data.escapeOverrides) : {};
-      escapeOverrides[host] = { maxLevel: 2, expiresAt: Date.now() + 24 * 60 * 60 * 1000 };
-      chrome.storage.local.set({ escapeOverrides: escapeOverrides }, function () {
+      escapeOverrides[host] = { expiresAt: expiresAt };
+      chrome.storage.local.set({ siteCustomModes: modes, siteCustomSettings: siteCustom, escapeOverrides: escapeOverrides }, function () {
         if (chrome.runtime.lastError) {
           el.textContent = "保存できませんでした: " + (chrome.runtime.lastError.message || chrome.runtime.lastError);
           return;

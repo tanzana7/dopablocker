@@ -11,10 +11,10 @@ importScripts("shared.js", "llm-text-filter.js");
   const normalizeHost = S.normalizeHost;
   const normalizeDomains = S.normalizeDomains;
   const splitDomains = S.splitDomains;
+  const normalizeOverrides = S.normalizeOverrides;
   const levelForHost = S.levelForHost;
   const hostMatchesDomain = S.hostMatchesDomain;
   const normalizeCustomSettings = S.normalizeCustomSettings || ((o) => (o || {}));
-  const mergeCustomSettings = S.mergeCustomSettings || ((g, s) => Object.assign({}, normalizeCustomSettings(g), s || {}));
   const normalizeSiteCustomSettings = S.normalizeSiteCustomSettings || ((m) => (m || {}));
   const findSiteCustomSettingsForHost = S.findSiteCustomSettingsForHost || ((m, h) => {
     const k = normalizeHost(h);
@@ -30,6 +30,11 @@ importScripts("shared.js", "llm-text-filter.js");
   const isSiteCustomMode = S.isSiteCustomMode || ((m, h) => {
     const k = normalizeHost(h);
     return !!(k && m && m[k] === true);
+  });
+  const findOverrideForHost = S.findOverrideForHost || ((o, h) => {
+    const k = normalizeHost(h);
+    if (o && typeof o[k] === "number") return { key: k, level: clampLevel(o[k], 0) };
+    return null;
   });
   const syntheticLevelFromFeatures = S.syntheticLevelFromFeatures || ((o) => {
     const cs = normalizeCustomSettings(o);
@@ -51,13 +56,12 @@ importScripts("shared.js", "llm-text-filter.js");
     siteBlockerEnabled: true,
     disabledSites: {},
     siteCustomModes: {},
-    escapeOverrides: {},
     textFilterEnabled: false,
     textFilterPreset: LLM.DEFAULT_PRESET,
   };
 
-  const RULE_KEYS = ["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "escapeOverrides", "siteCustomSettings", "disabledSites", "siteCustomModes", "blockedDomains", "siteBlockerEnabled", "mode", "customSettings", "classifierMode"];
-  const SETTINGS_KEYS = ["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "escapeOverrides", "siteCustomSettings", "disabledSites", "siteCustomModes", "blockedDomains", "siteBlockerEnabled", "mode", "customSettings", "classifierMode"];
+  const RULE_KEYS = ["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "siteCustomSettings", "disabledSites", "siteCustomModes", "escapeOverrides", "blockedDomains", "siteBlockerEnabled", "mode", "customSettings", "classifierMode"];
+  const SETTINGS_KEYS = ["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "siteCustomSettings", "disabledSites", "siteCustomModes", "escapeOverrides", "blockedDomains", "siteBlockerEnabled", "mode", "customSettings", "classifierMode"];
 
   // Model results are cached per host by content.js (modelCap_<host>). The
   // model only lowers the effective level, so the blocker must use the same cap.
@@ -96,10 +100,17 @@ importScripts("shared.js", "llm-text-filter.js");
 
   const resolveEffective = S.resolveEffective;
 
-  // Effective level that matches content.js. escapeOverrides and modelCaps are
-  // both resolved inside shared.js, so this only forwards the snapshot.
+  // Effective level that matches content.js. Everything defers to
+  // shared.js resolveEffective; the model cap only lowers level-driven paths.
   function effectiveLevelForHost(data, host, caps) {
-    return resolveEffective(Object.assign({}, data || {}, { modelCaps: caps || {} }), host, Date.now()).level;
+    const d = data || {};
+    const eff = resolveEffective(d, host, Date.now());
+    let level = eff.level;
+    if ((eff.path === "level" || eff.path === "override") && d.classifierMode === "model" && caps) {
+      const cap = findOverrideForHost(caps, host);
+      if (cap) level = Math.min(level, cap.level);
+    }
+    return level;
   }
 
   // Effective level for a host, computed from a storage snapshot. Used to
@@ -155,7 +166,21 @@ importScripts("shared.js", "llm-text-filter.js");
 
   async function rebuildRules() {
     const data = await getStorage(SETTINGS_KEYS);
-    const caps = data.classifierMode === "model" ? await readModelCaps() : null;
+    const settings = settingsOf(data);
+    const enabled = settings.enabled;
+    const blockerOn = data.siteBlockerEnabled !== false;
+    const expiryMap = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
+    const escapeOverrides = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : {};
+    const now = Date.now();
+    const activeKeys = (map) => Object.keys(map || {}).filter((k) => !(expiryMap[k] && now > expiryMap[k]));
+    const siteCustomActiveKeys = (map) => Object.keys(map || {}).filter((k) => {
+      const esc = escapeOverrides[k];
+      const exp = (esc && typeof esc.expiresAt === "number") ? esc.expiresAt : expiryMap[k];
+      return !(exp && now > exp);
+    });
+    const blockedDomains = normalizeDomains(data.blockedDomains || []);
+    const caps = settings.classifierMode === "model" ? await readModelCaps() : null;
+    const effLevel = (host) => effectiveLevelForHost(data, host, caps);
 
     let existing = [];
     try {
@@ -163,15 +188,55 @@ importScripts("shared.js", "llm-text-filter.js");
     } catch (e) {}
     const removeIds = existing.map((r) => r.id);
 
-    // shared.js owns rule construction. It keeps every matched per-host escape
-    // (disabledSites / escapeOverrides / siteCustomModes) on an exact-host allow
-    // rule, so the subdomains of that host stay blocked.
-    const addRules = S.buildDnrRules({
-      state: Object.assign({}, data, { modelCaps: caps || {} }),
-      blockedDomains: normalizeDomains(data.blockedDomains || []),
-      blockedUrl: chrome.runtime.getURL("blocked.html"),
-      now: Date.now(),
-    });
+    const candidateKeys = Array.from(new Set([
+      ...activeKeys(normalizeOverrides(data.siteOverrides)),
+      ...siteCustomActiveKeys(normalizeSiteCustomSettings(data.siteCustomSettings)),
+      ...Object.keys(settings.disabledSites || {}),
+      ...siteCustomActiveKeys(normalizeSiteCustomModes(data.siteCustomModes)),
+      ...(caps ? Object.keys(caps) : []),
+    ]));
+    const addRules = [];
+    const seenTargets = new Set();
+    if (enabled && blockerOn) {
+      let id = 1;
+      for (const domain of blockedDomains) {
+        // A blocked domain is blocked when its own effective level is MAX.
+        // An override on a subdomain can also raise it to MAX (raise only).
+        const targets = [];
+        if (effLevel(domain) >= 3) {
+          targets.push(domain);
+        } else {
+          for (const key of candidateKeys) {
+            if (key === domain) continue;
+            if (!hostMatchesDomain(key, domain)) continue;
+            if (effLevel(key) >= 3) targets.push(key);
+          }
+        }
+        for (const target of targets) {
+          if (seenTargets.has(target)) continue;
+          seenTargets.add(target);
+          // A subdomain with a lower effective level must escape the rule,
+          // or the user is sent back to blocked.html in a loop.
+          const excluded = candidateKeys.filter((key) =>
+            key !== target && hostMatchesDomain(key, target) && effLevel(key) < 3
+          );
+          const condition = {
+            urlFilter: "||" + target + "^",
+            resourceTypes: ["main_frame"],
+          };
+          if (excluded.length) condition.excludedRequestDomains = excluded;
+          addRules.push({
+            id: id++,
+            priority: 1,
+            action: {
+              type: "redirect",
+              redirect: { url: chrome.runtime.getURL("blocked.html") },
+            },
+            condition: condition,
+          });
+        }
+      }
+    }
 
     try {
       await chrome.declarativeNetRequest.updateDynamicRules({
@@ -305,63 +370,22 @@ importScripts("shared.js", "llm-text-filter.js");
   }
   enableSessionAccess();
 
-  function escapeExpiryAt(entry) {
-    return (entry && typeof entry === "object" && typeof entry.expiresAt === "number") ? entry.expiresAt : null;
-  }
-  // A temporary escape shadows the per-site settings, which stay in storage.
-  // Dropping the expired entry is all that is needed to restore them.
-  // Legacy escapes (no maxLevel, written before Prompt 51) were also mirrored
-  // into siteOverrides, so that leftover copy has to go with them or the host
-  // would stay muted after the escape expires.
-  function pruneExpiredEscapes() {
-    return new Promise((resolve) => {
-      try {
-        chrome.storage.local.get(["escapeOverrides", "siteOverrideExpiry", "siteOverrides"], (data) => {
-          const map = (data && data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : null;
-          if (!map) { resolve(); return; }
-          const expiry = (data && data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
-          const overrides = (data && data.siteOverrides && typeof data.siteOverrides === "object") ? data.siteOverrides : {};
-          const now = Date.now();
-          const next = {};
-          const legacyHosts = [];
-          let dropped = false;
-          for (const k of Object.keys(map)) {
-            const at = escapeExpiryAt(map[k]);
-            if (at !== null && at <= now) {
-              dropped = true;
-              if (map[k] && typeof map[k].maxLevel !== "number") legacyHosts.push(k);
-              continue;
-            }
-            next[k] = map[k];
-          }
-          if (!dropped) { resolve(); return; }
-          const patch = { escapeOverrides: next };
-          let legacy = false;
-          for (const k of legacyHosts) {
-            // Oldest form: the muted override carried no expiry of its own.
-            if (expiry[k] || overrides[k] !== 2) continue;
-            delete overrides[k];
-            legacy = true;
-          }
-          if (legacy) patch.siteOverrides = overrides;
-          try { chrome.storage.local.set(patch, () => resolve()); } catch (e) { resolve(); }
-        });
-      } catch (e) { resolve(); }
-    });
-  }
-
-  // Wake on the earliest per-site override expiry or escape expiry, whichever
-  // comes first, so a temporary escape ends without waiting for a page reload.
   function scheduleExpiryAlarm() {
     try {
       chrome.storage.local.get(["siteOverrideExpiry", "escapeOverrides"], (data) => {
+        const expiry = (data && data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
+        const escapes = (data && data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : {};
         const now = Date.now();
         let next = Infinity;
-        const consider = (t) => { if (typeof t === "number" && t > now && t < next) next = t; };
-        const expiry = (data && data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
-        for (const k of Object.keys(expiry)) consider(expiry[k]);
-        const escapes = (data && data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : {};
-        for (const k of Object.keys(escapes)) consider(escapeExpiryAt(escapes[k]));
+        for (const k of Object.keys(expiry)) {
+          const t = expiry[k];
+          if (typeof t === "number" && t > now && t < next) next = t;
+        }
+        for (const k of Object.keys(escapes)) {
+          const e = escapes[k];
+          const t = e && typeof e.expiresAt === "number" ? e.expiresAt : null;
+          if (t !== null && t > now && t < next) next = t;
+        }
         try {
           if (next !== Infinity) chrome.alarms.create("db-expiry", { when: next });
           else chrome.alarms.clear("db-expiry", () => { void chrome.runtime.lastError; });
@@ -369,12 +393,7 @@ importScripts("shared.js", "llm-text-filter.js");
       });
     } catch (e) {}
   }
-  try {
-    chrome.alarms.onAlarm.addListener((alarm) => {
-      if (!alarm || alarm.name !== "db-expiry") return;
-      pruneExpiredEscapes().then(() => { queueRebuild(); queueBlockerTabs(); scheduleExpiryAlarm(); });
-    });
-  } catch (e) {}
+  try { chrome.alarms.onAlarm.addListener((alarm) => { if (alarm && alarm.name === "db-expiry") { queueRebuild(); queueBlockerTabs(); scheduleExpiryAlarm(); } }); } catch (e) {}
 
   chrome.runtime.onInstalled.addListener(() => {
     enableSessionAccess();
