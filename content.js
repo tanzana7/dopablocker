@@ -799,6 +799,7 @@
   // Entries expire: SPAs reuse the same node and swap the title text.
   const CARD_CACHE_TTL_MS = 5000;
   const cardCache = new WeakMap();
+  const placeholderLabelCache = new WeakMap();
 
   function cardInfo(node) {
     const info = { images: 0, label: "", at: Date.now() };
@@ -1011,7 +1012,11 @@
       const w = el.getAttribute("width") || "";
       const h = el.getAttribute("height") || "";
       let heading = "";
-      try { heading = labelFromAncestors(el) || ""; } catch (e) {}
+      try {
+        const cached = placeholderLabelCache.get(el);
+        if (cached && Date.now() - cached.at < CARD_CACHE_TTL_MS) heading = cached.label;
+        else { heading = labelFromAncestors(el) || ""; placeholderLabelCache.set(el, { label: heading, at: Date.now() }); }
+      } catch (e) {}
       return (el.getAttribute("src") || "") + "\n" + (el.getAttribute("alt") || "") + "\n" + (el.getAttribute("aria-label") || "") + "\n" + w + "x" + h + "\n" + heading;
     } catch (e) { return ""; }
   }
@@ -1201,6 +1206,7 @@
       scheduleProcess();
       return;
     }
+    lastProcessTime = Date.now();
     try {
       restoreDisconnected();
       prunePlaceholders();
@@ -1228,11 +1234,24 @@
       const roots = Array.from(pendingRoots);
       pendingRoots.clear();
 
+      // Drop roots that are already contained in another pending root, so we
+      // never scan the same subtree twice in one pass.
+      const filteredRoots = [];
+      for (const r of roots) {
+        if (!r || !r.isConnected) continue;
+        let contained = false;
+        for (const other of roots) {
+          if (other === r || !other || !other.isConnected) continue;
+          try { if (typeof other.contains === "function" && other.contains(r)) { contained = true; break; } } catch (e) {}
+        }
+        if (!contained) filteredRoots.push(r);
+      }
+
       // The same image can sit under several pending roots. Dedupe so one pass
       // cannot loop on the same elements forever.
       const all = [];
       const seen = new Set();
-      for (const root of roots) {
+      for (const root of (filteredRoots.length ? filteredRoots : roots)) {
         if (!root || !root.isConnected) continue;
         for (const el of collectCandidates(root)) {
           if (seen.has(el) || doneLevel(el) >= currentLevel) continue;
@@ -1344,8 +1363,12 @@
         if (m.type === "attributes") {
           const t = m.target;
           if (t && t.nodeType === 1 && !isInternal(t)) {
+            const hasPh = !!placeholderOf.get(t);
+            // Only re-scan for elements that actually need Level 2 work.
+            const needsScan = hasPh || (typeof t.matches === "function" && (function () { try { return t.matches(selectorFor()); } catch (e) { return false; } })());
+            if (!needsScan) continue;
             // Keep placeholder label/size in sync with src/alt/aria changes.
-            if (placeholderOf.get(t)) {
+            if (hasPh && !(forceProcessNow === false && Date.now() < scrollingUntil)) {
               try { updatePlaceholder(t); } catch (e) {}
             }
             pendingRoots.add(t.parentNode || t);
@@ -1566,13 +1589,11 @@
     };
   }
 
-  // Available in the extension's isolated console context.
-  try { window.__dopamineDebug = getDebugInfo; } catch (e) {}
 
   // Undo only the effects of features that were on before and are off now.
   // Used on a feature change so an added feature does not tear down the page.
   function restoreFeatures(oldF, newF) {
-    const o = oldF || {};
+      const o = oldF || {};
     const n = newF || {};
     try {
       if (o.mono && !n.mono) {
@@ -1581,7 +1602,7 @@
         monoReAdds = 0;
         lastMonoReAddAt = 0;
       }
-      if (o.favicon && !n.favicon && (faviconOriginals.size > 0 || (insertedFaviconLink && insertedFaviconLink.isConnected))) {
+      if (o.favicon && !n.favicon && (faviconOriginals.size > 0 || (insertedFaviconLink && insertedFaviconLink.isConnected) || (Array.isArray(pendingFaviconRestoreDescriptors) && pendingFaviconRestoreDescriptors.length > 0))) {
         // Collect original hrefs from saved entries.
         const collected = [];
         // Prioritise connected links' originals.
@@ -1843,7 +1864,7 @@
         if (ov) ov.remove();
         // Only restore favicons that we actually blanked; otherwise leave the
         // page's own icon links untouched.
-        if (faviconOriginals.size > 0 || (insertedFaviconLink && insertedFaviconLink.isConnected)) {
+        if (faviconOriginals.size > 0 || (insertedFaviconLink && insertedFaviconLink.isConnected) || (Array.isArray(pendingFaviconRestoreDescriptors) && pendingFaviconRestoreDescriptors.length > 0)) {
         const collected2 = [];
         const connected2 = [];
         try {
@@ -2032,7 +2053,7 @@
       if (!!lastFeatures[k] !== !!features[k]) { featureChanged = true; }
       if (!!lastFeatures[k] && !features[k]) { removedAny = true; }
     }
-    if (removedAny) {
+      if (removedAny) {
       restoreFeatures(oldFeatures, features);
     }
     if (featureChanged) {
