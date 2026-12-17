@@ -64,7 +64,7 @@
       el.textContent = "元のURLが分からないため、このサイトだけの設定を変更できません。ブラウザの戻るボタンで戻ってください。";
       return;
     }
-    chrome.storage.local.get(["siteOverrides", "mode", "customSettings", "siteCustomSettings", "escapeOverrides"], function (data) {
+    chrome.storage.local.get(["siteOverrides", "mode", "customSettings", "siteCustomSettings", "escapeOverrides", "siteOverrideExpiry"], function (data) {
       if (chrome.runtime.lastError) {
         el.textContent = "保存できませんでした: " + (chrome.runtime.lastError.message || chrome.runtime.lastError);
         return;
@@ -73,6 +73,8 @@
       const expiresAt = Date.now() + 24 * 60 * 60 * 1000;
       const escapeOverrides = (data && data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : {};
       escapeOverrides[host] = { expiresAt: expiresAt };
+      const expiryMap = (data && data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
+      expiryMap[host] = expiresAt;
       if (mode === "custom") {
         // Custom mode has no per-site level override: disable only the MAX-level
         // features for this host, so other sites keep their settings.
@@ -82,7 +84,7 @@
         override.videoCanvasBlock = false;
         override.webglDisable = false;
         siteCustom[host] = override;
-        chrome.storage.local.set({ siteCustomSettings: siteCustom, escapeOverrides: escapeOverrides }, function () {
+        chrome.storage.local.set({ siteCustomSettings: siteCustom, escapeOverrides: escapeOverrides, siteOverrideExpiry: expiryMap }, function () {
           if (chrome.runtime.lastError) {
             el.textContent = "保存できませんでした: " + (chrome.runtime.lastError.message || chrome.runtime.lastError);
             return;
@@ -93,7 +95,7 @@
       }
       const overrides = normalizeOverrides(data && data.siteOverrides);
       overrides[host] = 2;
-      chrome.storage.local.set({ siteOverrides: overrides, escapeOverrides: escapeOverrides }, function () {
+      chrome.storage.local.set({ siteOverrides: overrides, escapeOverrides: escapeOverrides, siteOverrideExpiry: expiryMap }, function () {
         if (chrome.runtime.lastError) {
           el.textContent = "保存できませんでした: " + (chrome.runtime.lastError.message || chrome.runtime.lastError);
           return;

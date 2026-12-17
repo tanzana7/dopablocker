@@ -2,7 +2,7 @@
   "use strict";
 
   const CANDIDATES = "h1,h2,h3,h4,h5,h6,[role='heading'],a,figcaption,[data-testid='tweetText']";
-  const CARD = "article,[role='article'],li,ytd-rich-item-renderer,ytd-video-renderer,ytd-compact-video-renderer,ytd-grid-video-renderer,[data-testid='tweet'],[data-testid='cellInnerDiv']";
+const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='cellInnerDiv']";
   const FORBIDDEN = "script,style,noscript,svg,template,iframe,head,input,textarea,select,[contenteditable],nav,footer,[role='navigation'],[role='menubar'],[role='toolbar'],button";
   // Keep in step with llm-text-filter.js DEFAULT_PRESET; this file loads without it.
   const DEFAULT_PRESET = "v14_fast";
@@ -51,6 +51,7 @@
     }
     const header = el.closest && el.closest("header");
     if (header && !(el.closest && el.closest("article"))) return true;
+    if (el.tagName === "H1" && /youtube.com/i.test(currentUrl || "") && /watch/i.test(currentUrl || "")) return true;
     return false;
   }
 

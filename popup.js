@@ -60,7 +60,7 @@
     document.querySelectorAll("[data-feat]").forEach((cb) => { cb.checked = !!cs[cb.getAttribute("data-feat")]; });
     $("readingImages").checked = (data.readingImages !== false);
     $("siteBlocker").checked = (data.siteBlockerEnabled !== false);
-    $("textFilterEnabled").checked = data.textFilterEnabled !== false;
+    $("textFilterEnabled").checked = data.textFilterEnabled === true;
     renderTextFilterStatus(data.adaptionApiKey, null);
 
     const tab = await activeTab();
@@ -173,6 +173,7 @@
       $("siteState").textContent = "状態: 取得できません（リロードが必要な場合があります）";
       $("classifierInfo").textContent = "";
       await renderMonoDiagnosis(null);
+      await refreshDnrError();
       return;
     }
     const suffix = currentMode === "custom" ? "（カスタムモード）" : (currentClassifierMode === "model" ? "（モデル推奨を上限として適用）" : "（分類器は表示のみ）");
@@ -255,6 +256,9 @@
     const tab = await activeTab();
     try { host = normalizeHost(new URL(tab.url).hostname); } catch (e2) {}
     if (!host) return;
+    if (currentMode !== "level") return;
+    const __u = String(tab && tab.url ? tab.url : "");
+    if (!(__u.startsWith("http://") || __u.startsWith("https://"))) return;
     const data = await getStorage(["siteOverrides", "globalLevel"]);
     const overrides = normalizeOverrides(data.siteOverrides);
     const previousValue = (typeof ov === "number") ? String(ov) : "";

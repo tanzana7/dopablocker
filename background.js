@@ -40,7 +40,7 @@ importScripts("shared.js", "llm-text-filter.js");
     customSettings: {},
     readingImages: true,
     siteBlockerEnabled: true,
-    textFilterEnabled: true,
+    textFilterEnabled: false,
     textFilterPreset: LLM.DEFAULT_PRESET,
   };
 
@@ -56,29 +56,13 @@ importScripts("shared.js", "llm-text-filter.js");
     });
   }
   async function readModelCaps() {
-    const all = await new Promise((resolve) => {
-      try {
-        chrome.storage.session.get(null, (r) => {
-          if (chrome.runtime.lastError) {
-            try { DBLog.log("error", "", { where: "session.get", message: chrome.runtime.lastError.message }); } catch (e) {}
-            resolve({});
-            return;
-          }
-          resolve(r || {});
-        });
-      } catch (e) {
-        try { DBLog.log("error", "", { where: "session.get", message: String(e && e.message ? e.message : e) }); } catch (e2) {}
-        resolve({});
-      }
-    });
+    const data = await sessionGet(["modelCaps"]);
+    const all = (data && data.modelCaps && typeof data.modelCaps === "object") ? data.modelCaps : {};
     const caps = {};
     const now = Date.now();
-    for (const k of Object.keys(all)) {
-      if (k.indexOf("modelCap_") !== 0) continue;
-      let host = "";
-      try { host = decodeURIComponent(k.slice("modelCap_".length)); } catch (e) { continue; }
+    for (const host of Object.keys(all)) {
       if (!host) continue;
-      const v = all[k];
+      const v = all[host];
       if (!v || typeof v.level !== "number" || typeof v.at !== "number") continue;
       if (now - v.at > MODEL_CAP_TTL_MS) continue;
       caps[host] = clampLevel(v.level, 0);
@@ -285,6 +269,19 @@ importScripts("shared.js", "llm-text-filter.js");
   const TEXT_CACHE_TTL_MS = 30 * 60 * 1000;
   const TEXT_CACHE_LIMIT = 1000;
   const textPacer = new LLM.Pacer({ rpm: 22 });
+  const TEXT_FILTER_DAILY_LIMIT = 1000;
+  async function getTextFilterUsage() {
+    const data = await sessionGet(["textFilterUsage"]);
+    const day = new Date().toISOString().slice(0, 10);
+    const u = data && data.textFilterUsage;
+    if (!u || u.day !== day || typeof u.count !== "number") return { day: day, count: 0 };
+    return { day: day, count: u.count };
+  }
+  async function addTextFilterUsage(n) {
+    const u = await getTextFilterUsage();
+    u.count += Math.max(0, n || 0);
+    await sessionSet({ textFilterUsage: u });
+  }
 
   function textCacheKey(preset, text) { return preset + "\n" + text; }
   async function hydrateTextCache() {
@@ -518,6 +515,12 @@ importScripts("shared.js", "llm-text-filter.js");
         const created = Array.from(unique.keys());
         const requestEpoch = textFilterCacheEpoch;
         if (created.length) {
+          const chunkCount = Math.ceil(created.length / ((LLM.TEXT_FILTER_PRESETS[preset] && LLM.TEXT_FILTER_PRESETS[preset].batchSize) || 10));
+          const memberCount = (LLM.TEXT_FILTER_PRESETS[preset] && Array.isArray(LLM.TEXT_FILTER_PRESETS[preset].members)) ? LLM.TEXT_FILTER_PRESETS[preset].members.length : 1;
+          const estimatedCalls = chunkCount * memberCount;
+          const usage = await getTextFilterUsage();
+          if (usage.count + estimatedCalls > TEXT_FILTER_DAILY_LIMIT) { sendResponse({ ok: false, reason: "credit limit" }); return; }
+          await addTextFilterUsage(estimatedCalls);
           LLM.classifyTextBatch(Array.from(unique.values(), (entry) => entry.text), { apiKey, preset, pacer: textPacer, beforeRequest: async () => {
             const latest = await getStorage(["enabled", "textFilterEnabled", "adaptionApiKey"]);
             return latest.enabled !== false && latest.textFilterEnabled !== false && !!String(latest.adaptionApiKey || "").trim() && String(latest.adaptionApiKey || "").trim() === apiKey;

@@ -100,7 +100,7 @@
   const modifiedElements = new Set();
   const hiddenByLevel2 = new Set(); // small images hidden at Level 2
   const hiddenByLevel3 = new Set(); // canvas/video hidden at Level 3 (MAX)
-  const hiddenByLevel4 = new Set(); // images/icons/svg hidden at MAX (3)
+  let hiddenByLevel4 = new Set(); // images/icons/svg hidden at MAX (3)
   const mutedElements = new Set();
   const mediaOriginalMuted = new WeakMap();
   const mediaOriginalAutoplay = new WeakMap();
@@ -224,12 +224,10 @@
       /* Keep controls usable: restore icons and descendants inside interactive elements. */
       html.db-max button img, html.db-max button svg, html.db-max button i,
       html.db-max button [class~="icon"], html.db-max button [class*="icon-"],
-      html.db-max a img, html.db-max a svg, html.db-max a i,
-      html.db-max a [class~="icon"], html.db-max a [class*="icon-"],
       html.db-max [role="button"] img, html.db-max [role="button"] svg,
       html.db-max [role="button"] i, html.db-max [role="button"] [class~="icon"],
       html.db-max [role="button"] [class*="icon-"],
-      html.db-max input, html.db-max select, html.db-max textarea {
+      html.db-max input:not([type="hidden"]), html.db-max select, html.db-max textarea {
         display: inline !important;
       }
       /* Limit background-image removal to non-control elements. */
@@ -366,13 +364,13 @@
 
   async function readModelCapForHost(h) {
     try {
-      const key = "modelCap_" + encodeURIComponent(h || hostname());
-      const res = await sessionGet([key]);
-      const v = res && res[key];
+      const host = h || hostname();
+      const caps = await readModelCapsObject();
+      const v = caps[host];
       const MODEL_CAP_TTL_MS = 10 * 60 * 1000;
       if (!v || typeof v.level !== "number" || typeof v.at !== "number") return null;
       if (Date.now() - v.at > MODEL_CAP_TTL_MS) return null;
-      return { key: key, level: v.level, at: v.at };
+      return { key: host, level: v.level, at: v.at };
     } catch (e) { return null; }
   }
 
@@ -409,7 +407,7 @@
       const alive = extensionAlive();
 
       let cause = "unknown";
-      if (gLevel >= 1) cause = "globalLevel_mismatch";
+      if (data.enabled !== false && gLevel >= 1) cause = "globalLevel_mismatch";
       else if (override && override.level >= 1) cause = "site_override";
       else if (stMode === "custom" && mergedCustom.mono) cause = "custom_mono";
       else if (modelCap) cause = "model_cap";
@@ -473,12 +471,20 @@
   let monoSelfHealLogged = false;
   function selfHealMonoResidual(reason) {
     try {
-      if (features.mono) { monoSelfHealLogged = false; return false; }
       const html = document.documentElement;
       const hadMonoClass = !!(html && html.classList && (html.classList.contains("db-mono") || html.classList.contains("db-mono-root")));
       const ov = document.getElementById("db-mono-overlay");
       const stray = [];
       try { document.querySelectorAll(".db-mono-overlay").forEach((n) => { stray.push(n); }); } catch (e) {}
+      if (!extensionAlive()) {
+        if (hadMonoClass) { try { html.classList.remove("db-mono", "db-mono-root"); } catch (e) {} }
+        if (ov) { try { ov.remove(); } catch (e) {} }
+        for (const n of stray) { try { n.remove(); } catch (e) {} }
+        monoReAdds = 0;
+        lastMonoReAddAt = 0;
+        return true;
+      }
+      if (features.mono) { monoSelfHealLogged = false; return false; }
       if (!ov && !hadMonoClass && !stray.length) { monoSelfHealLogged = false; return false; }
       if (hadMonoClass) { try { html.classList.remove("db-mono", "db-mono-root"); } catch (e) {} }
       if (ov) { try { ov.remove(); } catch (e) {} }
@@ -574,11 +580,14 @@
       if (node.isContentEditable) return false;
       if (node === media) return true;
       if (media.contains(node)) return true;
-      let n = media.parentElement;
-      for (let i = 0; n && i < GESTURE_ANCESTOR_DEPTH; i++, n = n.parentElement) {
+      // Walk up from the input node, not only from the media, so playback UI
+      // that is a sibling of the media (e.g. YouTube player controls) counts.
+      let n = node;
+      for (let i = 0; n && i < 8; i++, n = n.parentElement) {
         const nt = (n.tagName || "").toLowerCase();
         if (nt === "body" || nt === "html") break;
-        if (n.contains(node)) return true;
+        if (nt === "main") break;
+        if (n.contains && n.contains(media)) return true;
       }
     } catch (e) {}
     return false;
@@ -629,9 +638,15 @@
 
   function setupPlayBlock() {
     document.addEventListener("play", function (e) {
-      if (!features.mediaMute) return;
+      if (!features.mediaMute && !features.videoCanvasBlock) return;
       const t = e.target;
       if (!t || (t.tagName !== "VIDEO" && t.tagName !== "AUDIO")) return;
+      if (features.videoCanvasBlock) {
+        // MAX hides these elements; never let them play with sound.
+        try { t.pause(); } catch (err) {}
+        try { t.muted = true; } catch (err) {}
+        return;
+      }
       if (isUserPlayback(t)) {
         // The user started playback: restore the original muted state.
         try {
@@ -787,7 +802,7 @@
     try { originalStyle.set(el, el.getAttribute("style")); } catch (e) { originalStyle.set(el, null); }
   }
   function restoreStyle(el) {
-    if (!el || !el.isConnected) return;
+    if (!el) return;
     if (!originalStyle.has(el)) return;
     const v = originalStyle.get(el);
     try {
@@ -854,17 +869,17 @@
     try {
       if (!features.imageFrame) {
         for (const el of Array.from(hiddenByLevel2)) {
-          if (el && el.isConnected) { restoreStyle(el); hiddenByLevel2.delete(el); }
+          if (el) { restoreStyle(el); hiddenByLevel2.delete(el); }
         }
       }
       if (!features.imageRemove) {
         for (const el of Array.from(hiddenByLevel4)) {
-          if (el && el.isConnected) { restoreStyle(el); hiddenByLevel4.delete(el); }
+          if (el) { restoreStyle(el); hiddenByLevel4.delete(el); }
         }
       }
       if (!features.videoCanvasBlock) {
         for (const el of Array.from(hiddenByLevel3)) {
-          if (el && el.isConnected) { restoreStyle(el); hiddenByLevel3.delete(el); }
+          if (el) { restoreStyle(el); hiddenByLevel3.delete(el); }
         }
       }
       if (!features.mediaMute) {
@@ -1276,6 +1291,19 @@
       try { chrome.storage.session.remove(keys, () => resolve()); } catch (e) { resolve(); }
     });
   }
+  async function readModelCapsObject() {
+    try {
+      const res = await sessionGet(["modelCaps"]);
+      return (res && res.modelCaps && typeof res.modelCaps === "object") ? res.modelCaps : {};
+    } catch (e) { return {}; }
+  }
+  async function writeModelCap(host, value) {
+    try {
+      const caps = await readModelCapsObject();
+      if (value) caps[host] = value; else delete caps[host];
+      await sessionSet({ modelCaps: caps });
+    } catch (e) {}
+  }
   async function runClassifier(gen) {
     const myGen = (typeof gen === "number") ? gen : activeApplyGen;
     const startedAt = Date.now();
@@ -1296,7 +1324,7 @@
           classifierResult = { level: c.level, reasons: ["cached model result"] };
           modelRequestOk = true;
           if (myGen !== activeApplyGen) return;
-          try { await sessionSet({ ["modelCap_" + encodeURIComponent(hostname())]: { level: c.level, at: c.at } }); } catch (e) {}
+          try { await writeModelCap(hostname(), { level: c.level, at: c.at }); } catch (e) {}
           logEvent("model_classify", hostname(), { ok: true, cached: true, level: c.level, durationMs: Date.now() - startedAt });
           return;
         }
@@ -1336,7 +1364,7 @@
             const cacheKeyStorage = "clsCache_" + encodeURIComponent(key);
             await sessionSet({ [cacheKeyStorage]: { level: lvl, at: at } });
             if (myGen !== activeApplyGen) return;
-            await sessionSet({ ["modelCap_" + encodeURIComponent(hostname())]: { level: lvl, at: at } });
+            await writeModelCap(hostname(), { level: lvl, at: at });
           } catch (e) {}
 
           try { chrome.runtime.sendMessage({ type: "rebuildRules" }, () => { void chrome.runtime.lastError; }); } catch (e) {}
@@ -1344,7 +1372,7 @@
         }
         // Failure (including no key): fall back to rule judgment, do not cache.
         modelRequestOk = false;
-        try { await sessionRemove(["modelCap_" + encodeURIComponent(hostname())]); } catch (e) {}
+        try { await writeModelCap(hostname(), null); } catch (e) {}
         logEvent("model_classify", hostname(), { ok: false, reason: (r && r.reason) || "failed", durationMs: Date.now() - startedAt });
         const ctx = { url: location.href, hostname: hostname(), counts, blockedDomains };
         const cls = (window.DopamineClassifier && window.DopamineClassifier.getClassifier)
@@ -1379,7 +1407,7 @@
       if (myGen !== activeApplyGen) return;
       classifierResult = { level: 0, reasons: ["classifier error: " + (e && e.message ? e.message : e)] };
       modelRequestOk = false;
-      try { sessionRemove(["modelCap_" + encodeURIComponent(hostname())]); } catch (e2) {}
+      try { writeModelCap(hostname(), null); } catch (e2) {}
       logEvent("model_classify", hostname(), { ok: false, reason: String(e && e.message ? e.message : e), durationMs: Date.now() - startedAt });
     }
   }
@@ -1506,13 +1534,13 @@
           }
         }
         for (const el of Array.from(hiddenByLevel2)) {
-          if (el && el.isConnected) restoreStyle(el);
+          if (el) restoreStyle(el);
         }
         hiddenByLevel2.clear();
       }
       if (o.imageRemove && !n.imageRemove) {
         for (const el of Array.from(hiddenByLevel4)) {
-          if (el && el.isConnected) restoreStyle(el);
+          if (el) restoreStyle(el);
         }
         hiddenByLevel4.clear();
         imagePlaceholdersRemoved = false;
@@ -1559,7 +1587,7 @@
       if (newLevel < 3) {
         const remainingHidden4 = new Set();
         for (const el of Array.from(hiddenByLevel4)) {
-          if (!el || !el.isConnected) continue;
+          if (!el) continue;
           if (features.imageFrame && (el.tagName || "").toUpperCase() === "IMG") {
             // MAX -> 2: keep the image hidden, but regenerate its text placeholder.
             try { processedLevels.delete(el); } catch (e) {}
@@ -1589,7 +1617,7 @@
           }
         }
         for (const el of Array.from(hiddenByLevel2)) {
-          if (el && el.isConnected) restoreStyle(el);
+          if (el) restoreStyle(el);
         }
         hiddenByLevel2.clear();
         for (const el of Array.from(mutedElements)) {
@@ -1727,7 +1755,8 @@
     try {
       const key = cacheKey();
       const host = hostname();
-      await sessionRemove(["clsCache_" + encodeURIComponent(key), "modelCap_" + encodeURIComponent(host)]);
+      await sessionRemove(["clsCache_" + encodeURIComponent(key)]);
+      try { await writeModelCap(host, null); } catch (e) {}
     } catch (e) {}
   }
 
@@ -1829,7 +1858,7 @@
     const fromUser = !!(opts && (opts.fromUser || opts.invalidateClassifier));
     const immediate = !!(opts && (opts.immediate || opts.fromUser));
     const data = await storageGet(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "classifierMode", "blockedDomains", "mode", "customSettings", "siteCustomSettings", "readingImages", "adaptionApiKey", "adaptionModel", "adaptionStackId", "model", "stackId", "textFilterEnabled", "textFilterPreset"]);
-    syncTextFilter(data, readingMode);
+    try { syncTextFilter(data, readingMode); } catch (e) {}
     // Dedupe identical consecutive applies (e.g. storage event + direct message).
     // Judge before advancing the generation counter. Include URL/title/API key so
     // SPA navigations, title changes and API key changes re-run the classifier.
@@ -1887,7 +1916,7 @@
     }
     const urlChanged = !!lastAppliedUrl && lastAppliedUrl !== location.href;
     if (urlChanged) {
-      try { await sessionRemove(["modelCap_" + encodeURIComponent(hostname())]); } catch (e) {}
+      try { await writeModelCap(hostname(), null); } catch (e) {}
     }
     const initialReason = fromUser ? "user" : "auto";
     applyEffectiveLevel(baseUserLevel, initialEffective, gen, immediate, initialReason);
@@ -1928,12 +1957,22 @@
 
   async function syncTextFilter(data, paused) {
     if (!window.DBTextFilter || !window.DBTextFilter.configure) return;
-    const settings = data || await storageGet(["enabled", "textFilterEnabled", "textFilterPreset", "adaptionApiKey"]);
+    const settings = data || await storageGet(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "textFilterEnabled", "textFilterPreset", "adaptionApiKey"]);
     const key = String(settings.adaptionApiKey || "").trim();
     let keyTag = 2166136261;
     for (let i = 0; i < key.length; i++) keyTag = Math.imul(keyTag ^ key.charCodeAt(i), 16777619);
+    const expiryMap = (settings.siteOverrideExpiry && typeof settings.siteOverrideExpiry === "object") ? settings.siteOverrideExpiry : {};
+    const nowTs = Date.now();
+    const rawOverrides = (S.normalizeOverrides ? S.normalizeOverrides(settings.siteOverrides) : (settings.siteOverrides || {}));
+    const activeOverrides = {};
+    for (const k of Object.keys(rawOverrides)) {
+      const exp = expiryMap[k];
+      if (exp && nowTs > exp) continue;
+      activeOverrides[k] = rawOverrides[k];
+    }
+    const baseLevel = (settings.enabled !== false) ? (S.levelForHost ? S.levelForHost(activeOverrides, hostname(), clampLevel(settings.globalLevel, 0)) : clampLevel(settings.globalLevel, 0)) : 0;
     window.DBTextFilter.configure({
-      enabled: settings.enabled !== false && settings.textFilterEnabled !== false && !paused && isTopFrame(),
+      enabled: settings.enabled !== false && settings.textFilterEnabled === true && baseLevel > 0 && !paused && isTopFrame(),
       preset: settings.textFilterPreset || window.DBTextFilter.DEFAULT_PRESET,
       hasApiKey: !!key,
       apiKeyTag: keyTag >>> 0,

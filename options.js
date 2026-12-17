@@ -125,7 +125,7 @@
     $("apiKey").value = data.adaptionApiKey || "";
     $("model").value = data.adaptionModel || data.model || "";
     $("stackId").value = data.adaptionStackId || data.stackId || "";
-    $("textFilterEnabled").checked = data.textFilterEnabled !== false;
+    $("textFilterEnabled").checked = data.textFilterEnabled === true;
     updateCurrentState(data);
     const cs = normalizeCustomSettings(data.customSettings);
     document.querySelectorAll("[data-feat]").forEach((cb) => { cb.checked = !!cs[cb.getAttribute("data-feat")]; });
@@ -158,12 +158,14 @@
   });
 
   $("clearOverridesBtn").addEventListener("click", async () => {
-    await setStorage({ siteOverrides: {} });
+    const ok = await setStorage({ siteOverrides: {} });
+    if (!ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
     renderOverrides();
   });
   const clearSiteCustomBtn = $("clearSiteCustomBtn");
   if (clearSiteCustomBtn) clearSiteCustomBtn.addEventListener("click", async () => {
-    await setStorage({ siteCustomSettings: {} });
+    const ok = await setStorage({ siteCustomSettings: {} });
+    if (!ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
     renderSiteCustomSettings();
   });
 
@@ -265,7 +267,13 @@
 
   try {
     chrome.storage.onChanged.addListener((changes, area) => {
-      if (area === "local" && changes.dbLogs) renderLogs();
+      if (area !== "local") return;
+      if (changes.dbLogs) renderLogs();
+      if (changes.enabled || changes.globalLevel || changes.mode || changes.classifierMode || changes.siteBlockerEnabled) {
+        getStorage(["enabled","globalLevel","mode","classifierMode","siteBlockerEnabled"]).then((d) => updateCurrentState(d));
+      }
+      if (changes.siteOverrides || changes.siteOverrideExpiry) renderOverrides();
+      if (changes.siteCustomSettings || changes.siteOverrideExpiry) renderSiteCustomSettings();
     });
   } catch (e) {}
 
