@@ -560,7 +560,7 @@ importScripts("shared.js", "llm-text-filter.js");
         const senderHost = (function () { try { const u = (sender && (sender.url || (sender.tab && sender.tab.url))) || ""; return u ? normalizeHost(new URL(u).hostname) : ""; } catch (e) { return ""; } })();
         const data = await getStorage(SETTINGS_KEYS.concat(["textFilterEnabled", "textFilterPreset", "adaptionApiKey"]));
         const apiKey = String(data.adaptionApiKey || "").trim();
-        if (data.enabled === false || data.textFilterEnabled === false) { sendResponse({ ok: false, reason: "disabled" }); return; }
+        if (data.enabled === false || data.textFilterEnabled !== true) { sendResponse({ ok: false, reason: "disabled" }); return; }
         if (!apiKey) { sendResponse({ ok: false, reason: "no key" }); return; }
         if (senderHost) {
           const eff = await effectiveLevelFromData(data, senderHost);

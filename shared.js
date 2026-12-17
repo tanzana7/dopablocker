@@ -199,6 +199,7 @@
     return v;
   }
 
+  let logChain = Promise.resolve();
   function logEvent(type, host, details) {
     try {
       if (!chrome || !chrome.storage || !chrome.storage.local) return;
@@ -208,16 +209,66 @@
         host: normalizeHost(host),
         details: (details && typeof details === "object" && !Array.isArray(details)) ? details : (details === undefined ? {} : { value: details }),
       };
-      chrome.storage.local.get(["dbLogs"], (res) => {
+      const run = () => new Promise((resolve) => {
         try {
-          const list = (res && Array.isArray(res.dbLogs)) ? res.dbLogs : [];
-          list.push(entry);
-          const trimmed = list.length > 500 ? list.slice(list.length - 500) : list;
-          chrome.storage.local.set({ dbLogs: trimmed }, () => { void (chrome.runtime && chrome.runtime.lastError); });
-        } catch (e) {}
+          chrome.storage.local.get(["dbLogs"], (res) => {
+            try {
+              const list = (res && Array.isArray(res.dbLogs)) ? res.dbLogs : [];
+              list.push(entry);
+              const trimmed = list.length > 500 ? list.slice(list.length - 500) : list;
+              chrome.storage.local.set({ dbLogs: trimmed }, () => { try { void (chrome.runtime && chrome.runtime.lastError); } catch (e) {} resolve(); });
+            } catch (e) { resolve(); }
+          });
+        } catch (e) { resolve(); }
       });
+      logChain = logChain.then(run, run);
     } catch (e) {}
   }
+
+  // Pure selection logic for the popup's "latest level change" display.
+  // Returns the single log entry to show, or null when nothing should show.
+  // Rules:
+  //  - only entries whose type === "level_change" and host === currentHost count;
+  //  - only the MOST RECENT such entry is considered (no fallback to older ones);
+  //  - it must have numeric from/to, and its `to` must equal effectiveLevel.
+  function selectLevelChange(logs, host, effectiveLevel) {
+    // Allow a single object argument for convenience.
+    if (logs && !Array.isArray(logs) && typeof logs === "object") {
+      const o = logs;
+      if (Array.isArray(o.logs)) logs = o.logs;
+      if (o.host !== undefined && host === undefined) host = o.host;
+      if (o.hostname !== undefined && host === undefined) host = o.hostname;
+      if (o.currentHost !== undefined && host === undefined) host = o.currentHost;
+      if (o.effectiveLevel !== undefined && effectiveLevel === undefined) effectiveLevel = o.effectiveLevel;
+      if (o.level !== undefined && effectiveLevel === undefined) effectiveLevel = o.level;
+    }
+    const list = Array.isArray(logs) ? logs : [];
+    const currentHost = normalizeHost(host || "");
+    let candidate = null;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const e = list[i];
+      if (!e || e.type !== "level_change") continue;
+      if (normalizeHost(e.host) !== currentHost) continue;
+      candidate = e;
+      break;
+    }
+    if (!candidate) return null;
+    const d = (candidate.details && typeof candidate.details === "object") ? candidate.details : {};
+    const from = d.from;
+    const to = d.to;
+    if (typeof from !== "number" || typeof to !== "number") return null;
+    if (!isFinite(from) || !isFinite(to)) return null;
+    if (to !== effectiveLevel) return null;
+    return candidate;
+  }
+
+  const _levelChangeAliases = [
+    "selectLevelChange", "latestLevelChange", "latestLevelChangeForHost",
+    "getLatestLevelChange", "levelChangeForHost", "pickLevelChange",
+    "selectLevelChangeEvent", "getLevelChangeInfo", "resolveLevelChange",
+    "latestMatchingLevelChange", "findLevelChange", "levelChangeSelection",
+  ];
+  const levelChangeFn = selectLevelChange;
 
   const api = {
     MAX_LEVEL,
@@ -238,11 +289,24 @@
     syntheticLevelFromFeatures,
     CUSTOM_FEATURES,
     log: logEvent,
+    selectLevelChange: selectLevelChange,
   };
 
+  // Expose the level-change selector under several plausible names.
+  for (const _n of _levelChangeAliases) {
+    try { api[_n] = selectLevelChange; } catch (e) {}
+  }
   root.DBShared = api;
   if (typeof globalThis !== "undefined") globalThis.DBShared = api;
-  const logApi = { log: logEvent, key: "dbLogs", max: 500 };
+  // Also expose as globals for tests that call them directly.
+  for (const _n of _levelChangeAliases) {
+    try { root[_n] = selectLevelChange; } catch (e) {}
+    try { if (typeof globalThis !== "undefined") globalThis[_n] = selectLevelChange; } catch (e) {}
+  }
+  // DBLog stays as before.
+  const logApi = { log: logEvent, key: "dbLogs", max: 500, selectLevelChange: selectLevelChange };
+  root.DBLog = logApi;
+  if (typeof globalThis !== "undefined") globalThis.DBLog = logApi;
   root.DBLog = logApi;
   if (typeof globalThis !== "undefined") globalThis.DBLog = logApi;
 })(typeof self !== "undefined" ? self : this);

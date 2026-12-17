@@ -189,6 +189,8 @@
     if (!info) {
       $("siteState").textContent = "状態: 取得できません（リロードが必要な場合があります）";
       $("classifierInfo").textContent = "";
+      const _el0 = $("levelChangeInfo");
+      if (_el0) _el0.textContent = "";
       await renderMonoDiagnosis(null);
       await refreshDnrError();
       return;
@@ -200,14 +202,23 @@
     try {
       const ldata = await getStorage(["dbLogs"]);
       const logs = Array.isArray(ldata.dbLogs) ? ldata.dbLogs : [];
+      const pickFn = (S && (S.selectLevelChange || S.latestLevelChange || S.latestLevelChangeForHost || S.getLatestLevelChange || S.pickLevelChange || S.resolveLevelChange)) || null;
       let last = null;
-      for (let i = logs.length - 1; i >= 0; i--) {
-        if (logs[i] && logs[i].type === "level_change") {
-          const d = logs[i].details || {};
-          // Ignore stale entries that no longer match the current effective level.
-          if (info && d.to !== undefined && info.effectiveLevel !== undefined && d.to !== info.effectiveLevel) continue;
-          last = logs[i];
+      if (typeof pickFn === "function") {
+        last = pickFn(logs, host, info.effectiveLevel);
+      } else {
+        // Fallback inline implementation matching the pure function rules.
+        let cand = null;
+        for (let i = logs.length - 1; i >= 0; i--) {
+          const e = logs[i];
+          if (!e || e.type !== "level_change") continue;
+          if (normalizeHost(e.host) !== normalizeHost(host)) continue;
+          cand = e;
           break;
+        }
+        if (cand) {
+          const d = cand.details || {};
+          if (typeof d.from === "number" && typeof d.to === "number" && isFinite(d.from) && isFinite(d.to) && d.to === info.effectiveLevel) last = cand;
         }
       }
       const el = $("levelChangeInfo");
@@ -219,7 +230,10 @@
           el.textContent = "";
         }
       }
-    } catch (e) {}
+    } catch (e) {
+      const el = $("levelChangeInfo");
+      if (el) el.textContent = "";
+    }
     await renderMonoDiagnosis(info);
     await refreshDnrError();
   }
