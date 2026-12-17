@@ -310,6 +310,8 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
       ensureStyle();
       scan(root.document);
       if (!mutationObserver && root.document && root.document.documentElement && typeof MutationObserver !== "undefined") {
+        let pendingNodes = [];
+        let debounceTimer = null;
         mutationObserver = new MutationObserver((mutations) => {
           const added = [];
           mutations.forEach((mutation) => {
@@ -317,7 +319,15 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
             if (mutation.type === "characterData" && mutation.target.parentElement) added.push(mutation.target.parentElement);
             if (mutation.type === "childList" && mutation.target.nodeType === 1) added.push(mutation.target);
           });
-          if (added.length) observeNodes(added);
+          if (!added.length) return;
+          pendingNodes = pendingNodes.concat(added);
+          if (debounceTimer) clearTimeout(debounceTimer);
+          debounceTimer = setTimeout(() => {
+            const nodes = pendingNodes;
+            pendingNodes = [];
+            debounceTimer = null;
+            if (nodes.length) observeNodes(nodes);
+          }, 150);
         });
         mutationObserver.observe(root.document.documentElement, { childList: true, subtree: true, characterData: true });
       }

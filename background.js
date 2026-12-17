@@ -329,13 +329,33 @@ importScripts("shared.js", "llm-text-filter.js");
   }
   enableSessionAccess();
 
+  function scheduleExpiryAlarm() {
+    try {
+      chrome.storage.local.get(["siteOverrideExpiry"], (data) => {
+        const expiry = (data && data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
+        const now = Date.now();
+        let next = Infinity;
+        for (const k of Object.keys(expiry)) {
+          const t = expiry[k];
+          if (typeof t === "number" && t > now && t < next) next = t;
+        }
+        try {
+          if (next !== Infinity) chrome.alarms.create("db-expiry", { when: next });
+          else chrome.alarms.clear("db-expiry", () => { void chrome.runtime.lastError; });
+        } catch (e) {}
+      });
+    } catch (e) {}
+  }
+  try { chrome.alarms.onAlarm.addListener((alarm) => { if (alarm && alarm.name === "db-expiry") { queueRebuild(); queueBlockerTabs(); scheduleExpiryAlarm(); } }); } catch (e) {}
+
   chrome.runtime.onInstalled.addListener(() => {
     enableSessionAccess();
-    setDefaults().then(queueRebuild);
+    setDefaults().then(() => { queueRebuild(); scheduleExpiryAlarm(); });
   });
   chrome.runtime.onStartup.addListener(() => {
     enableSessionAccess();
     queueRebuild();
+    scheduleExpiryAlarm();
   });
 
   chrome.storage.onChanged.addListener((changes, area) => {
@@ -353,6 +373,7 @@ importScripts("shared.js", "llm-text-filter.js");
       }
     } catch (e) {}
     queueBlockerTabs();
+    scheduleExpiryAlarm();
   });
 
   // Rebuild rules and make open tabs match the current settings: redirect
@@ -519,7 +540,15 @@ importScripts("shared.js", "llm-text-filter.js");
           const memberCount = (LLM.TEXT_FILTER_PRESETS[preset] && Array.isArray(LLM.TEXT_FILTER_PRESETS[preset].members)) ? LLM.TEXT_FILTER_PRESETS[preset].members.length : 1;
           const estimatedCalls = chunkCount * memberCount;
           const usage = await getTextFilterUsage();
-          if (usage.count + estimatedCalls > TEXT_FILTER_DAILY_LIMIT) { sendResponse({ ok: false, reason: "credit limit" }); return; }
+          if (usage.count + estimatedCalls > TEXT_FILTER_DAILY_LIMIT) {
+            created.forEach((key) => { try { unique.get(key).resolve({ label: null, error: "credit limit" }); } catch (e) {} });
+            created.forEach((key) => {
+              const flightKey = requestApiKeyGeneration + "\n" + key;
+              if (textInFlight.get(flightKey) === unique.get(key).promise) textInFlight.delete(flightKey);
+            });
+            sendResponse({ ok: false, reason: "credit limit" });
+            return;
+          }
           await addTextFilterUsage(estimatedCalls);
           LLM.classifyTextBatch(Array.from(unique.values(), (entry) => entry.text), { apiKey, preset, pacer: textPacer, beforeRequest: async () => {
             const latest = await getStorage(["enabled", "textFilterEnabled", "adaptionApiKey"]);
@@ -611,6 +640,11 @@ importScripts("shared.js", "llm-text-filter.js");
             "canvases: " + Number((msg.counts && msg.counts.canvases) || 0);
 
           if (d.enabled === false || d.classifierMode !== "model") { sendResponse({ ok: false, reason: "disabled" }); return; }
+          try {
+            const usage = await getTextFilterUsage();
+            if (usage.count + 1 > TEXT_FILTER_DAILY_LIMIT) { sendResponse({ ok: false, reason: "credit limit" }); return; }
+            await addTextFilterUsage(1);
+          } catch (e) {}
           const apiResult = await LLM.callResponsesApi(key, { model: model, input: prompt, max_output_tokens: 200, temperature: 0 }, {
             pacer: textPacer, timeoutMs: 8000,
             beforeRequest: async () => { const latest = await getStorage(["enabled", "classifierMode", "adaptionApiKey"]); return latest.enabled !== false && latest.classifierMode === "model" && String(latest.adaptionApiKey || "").trim() === String(key).trim(); },

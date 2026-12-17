@@ -229,10 +229,15 @@
       html.db-max [role="button"] [class*="icon-"],
       html.db-max input:not([type="hidden"]), html.db-max select, html.db-max textarea {
         display: inline !important;
+        max-width: 2em; max-height: 2em;
       }
-      /* Limit background-image removal to non-control elements. */
-      html.db-max *:not(button):not(a):not(input):not([role="button"]) {
+      /* Remove background thumbnails everywhere, including links/buttons. */
+      html.db-max * {
         background-image: none !important;
+      }
+      /* Hide embedded content in MAX. */
+      html.db-max iframe, html.db-max object, html.db-max embed {
+        display: none !important;
       }
       /* Reading view built inside MAX keeps its images visible. */
       html.db-max #db-reading img, html.db-max #db-reading svg {
@@ -478,8 +483,39 @@
       try { document.querySelectorAll(".db-mono-overlay").forEach((n) => { stray.push(n); }); } catch (e) {}
       if (!extensionAlive()) {
         if (hadMonoClass) { try { html.classList.remove("db-mono", "db-mono-root"); } catch (e) {} }
+        try { html.classList.remove("db-max", "db-no-anim"); } catch (e) {}
         if (ov) { try { ov.remove(); } catch (e) {} }
         for (const n of stray) { try { n.remove(); } catch (e) {} }
+        try {
+          document.querySelectorAll(".db-placeholder").forEach((ph) => { try { ph.remove(); } catch (e) {} });
+        } catch (e) {}
+        try {
+          for (const el of Array.from(hiddenByLevel4)) { if (el) restoreStyle(el); }
+          hiddenByLevel4.clear();
+        } catch (e) {}
+        try {
+          for (const el of Array.from(hiddenByLevel3)) { if (el && el.isConnected) restoreStyle(el); }
+          hiddenByLevel3.clear();
+        } catch (e) {}
+        try {
+          for (const el of Array.from(hiddenByLevel2)) { if (el) restoreStyle(el); }
+          hiddenByLevel2.clear();
+        } catch (e) {}
+        try {
+          for (const el of Array.from(mutedElements)) {
+            if (!el) continue;
+            const orig = mediaOriginalMuted.get(el);
+            try { el.muted = (orig === undefined ? false : orig); } catch (e) {}
+          }
+          mutedElements.clear();
+        } catch (e) {}
+        try {
+          document.querySelectorAll('link[rel*="icon"]').forEach((link) => {
+            if (link && link.getAttribute && link.getAttribute("href") === BLANK_FAVICON) {
+              try { link.remove(); } catch (e) {}
+            }
+          });
+        } catch (e) {}
         monoReAdds = 0;
         lastMonoReAddAt = 0;
         return true;
@@ -583,10 +619,10 @@
       // Walk up from the input node, not only from the media, so playback UI
       // that is a sibling of the media (e.g. YouTube player controls) counts.
       let n = node;
-      for (let i = 0; n && i < 8; i++, n = n.parentElement) {
+      for (let i = 0; n && i < 4; i++, n = n.parentElement) {
         const nt = (n.tagName || "").toLowerCase();
         if (nt === "body" || nt === "html") break;
-        if (nt === "main") break;
+        if (nt === "main" || nt === "section" || nt === "article") break;
         if (n.contains && n.contains(media)) return true;
       }
     } catch (e) {}
@@ -607,8 +643,11 @@
       playbackKeyAt = Date.now();
       lastKeydownAt = Date.now();
     }
-    gestureTarget = t;
-    gestureAt = Date.now();
+    const ttag = (t.tagName || "").toLowerCase();
+    if (ttag !== "body" && ttag !== "html") {
+      gestureTarget = t;
+      gestureAt = Date.now();
+    }
   }
 
   function setupMediaInteraction() {
@@ -628,8 +667,12 @@
     }
     // Playback key, limited to player focus / nearby controls.
     if (playbackKeyTarget && playbackKeyAt && Date.now() - playbackKeyAt <= GESTURE_WINDOW_MS) {
+      const ptag = (playbackKeyTarget.tagName || "").toLowerCase();
+      if (ptag === "body" || ptag === "html") return true;
       if (nearMedia(media, playbackKeyTarget)) return true;
       try {
+        const atag = (document.activeElement && document.activeElement.tagName || "").toLowerCase();
+        if (atag === "body" || atag === "html") return true;
         if (nearMedia(media, document.activeElement)) return true;
       } catch (e) {}
     }
@@ -1068,6 +1111,22 @@
   }
 
   // ---------- Process pending roots ----------
+  function restoreDisconnected() {
+    try {
+      if (!features.mediaMute && !features.videoCanvasBlock) {
+        for (const el of Array.from(mutedElements)) {
+          if (el && el.isConnected) {
+            const orig = mediaOriginalMuted.get(el);
+            try { el.muted = (orig === undefined ? false : orig); } catch (e) {}
+            mediaOriginalMuted.delete(el);
+            mediaOriginalAutoplay.delete(el);
+            mediaOriginalPaused.delete(el);
+            mutedElements.delete(el);
+          }
+        }
+      }
+    } catch (e) {}
+  }
   function processPending() {
     if (isProcessing) {
       processQueued = true;
@@ -1234,16 +1293,11 @@
           continue;
         }
         if (m.type === "characterData") {
-          const parent = m.target && m.target.parentElement;
-          if (parent && !isInternal(parent) && window.DBTextFilter && window.DBTextFilter.getStats().active) {
-            window.DBTextFilter.observeNodes([parent]);
-          }
           continue;
         }
         if (m.type !== "childList") continue;
         for (const n of m.addedNodes) {
           if (n.nodeType !== 1 || isInternal(n)) continue;
-          if (window.DBTextFilter && window.DBTextFilter.observeNodes) window.DBTextFilter.observeNodes([n]);
           pendingRoots.add(n);
           hasRelevant = true;
         }
@@ -1539,15 +1593,24 @@
         hiddenByLevel2.clear();
       }
       if (o.imageRemove && !n.imageRemove) {
+        const remaining = new Set();
         for (const el of Array.from(hiddenByLevel4)) {
-          if (el) restoreStyle(el);
+          if (el && features.imageFrame && (el.tagName || "").toUpperCase() === "IMG") {
+            try { processedLevels.delete(el); } catch (e) {}
+            try { pendingRoots.add(el.parentNode || el); } catch (e) {}
+            remaining.add(el);
+          } else if (el) {
+            restoreStyle(el);
+          }
         }
-        hiddenByLevel4.clear();
+        hiddenByLevel4 = remaining;
         imagePlaceholdersRemoved = false;
       }
       if (o.mediaMute && !n.mediaMute) {
+        const remaining = new Set();
         for (const el of Array.from(mutedElements)) {
-          if (!el || !el.isConnected) continue;
+          if (!el) continue;
+          if (!el.isConnected) { remaining.add(el); continue; }
           const origMuted = mediaOriginalMuted.get(el);
           try { el.muted = (origMuted === undefined ? false : origMuted); } catch (e) {}
           const origAutoplay = mediaOriginalAutoplay.get(el);
@@ -1555,14 +1618,12 @@
             if (origAutoplay === null || origAutoplay === undefined) el.removeAttribute("autoplay");
             else el.setAttribute("autoplay", origAutoplay);
           } catch (e) {}
-          // Do not auto-play on restore; discard saved state for next time.
-        }
-        for (const el of Array.from(mutedElements)) {
           mediaOriginalMuted.delete(el);
           mediaOriginalAutoplay.delete(el);
           mediaOriginalPaused.delete(el);
         }
         mutedElements.clear();
+        for (const el of remaining) mutedElements.add(el);
       }
       if (o.videoCanvasBlock && !n.videoCanvasBlock) {
         for (const ph of Array.from(createdPlaceholders)) {
@@ -1572,10 +1633,13 @@
             if (owner.isConnected) restoreStyle(owner);
           }
         }
+        const remaining3 = new Set();
         for (const el of Array.from(hiddenByLevel3)) {
           if (el && el.isConnected) restoreStyle(el);
+          else if (el) remaining3.add(el);
         }
         hiddenByLevel3.clear();
+        for (const el of remaining3) hiddenByLevel3.add(el);
       }
     } catch (e) {}
   }
@@ -1970,7 +2034,17 @@
       if (exp && nowTs > exp) continue;
       activeOverrides[k] = rawOverrides[k];
     }
-    const baseLevel = (settings.enabled !== false) ? (S.levelForHost ? S.levelForHost(activeOverrides, hostname(), clampLevel(settings.globalLevel, 0)) : clampLevel(settings.globalLevel, 0)) : 0;
+    let baseLevel = 0;
+    if (settings.enabled !== false) {
+      if (settings.mode === "custom" || mode === "custom") {
+        const cs = normalizeCustomSettings(settings.customSettings || customSettings || {});
+        const siteCustom = (S.findSiteCustomSettingsForHost ? S.findSiteCustomSettingsForHost(settings.siteCustomSettings || siteCustomSettings, hostname()) : ((settings.siteCustomSettings || siteCustomSettings || {})[hostname()]));
+        const merged = mergeCustomSettings(cs, siteCustom);
+        baseLevel = (S.syntheticLevelFromFeatures ? S.syntheticLevelFromFeatures(merged) : 0);
+      } else {
+        baseLevel = (S.levelForHost ? S.levelForHost(activeOverrides, hostname(), clampLevel(settings.globalLevel, 0)) : clampLevel(settings.globalLevel, 0));
+      }
+    }
     window.DBTextFilter.configure({
       enabled: settings.enabled !== false && settings.textFilterEnabled === true && baseLevel > 0 && !paused && isTopFrame(),
       preset: settings.textFilterPreset || window.DBTextFilter.DEFAULT_PRESET,

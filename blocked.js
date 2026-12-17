@@ -53,6 +53,12 @@
   }
 
   ask(8);
+  try {
+    chrome.storage.local.get(["dnrError"], (data) => {
+      const el = document.getElementById("dnrError");
+      if (el && data && data.dnrError) { el.textContent = "DNRエラー: " + data.dnrError; el.style.display = "block"; }
+    });
+  } catch (e) {}
 
   // Lower the level for this site only. Writing globalLevel here used to drop
   // every other site to Level 2 as well.

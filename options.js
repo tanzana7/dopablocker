@@ -32,6 +32,13 @@
     const appMode = (data && data.mode === "custom") ? "カスタム" : "レベル";
     el.textContent = "現在: " + (enabled ? "有効" : "無効") + " / モード: " + appMode + " / サイトブロッカー: " + (blocker ? "ON" : "OFF");
   }
+  async function refreshDnrError() {
+    const data = await getStorage(["dnrError"]);
+    const el = $("dnrError");
+    if (!el) return;
+    if (data && data.dnrError) { el.textContent = "DNRエラー: " + data.dnrError; el.style.display = "block"; }
+    else { el.textContent = ""; el.style.display = "none"; }
+  }
 
   async function renderOverrides() {
     const data = await getStorage(["siteOverrides", "siteOverrideExpiry"]);
@@ -51,10 +58,12 @@
       const btn = document.createElement("button");
       btn.textContent = "削除";
       btn.addEventListener("click", async () => {
-        const fresh = await getStorage(["siteOverrides"]);
+        const fresh = await getStorage(["siteOverrides", "siteOverrideExpiry"]);
         const ov = normalizeOverrides(fresh.siteOverrides);
         delete ov[k];
-        const ok = await setStorage({ siteOverrides: ov });
+        const expiry = (fresh.siteOverrideExpiry && typeof fresh.siteOverrideExpiry === "object") ? fresh.siteOverrideExpiry : {};
+        delete expiry[k];
+        const ok = await setStorage({ siteOverrides: ov, siteOverrideExpiry: expiry });
         if (!ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
         renderOverrides();
       });
@@ -101,10 +110,12 @@
       const btn = document.createElement("button");
       btn.textContent = "削除";
       btn.addEventListener("click", async () => {
-        const fresh = await getStorage(["siteCustomSettings"]);
+        const fresh = await getStorage(["siteCustomSettings", "siteOverrideExpiry"]);
         const m = normalizeSiteCustomSettings ? normalizeSiteCustomSettings(fresh.siteCustomSettings) : (fresh.siteCustomSettings || {});
         delete m[k];
-        const ok = await setStorage({ siteCustomSettings: m });
+        const expiry = (fresh.siteOverrideExpiry && typeof fresh.siteOverrideExpiry === "object") ? fresh.siteOverrideExpiry : {};
+        delete expiry[k];
+        const ok = await setStorage({ siteCustomSettings: m, siteOverrideExpiry: expiry });
         if (!ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
         renderSiteCustomSettings();
       });
@@ -127,6 +138,7 @@
     $("stackId").value = data.adaptionStackId || data.stackId || "";
     $("textFilterEnabled").checked = data.textFilterEnabled === true;
     updateCurrentState(data);
+    refreshDnrError();
     const cs = normalizeCustomSettings(data.customSettings);
     document.querySelectorAll("[data-feat]").forEach((cb) => { cb.checked = !!cs[cb.getAttribute("data-feat")]; });
     renderOverrides();
@@ -273,6 +285,7 @@
         getStorage(["enabled","globalLevel","mode","classifierMode","siteBlockerEnabled"]).then((d) => updateCurrentState(d));
       }
       if (changes.siteOverrides || changes.siteOverrideExpiry) renderOverrides();
+      if (changes.dnrError) refreshDnrError();
       if (changes.siteCustomSettings || changes.siteOverrideExpiry) renderSiteCustomSettings();
     });
   } catch (e) {}

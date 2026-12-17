@@ -264,7 +264,10 @@
     const previousValue = (typeof ov === "number") ? String(ov) : "";
     const v = e.target.value;
     if (v === "") delete overrides[host]; else overrides[host] = clampLevel(parseInt(v, 10), 0);
-        const ok = await setStorage({ siteOverrides: overrides });
+    const data2 = await getStorage(["siteOverrideExpiry"]);
+    const expiryMap = (data2.siteOverrideExpiry && typeof data2.siteOverrideExpiry === "object") ? data2.siteOverrideExpiry : {};
+    delete expiryMap[host];
+        const ok = await setStorage({ siteOverrides: overrides, siteOverrideExpiry: expiryMap });
     if (!ok) { e.target.value = previousValue; const h = $("overrideHint"); if (h) h.textContent = "保存できませんでした。"; return; }
     renderOverrideHint(overrides, clampLevel(data.globalLevel, 0));
     await applyToActiveTab();
