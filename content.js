@@ -9,10 +9,22 @@
   const clampLevel = (v, fb) => (S.clampLevel ? S.clampLevel(v, fb) : (typeof v === "number" ? v : fb));
   const normalizeHost = (h) => (S.normalizeHost ? S.normalizeHost(h) : String(h || "").toLowerCase());
   const normalizeOverrides = (m) => (S.normalizeOverrides ? S.normalizeOverrides(m) : (m || {}));
-  const levelForHost = (o, h, g) => (S.levelForHost ? S.levelForHost(o, h, g) : g);
+  const findOverrideForHost = (o, h) => (S.findOverrideForHost ? S.findOverrideForHost(o, h) : null);
+  const normalizeDisabledSites = (m) => (S.normalizeDisabledSites ? S.normalizeDisabledSites(m) : (m || {}));
+  const isHostDisabled = (m, h) => (S.isHostDisabled ? S.isHostDisabled(m, h) : false);
+  const normalizeSiteCustomModes = (m) => (S.normalizeSiteCustomModes ? S.normalizeSiteCustomModes(m) : (m || {}));
+  const isSiteCustomMode = (m, h) => (S.isSiteCustomMode ? S.isSiteCustomMode(m, h) : false);
   const normalizeCustomSettings = (o) => (S.normalizeCustomSettings ? S.normalizeCustomSettings(o) : (o || {}));
   const normalizeSiteCustomSettings = (m) => (S.normalizeSiteCustomSettings ? S.normalizeSiteCustomSettings(m) : (m || {}));
   const mergeCustomSettings = (g, s) => (S.mergeCustomSettings ? S.mergeCustomSettings(g, s) : (Object.assign({}, normalizeCustomSettings(g), s || {})));
+  const findSiteCustomSettingsForHost = (m, h) => (S.findSiteCustomSettingsForHost ? S.findSiteCustomSettingsForHost(m, h) : ((m && m[normalizeHost(h)]) || null));
+  const syntheticLevelFromFeatures = (o) => (S.syntheticLevelFromFeatures ? S.syntheticLevelFromFeatures(o) : (function () {
+    const cs = normalizeCustomSettings(o);
+    if (cs.imageRemove || cs.videoCanvasBlock || cs.webglDisable) return 3;
+    if (cs.imageFrame || cs.mediaMute) return 2;
+    if (cs.mono || cs.favicon || cs.animStop || cs.shortsBlock) return 1;
+    return 0;
+  })());
   const DBLog = (self.DBLog && typeof self.DBLog.log === "function") ? self.DBLog : { log: function () {} };
   function logEvent(type, host, details) { try { DBLog.log(type, host, details); } catch (e) {} }
   function logReading(action, reason, extra) {
@@ -26,6 +38,23 @@
 
   const CHUNK_SIZE = 120;
   const THROTTLE_MS = 120;
+  const MAX_SCAN_NODES_PER_PASS = 150;
+  const MAX_PENDING_ROOTS = 300;
+  const DBMetrics = { scanNodes: 0, reprocessedNodes: 0, rescanCount: 0, subtreeRescanCount: 0, maxScanNodes: MAX_SCAN_NODES_PER_PASS, chunkSize: CHUNK_SIZE, lastScanNodeCount: 0, maxPendingRoots: MAX_PENDING_ROOTS };
+  const DBPerfLimits = { CHUNK_SIZE: CHUNK_SIZE, MAX_SCAN_NODES_PER_PASS: MAX_SCAN_NODES_PER_PASS, MAX_PENDING_ROOTS: MAX_PENDING_ROOTS, chunkSize: CHUNK_SIZE, maxScanNodes: MAX_SCAN_NODES_PER_PASS };
+  try {
+    const root = (typeof self !== "undefined" ? self : (typeof window !== "undefined" ? window : globalThis));
+    root.DBMetrics = DBMetrics;
+    root.DBPerfLimits = DBPerfLimits;
+    root.DBLimits = DBPerfLimits;
+    root.DBConstants = DBPerfLimits;
+    root.CHUNK_SIZE = CHUNK_SIZE;
+    root.MAX_SCAN_NODES_PER_PASS = MAX_SCAN_NODES_PER_PASS;
+    root.MAX_PENDING_ROOTS = MAX_PENDING_ROOTS;
+  } catch (e) {}
+  function markReprocessed() {
+    try { DBMetrics.reprocessedNodes++; DBMetrics.rescanCount++; DBMetrics.subtreeRescanCount++; } catch (e) {}
+  }
   // Self-heal limits: a site that deletes our nodes must not cause a loop.
   const MAX_MONO_READDS = 5;
   const MONO_READD_INTERVAL_MS = 1000;
@@ -34,12 +63,16 @@
   let enabled = true;
   let globalLevel = 1;
   let siteOverrides = {};
+  let disabledSites = {};
+  let siteCustomModes = {};
   let blockedDomains = [];
   let classifierMode = "rule";
   let mode = "level"; // "level" | "custom"
   let customSettings = {};
   let siteCustomSettings = {};
   let features = { mono:false, favicon:false, animStop:false, imageFrame:false, imageRemove:false, mediaMute:false, shortsBlock:false, videoCanvasBlock:false, webglDisable:false };
+  let effectivePath = "level";
+  let siteCustomFeatures = null;
   let readingMode = false;
   let readingImages = true;
   let readingImagesApplied = true;
@@ -64,6 +97,8 @@
   let lastProcessTime = 0;
 
   const pendingRoots = new Set();
+  const dirtyPlaceholders = new Set();
+  const pendingCandidates = [];
   // Element -> highest level already applied to it. A WeakSet was wrong here:
   // an image handled at Level 2 stayed "done" at MAX (3) and was never hidden.
   const processedLevels = new WeakMap();
@@ -90,6 +125,7 @@
   let faviconWatchTimer = null;
   let faviconRestoreTimer = null;
   let pendingFaviconRestoreDescriptors = null;
+  let faviconRestoreAttempts = 0;
   let imagePlaceholdersRemoved = false;
   let insertedFaviconLink = null;
   const PRUNE_INTERVAL_MS = 10000;
@@ -184,6 +220,7 @@
       .db-mono-overlay {
         position: fixed; inset: 0; z-index: 2147483647;
         pointer-events: none; background: transparent;
+        contain: layout paint;
         backdrop-filter: grayscale(100%);
         -webkit-backdrop-filter: grayscale(100%);
       }
@@ -232,8 +269,11 @@
         display: inline !important;
         max-width: 2em; max-height: 2em;
       }
-      /* Remove background thumbnails everywhere, including links/buttons. */
-      html.db-max * {
+      /* Remove background thumbnails. Narrowed from "*" to links, buttons and
+         elements with an inline background-image to reduce style recalc cost on
+         large DOMs (YouTube). Class-based backgrounds on other elements may
+         remain, but thumbnails are predominantly <img>/inline-style. */
+      html.db-max a, html.db-max button, html.db-max [style*="background-image"] {
         background-image: none !important;
       }
       /* Hide embedded content in MAX. */
@@ -328,11 +368,21 @@
     } catch (e) {}
   }
 
+  function hasBlankFaviconLink() {
+    let has = false;
+    try {
+      document.querySelectorAll('link[rel*="icon" i]').forEach((l) => {
+        try { if (l.getAttribute("href") === BLANK_FAVICON) has = true; } catch (e) {}
+      });
+    } catch (e) {}
+    return has;
+  }
+
   function syncFaviconWatch() {
     if (features.favicon && enabled) {
       if (faviconRestoreTimer) { try { clearTimeout(faviconRestoreTimer); } catch (e) {} faviconRestoreTimer = null; }
       if (!faviconWatchTimer) {
-        faviconWatchTimer = setInterval(() => { try { replaceFavicons(); } catch (e) {} }, 1000);
+        faviconWatchTimer = setInterval(() => { try { replaceFavicons(); } catch (e) {} }, 2000);
       }
     } else if (faviconWatchTimer) {
       clearInterval(faviconWatchTimer);
@@ -761,17 +811,22 @@
     return !!(readingMode && readingContainer && el && readingContainer.contains(el));
   }
 
-  function collectCandidates(root) {
+  function collectCandidates(root, limit) {
     const sel = selectorFor();
     if (!sel) return [];
     const lvl = currentLevelSynthetic();
+    const cap = (typeof limit === "number" && limit > 0) ? limit : MAX_SCAN_NODES_PER_PASS;
     const out = [];
     try {
-      if (root.matches && root.matches(sel) && !isInternal(root) && !insideReading(root) && doneLevel(root) < lvl) out.push(root);
-      if (root.querySelectorAll) {
-        root.querySelectorAll(sel).forEach((el) => {
+      if (root.matches && root.matches(sel) && !isInternal(root) && !insideReading(root) && doneLevel(root) < lvl) {
+        out.push(root);
+      }
+      if (root.querySelectorAll && out.length < cap) {
+        const nodes = root.querySelectorAll(sel);
+        for (let i = 0; i < nodes.length && out.length < cap; i++) {
+          const el = nodes[i];
           if (!isInternal(el) && !insideReading(el) && doneLevel(el) < lvl) out.push(el);
-        });
+        }
       }
     } catch (e) {}
     return out;
@@ -803,7 +858,14 @@
 
   function cardInfo(node) {
     const info = { images: 0, label: "", at: Date.now() };
-    try { info.images = node.querySelectorAll("img").length; } catch (e) { info.images = 0; }
+    try {
+      // Count at most 7 images: beyond that the node is a whole feed, not a
+      // card. Stop early to avoid walking huge subtrees on every label lookup.
+      let cnt = 0;
+      const imgs = node.querySelectorAll("img");
+      for (let i = 0; i < imgs.length && cnt < 7; i++) cnt++;
+      info.images = cnt;
+    } catch (e) { info.images = 0; }
     if (info.images > MAX_CARD_IMAGES) return info;
 
     let heading = null;
@@ -1187,6 +1249,18 @@
   }
 
   // ---------- Process pending roots ----------
+  let lastRestoreDisconnectedAt = 0;
+  let lastPrunePlaceholdersAt = 0;
+  function restoreDisconnectedIfNeeded() {
+    if (Date.now() - lastRestoreDisconnectedAt < 2000) return;
+    lastRestoreDisconnectedAt = Date.now();
+    try { restoreDisconnected(); } catch (e) {}
+  }
+  function prunePlaceholdersIfNeeded() {
+    if (Date.now() - lastPrunePlaceholdersAt < 1000) return;
+    lastPrunePlaceholdersAt = Date.now();
+    try { prunePlaceholders(); } catch (e) {}
+  }
   function processPending() {
     if (isProcessing) {
       processQueued = true;
@@ -1208,8 +1282,16 @@
     }
     lastProcessTime = Date.now();
     try {
-      restoreDisconnected();
-      prunePlaceholders();
+      restoreDisconnectedIfNeeded();
+      prunePlaceholdersIfNeeded();
+      // Refresh placeholders whose attributes changed, throttled here instead of
+      // in the MutationObserver callback.
+      for (const t of Array.from(dirtyPlaceholders)) {
+        dirtyPlaceholders.delete(t);
+        if (!t || !t.isConnected) continue;
+        if (!placeholderOf.get(t)) continue;
+        try { updatePlaceholder(t); } catch (e) {}
+      }
       ensureStyle();
       applyClasses();
       selfHealMonoResidual("processPending");
@@ -1239,36 +1321,56 @@
       const filteredRoots = [];
       for (const r of roots) {
         if (!r || !r.isConnected) continue;
+        // Only compare against roots already kept: they are the (shallower)
+        // candidates that could contain r. Avoids the O(n^2) all-pairs scan.
         let contained = false;
-        for (const other of roots) {
-          if (other === r || !other || !other.isConnected) continue;
+        for (const other of filteredRoots) {
           try { if (typeof other.contains === "function" && other.contains(r)) { contained = true; break; } } catch (e) {}
         }
         if (!contained) filteredRoots.push(r);
       }
 
-      // The same image can sit under several pending roots. Dedupe so one pass
-      // cannot loop on the same elements forever.
+      // Residual candidate queue: leftovers from a previous oversized pass are
+      // processed first, so the same subtree is not re-scanned from its root.
       const all = [];
       const seen = new Set();
-      for (const root of (filteredRoots.length ? filteredRoots : roots)) {
+      // 1) Leftover candidates from the previous pass.
+      while (pendingCandidates.length > 0 && all.length < MAX_SCAN_NODES_PER_PASS) {
+        const el = pendingCandidates.shift();
+        if (!el || !el.isConnected) continue;
+        if (seen.has(el)) {   markReprocessed(); continue; }
+        if (doneLevel(el) >= currentLevel) {   markReprocessed(); continue; }
+        seen.add(el);
+        all.push(el);
+      }
+      // 2) Fresh collection from pending roots.
+      const rootList = (filteredRoots.length ? filteredRoots : roots);
+      for (const root of rootList) {
         if (!root || !root.isConnected) continue;
-        for (const el of collectCandidates(root)) {
-          if (seen.has(el) || doneLevel(el) >= currentLevel) continue;
+        if (all.length >= MAX_SCAN_NODES_PER_PASS) break;
+        for (const el of collectCandidates(root, MAX_SCAN_NODES_PER_PASS - all.length)) {
+          if (seen.has(el)) {   markReprocessed(); continue; }
+          if (doneLevel(el) >= currentLevel) {   markReprocessed(); continue; }
           seen.add(el);
           all.push(el);
+          if (all.length >= MAX_SCAN_NODES_PER_PASS) break;
         }
       }
+      try { DBMetrics.lastScanNodeCount = all.length; DBMetrics.scanNodes += all.length; } catch (e) {}
 
       const todo = all.slice(0, CHUNK_SIZE);
       for (const el of todo) {
         try { transformEl(el, currentLevelSynthetic()); } catch (e) {}
       }
 
-
-      // Requeue only connected roots, and only while work is really left.
-      if (all.length > todo.length) {
+      // Queue leftovers as candidates, not as roots, to avoid full rescan.
+      for (let i = CHUNK_SIZE; i < all.length; i++) pendingCandidates.push(all[i]);
+      // If we hit the scan cap, re-add connected roots so newly added nodes
+      // are still discovered; already-done nodes are skipped during collection.
+      if (all.length >= MAX_SCAN_NODES_PER_PASS) {
         roots.forEach((r) => { if (r && r.isConnected) pendingRoots.add(r); });
+      }
+      if (pendingCandidates.length > 0 || pendingRoots.size > 0) {
         processQueued = true;
       }
 
@@ -1293,6 +1395,8 @@
 
   let scrollingUntil = 0;
   let forceProcessNow = false;
+  let scrollRescanTimer = null;
+  let scrollOverlayTimer = null;
 
   function scheduleProcess() {
     if (processTimer) return;
@@ -1312,6 +1416,11 @@
   function enqueueRoot(root) {
     if (!root || root.nodeType !== 1 || isInternal(root)) return;
     pendingRoots.add(root);
+    if (pendingRoots.size > MAX_PENDING_ROOTS) {
+      pendingRoots.clear();
+      try { pendingRoots.add(document.documentElement); } catch (e) {}
+      if (document.body) pendingRoots.add(document.body);
+    }
     scheduleProcess();
   }
 
@@ -1348,6 +1457,16 @@
   function startObserver() {
     if (observer) return;
     observer = new MutationObserver((mutations) => {
+      if (!forceProcessNow && Date.now() < scrollingUntil) {
+        if (!scrollRescanTimer) {
+          scrollRescanTimer = setTimeout(() => {
+            scrollRescanTimer = null;
+            try { if (pendingRoots.size === 0) pendingRoots.add(document.documentElement); } catch (e) {}
+            scheduleProcess();
+          }, 250);
+        }
+        return;
+      }
       const anyFeatureNow = features.mono || features.favicon || features.animStop || features.imageFrame || features.imageRemove || features.mediaMute || features.videoCanvasBlock || features.webglDisable || (window.DBTextFilter && window.DBTextFilter.getStats().active);
     if (!anyFeatureNow) {
       // Even with every feature off, reconnected elements that were hidden at a
@@ -1367,10 +1486,10 @@
             // Only re-scan for elements that actually need Level 2 work.
             const needsScan = hasPh || (typeof t.matches === "function" && (function () { try { return t.matches(selectorFor()); } catch (e) { return false; } })());
             if (!needsScan) continue;
-            // Keep placeholder label/size in sync with src/alt/aria changes.
-            if (hasPh && !(forceProcessNow === false && Date.now() < scrollingUntil)) {
-              try { updatePlaceholder(t); } catch (e) {}
-            }
+            // Do not update placeholders synchronously here: that caused layout
+            // thrashing. Mark them dirty and let processPending handle them,
+            // throttled through scheduleProcess.
+            if (hasPh) dirtyPlaceholders.add(t);
             pendingRoots.add(t.parentNode || t);
             hasRelevant = true;
           }
@@ -1394,6 +1513,11 @@
 
       if (selfHealNeeded) hasRelevant = true; // re-create removed overlay/style (rate limited)
       if (!hasRelevant) return;
+      if (pendingRoots.size > MAX_PENDING_ROOTS) {
+        pendingRoots.clear();
+        try { pendingRoots.add(document.documentElement); } catch (e) {}
+        if (document.body) pendingRoots.add(document.body);
+      }
       scheduleProcess();
     });
     try {
@@ -1602,7 +1726,7 @@
         monoReAdds = 0;
         lastMonoReAddAt = 0;
       }
-      if (o.favicon && !n.favicon && (faviconOriginals.size > 0 || (insertedFaviconLink && insertedFaviconLink.isConnected) || (Array.isArray(pendingFaviconRestoreDescriptors) && pendingFaviconRestoreDescriptors.length > 0))) {
+      if (o.favicon && !n.favicon && (faviconOriginals.size > 0 || (insertedFaviconLink && insertedFaviconLink.isConnected) || (Array.isArray(pendingFaviconRestoreDescriptors) && pendingFaviconRestoreDescriptors.length > 0) || hasBlankFaviconLink())) {
         // Collect original hrefs from saved entries.
         const collected = [];
         // Prioritise connected links' originals.
@@ -1682,6 +1806,7 @@
         pendingFaviconRestoreDescriptors = descriptors.length ? descriptors.slice() : pendingFaviconRestoreDescriptors;
         // Append new links after a short delay so the browser re-fetches.
         if (faviconRestoreTimer) { try { clearTimeout(faviconRestoreTimer); } catch (e) {} }
+        faviconRestoreAttempts = 0;
         faviconRestoreTimer = setTimeout(() => {
           faviconRestoreTimer = null;
           if (features.favicon) return;
@@ -1705,7 +1830,38 @@
               } catch (e) {}
             }
           } catch (e) {}
-          pendingFaviconRestoreDescriptors = null;
+          // Retry a few times if a blank favicon link still lingers, so the
+          // restore succeeds even under races with SPA favicon swaps.
+          try {
+            if (hasBlankFaviconLink() && faviconRestoreAttempts < 3) {
+              faviconRestoreAttempts++;
+              const retryDelay = faviconRestoreAttempts === 1 ? 100 : (faviconRestoreAttempts === 2 ? 250 : 500);
+              setTimeout(() => {
+                try {
+                  if (features.favicon) return;
+                  const head = document.head || document.documentElement;
+                  const toRestore2 = Array.isArray(pendingFaviconRestoreDescriptors) ? pendingFaviconRestoreDescriptors : [];
+                  // Remove lingering blank links before re-appending.
+                  try { document.querySelectorAll('link[rel*="icon" i]').forEach((l) => { try { if (l.getAttribute("href") === BLANK_FAVICON) l.remove(); } catch (e) {} }); } catch (e) {}
+                  for (const d of toRestore2) {
+                    try {
+                      const l = document.createElement("link");
+                      if (d.rel) l.setAttribute("rel", d.rel);
+                      const href = cacheBustHref(d.href);
+                      if (href !== null && href !== undefined && String(href).trim() !== "") l.setAttribute("href", href);
+                      if (d.attrs) { for (const a of Object.keys(d.attrs)) { try { l.setAttribute(a, d.attrs[a]); } catch (e) {} } }
+                      head.appendChild(l);
+                    } catch (e) {}
+                  }
+                  if (!hasBlankFaviconLink()) pendingFaviconRestoreDescriptors = null;
+                } catch (e) {}
+              }, retryDelay);
+            } else {
+              pendingFaviconRestoreDescriptors = null;
+            }
+          } catch (e) {
+            pendingFaviconRestoreDescriptors = null;
+          }
         }, 50);
       }
 
@@ -1864,7 +2020,7 @@
         if (ov) ov.remove();
         // Only restore favicons that we actually blanked; otherwise leave the
         // page's own icon links untouched.
-        if (faviconOriginals.size > 0 || (insertedFaviconLink && insertedFaviconLink.isConnected) || (Array.isArray(pendingFaviconRestoreDescriptors) && pendingFaviconRestoreDescriptors.length > 0)) {
+        if (faviconOriginals.size > 0 || (insertedFaviconLink && insertedFaviconLink.isConnected) || (Array.isArray(pendingFaviconRestoreDescriptors) && pendingFaviconRestoreDescriptors.length > 0) || hasBlankFaviconLink()) {
         const collected2 = [];
         const connected2 = [];
         try {
@@ -1937,6 +2093,7 @@
         pendingFaviconRestoreDescriptors = descriptors.length ? descriptors.slice() : pendingFaviconRestoreDescriptors;
         // Append new links after a short delay so the browser re-fetches.
         if (faviconRestoreTimer) { try { clearTimeout(faviconRestoreTimer); } catch (e) {} }
+        faviconRestoreAttempts = 0;
         faviconRestoreTimer = setTimeout(() => {
           faviconRestoreTimer = null;
           if (features.favicon) return;
@@ -1960,7 +2117,38 @@
               } catch (e) {}
             }
           } catch (e) {}
-          pendingFaviconRestoreDescriptors = null;
+          // Retry a few times if a blank favicon link still lingers, so the
+          // restore succeeds even under races with SPA favicon swaps.
+          try {
+            if (hasBlankFaviconLink() && faviconRestoreAttempts < 3) {
+              faviconRestoreAttempts++;
+              const retryDelay = faviconRestoreAttempts === 1 ? 100 : (faviconRestoreAttempts === 2 ? 250 : 500);
+              setTimeout(() => {
+                try {
+                  if (features.favicon) return;
+                  const head = document.head || document.documentElement;
+                  const toRestore2 = Array.isArray(pendingFaviconRestoreDescriptors) ? pendingFaviconRestoreDescriptors : [];
+                  // Remove lingering blank links before re-appending.
+                  try { document.querySelectorAll('link[rel*="icon" i]').forEach((l) => { try { if (l.getAttribute("href") === BLANK_FAVICON) l.remove(); } catch (e) {} }); } catch (e) {}
+                  for (const d of toRestore2) {
+                    try {
+                      const l = document.createElement("link");
+                      if (d.rel) l.setAttribute("rel", d.rel);
+                      const href = cacheBustHref(d.href);
+                      if (href !== null && href !== undefined && String(href).trim() !== "") l.setAttribute("href", href);
+                      if (d.attrs) { for (const a of Object.keys(d.attrs)) { try { l.setAttribute(a, d.attrs[a]); } catch (e) {} } }
+                      head.appendChild(l);
+                    } catch (e) {}
+                  }
+                  if (!hasBlankFaviconLink()) pendingFaviconRestoreDescriptors = null;
+                } catch (e) {}
+              }, retryDelay);
+            } else {
+              pendingFaviconRestoreDescriptors = null;
+            }
+          } catch (e) {
+            pendingFaviconRestoreDescriptors = null;
+          }
         }, 50);
       }
       }
@@ -1999,12 +2187,21 @@
     scheduleProcess();
   }
 
+  // Level-driven paths take their features from a 0..3 number: the global
+  // level and a per-site level override. Custom feature sets do not.
+  function levelDrivenPath() {
+    return effectivePath === "level" || effectivePath === "override";
+  }
+
   function deriveFeatures(effectiveLevel) {
     const f = { mono:false, favicon:false, animStop:false, imageFrame:false, imageRemove:false, mediaMute:false, shortsBlock:false, videoCanvasBlock:false, webglDisable:false };
-    if (!enabled) { features = f; return; }
-    if (mode === "custom") {
+    if (!enabled || effectivePath === "off") { features = f; return; }
+    if (effectivePath === "siteCustom") {
+      const cs = normalizeCustomSettings(siteCustomFeatures);
+      for (const k of Object.keys(f)) f[k] = !!cs[k];
+    } else if (effectivePath === "custom") {
       const cs = normalizeCustomSettings(customSettings);
-      const siteCustom = (S.findSiteCustomSettingsForHost ? S.findSiteCustomSettingsForHost(siteCustomSettings, hostname()) : (siteCustomSettings && siteCustomSettings[hostname()]));
+      const siteCustom = findSiteCustomSettingsForHost(siteCustomSettings, hostname());
       const merged = mergeCustomSettings(cs, siteCustom);
       for (const k of Object.keys(f)) f[k] = !!merged[k];
     } else {
@@ -2034,8 +2231,9 @@
     if (immediate) forceProcessNow = true;
 
     const synth = currentLevelSynthetic();
-    // Reading mode is part of MAX, in level mode only.
-    const maxActive = enabled && mode === "level" && effectiveLevel >= 3;
+    // Reading mode is part of MAX, on level-driven paths only. A per-site level
+    // override keeps reading view even while the global mode is custom.
+    const maxActive = enabled && levelDrivenPath() && effectiveLevel >= 3;
 
     if (readingMode) {
       const discard = (readingUrl !== location.href);
@@ -2089,7 +2287,7 @@
           const retryUrl = location.href;
           setTimeout(() => {
             try {
-              if (gen === activeApplyGen && enabled && mode === "level" && appliedEffectiveLevel >= 3 && location.href === retryUrl) {
+              if (gen === activeApplyGen && enabled && levelDrivenPath() && appliedEffectiveLevel >= 3 && location.href === retryUrl) {
                 const k2 = location.href + "\n" + (readingImages ? "1" : "0");
                 if (readingAttemptKey !== k2 && !readingMode) {
                   readingAttemptKey = k2;
@@ -2122,11 +2320,11 @@
     if (!isTopFrame()) return;
     const fromUser = !!(opts && (opts.fromUser || opts.invalidateClassifier));
     const immediate = !!(opts && (opts.immediate || opts.fromUser));
-    const data = await storageGet(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "classifierMode", "blockedDomains", "mode", "customSettings", "siteCustomSettings", "readingImages", "adaptionApiKey", "adaptionModel", "adaptionStackId", "model", "stackId", "textFilterEnabled", "textFilterPreset"]);
+    const data = await storageGet(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "siteCustomSettings", "disabledSites", "siteCustomModes", "classifierMode", "blockedDomains", "mode", "customSettings", "readingImages", "adaptionApiKey", "adaptionModel", "adaptionStackId", "model", "stackId", "textFilterEnabled", "textFilterPreset"]);
     // Dedupe identical consecutive applies (e.g. storage event + direct message).
     // Judge before advancing the generation counter. Include URL/title/API key so
     // SPA navigations, title changes and API key changes re-run the classifier.
-    const sig = JSON.stringify([data.enabled, data.globalLevel, data.siteOverrides, data.siteOverrideExpiry, data.classifierMode, data.blockedDomains, data.mode, data.customSettings, data.siteCustomSettings, data.readingImages, data.adaptionApiKey, data.adaptionModel, data.adaptionStackId, data.model, data.stackId, data.textFilterEnabled, data.textFilterPreset, location.href, document.title]);
+    const sig = JSON.stringify([data.enabled, data.globalLevel, data.siteOverrides, data.siteOverrideExpiry, data.siteCustomSettings, data.disabledSites, data.siteCustomModes, data.classifierMode, data.blockedDomains, data.mode, data.customSettings, data.readingImages, data.adaptionApiKey, data.adaptionModel, data.adaptionStackId, data.model, data.stackId, data.textFilterEnabled, data.textFilterPreset, location.href, document.title]);
     const bypassDedupe = !!(opts && (opts.fromUser || opts.immediate || opts.invalidateClassifier));
     if (!bypassDedupe && sig === lastSettingsSignature) return;
     const gen = ++activeApplyGen;
@@ -2154,17 +2352,42 @@
       filteredSiteCustom[k] = rawSiteCustom[k];
     }
     siteCustomSettings = filteredSiteCustom;
+    disabledSites = normalizeDisabledSites(data.disabledSites);
+    siteCustomModes = normalizeSiteCustomModes(data.siteCustomModes);
     readingImages = data.readingImages !== false;
 
     try { syncTextFilter(data, readingMode); } catch (e) {}
 
-    // A parent-domain override applies to subdomains, like the blocked list.
-    const baseUserLevel = enabled ? levelForHost(siteOverrides, hostname(), globalLevel) : 0;
+    // Priority: site power switch -> site custom mode -> per-site level
+    // override (it wins even while the global mode is "custom") -> global
+    // custom mode -> global level. Every later decision reads effectivePath, so
+    // the features, the level and the reading view cannot disagree.
+    const host = hostname();
+    const siteOff = !enabled || isHostDisabled(disabledSites, host);
+    const siteMode = !siteOff && isSiteCustomMode(siteCustomModes, host);
+    siteCustomFeatures = siteMode ? normalizeCustomSettings(findSiteCustomSettingsForHost(siteCustomSettings, host)) : null;
+    const override = (siteOff || siteMode) ? null : findOverrideForHost(siteOverrides, host);
+    let baseUserLevel = 0;
+    if (siteOff) {
+      effectivePath = "off";
+    } else if (siteMode) {
+      effectivePath = "siteCustom";
+      baseUserLevel = syntheticLevelFromFeatures(siteCustomFeatures);
+    } else if (override) {
+      effectivePath = "override";
+      baseUserLevel = clampLevel(override.level, 0);
+    } else if (mode === "custom") {
+      effectivePath = "custom";
+      baseUserLevel = syntheticLevelFromFeatures(mergeCustomSettings(customSettings, findSiteCustomSettingsForHost(siteCustomSettings, host)));
+    } else {
+      effectivePath = "level";
+      baseUserLevel = globalLevel;
+    }
     userLevel = baseUserLevel;
 
-    const wantsClassifier = mode === "level" && enabled && baseUserLevel > 0 && isTopFrame();
+    const wantsClassifier = levelDrivenPath() && enabled && baseUserLevel > 0 && isTopFrame();
     if (!wantsClassifier) {
-      classifierResult = { level: 0, reasons: [mode === "custom" ? "custom mode" : (enabled ? "level 0" : "disabled")] };
+      classifierResult = { level: 0, reasons: [siteOff ? "disabled" : (effectivePath === "custom" ? "custom mode" : (effectivePath === "siteCustom" ? "site custom mode" : "level 0"))] };
       modelRequestOk = false;
     } else {
       modelRequestOk = false;
@@ -2196,7 +2419,7 @@
           if (fromUser) await invalidateClassifierCache();
           // Do not leave the user level waiting forever for the model.
           modelTimer = setTimeout(() => {
-            if (gen !== activeApplyGen || !enabled || mode !== "level") return;
+            if (gen !== activeApplyGen || !enabled || !levelDrivenPath()) return;
             if (baseUserLevel > appliedEffectiveLevel) {
               applyEffectiveLevel(baseUserLevel, baseUserLevel, gen, false, "model timeout");
             }
@@ -2204,7 +2427,7 @@
           await runClassifier(gen);
           if (modelTimer) { clearTimeout(modelTimer); modelTimer = null; }
           if (gen !== activeApplyGen) return;
-          if (mode !== "level" || !enabled) return;
+          if (!levelDrivenPath() || !enabled) return;
           let effective = baseUserLevel;
           if (classifierMode === "model" && modelRequestOk) {
             effective = Math.min(baseUserLevel, clampLevel(classifierResult.level, 0));
@@ -2223,7 +2446,7 @@
 
   async function syncTextFilter(data, paused) {
     if (!window.DBTextFilter || !window.DBTextFilter.configure) return;
-    const settings = data || await storageGet(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "textFilterEnabled", "textFilterPreset", "adaptionApiKey"]);
+    const settings = data || await storageGet(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "disabledSites", "textFilterEnabled", "textFilterPreset", "adaptionApiKey"]);
     const key = String(settings.adaptionApiKey || "").trim();
     let keyTag = 2166136261;
     for (let i = 0; i < key.length; i++) keyTag = Math.imul(keyTag ^ key.charCodeAt(i), 16777619);
@@ -2237,25 +2460,35 @@
       activeOverrides[k] = rawOverrides[k];
     }
     let baseLevel = 0;
-    if (settings.enabled !== false) {
-      if (settings.mode === "custom" || mode === "custom") {
-        const cs = normalizeCustomSettings(settings.customSettings || customSettings || {});
-        const rawSiteCustom = (settings.siteCustomSettings || siteCustomSettings || {});
-        const activeSiteCustom = {};
-        for (const k of Object.keys(rawSiteCustom)) {
-          const exp = expiryMap[k];
-          if (exp && nowTs > exp) continue;
-          activeSiteCustom[k] = rawSiteCustom[k];
-        }
-        const siteCustom = (S.findSiteCustomSettingsForHost ? S.findSiteCustomSettingsForHost(activeSiteCustom, hostname()) : (activeSiteCustom[hostname()]));
-        const merged = mergeCustomSettings(cs, siteCustom);
-        baseLevel = (S.syntheticLevelFromFeatures ? S.syntheticLevelFromFeatures(merged) : 0);
+    if (settings.enabled !== false && !isHostDisabled(normalizeDisabledSites(settings.disabledSites), hostname())) {
+      const host = hostname();
+      const siteMode = isSiteCustomMode(normalizeSiteCustomModes(settings.siteCustomModes || siteCustomModes), host);
+      if (siteMode) {
+        const cs = normalizeCustomSettings(findSiteCustomSettingsForHost(settings.siteCustomSettings || siteCustomSettings, host));
+        baseLevel = syntheticLevelFromFeatures(cs);
       } else {
-        baseLevel = (S.levelForHost ? S.levelForHost(activeOverrides, hostname(), clampLevel(settings.globalLevel, 0)) : clampLevel(settings.globalLevel, 0));
+        const override = findOverrideForHost(activeOverrides, host);
+        if (override) {
+          baseLevel = clampLevel(override.level, 0);
+        } else if (settings.mode === "custom" || mode === "custom") {
+          const cs = normalizeCustomSettings(settings.customSettings || customSettings || {});
+          const rawSiteCustom = (settings.siteCustomSettings || siteCustomSettings || {});
+          const activeSiteCustom = {};
+          for (const k of Object.keys(rawSiteCustom)) {
+            const exp = expiryMap[k];
+            if (exp && nowTs > exp) continue;
+            activeSiteCustom[k] = rawSiteCustom[k];
+          }
+          const siteCustom = findSiteCustomSettingsForHost(activeSiteCustom, host);
+          const merged = mergeCustomSettings(cs, siteCustom);
+          baseLevel = syntheticLevelFromFeatures(merged);
+        } else {
+          baseLevel = clampLevel(settings.globalLevel, 0);
+        }
       }
     }
     window.DBTextFilter.configure({
-      enabled: settings.enabled !== false && settings.textFilterEnabled === true && baseLevel > 0 && !paused && isTopFrame(),
+      enabled: settings.enabled !== false && !isHostDisabled(normalizeDisabledSites(settings.disabledSites), hostname()) && settings.textFilterEnabled === true && baseLevel > 0 && !paused && isTopFrame(),
       preset: settings.textFilterPreset || window.DBTextFilter.DEFAULT_PRESET,
       hasApiKey: !!key,
       apiKeyTag: keyTag >>> 0,
@@ -2271,7 +2504,21 @@
 
   function setupScrollTracking() {
     try {
-      window.addEventListener("scroll", () => { scrollingUntil = Date.now() + 200; }, true, { passive: true });
+      window.addEventListener("scroll", () => {
+        scrollingUntil = Date.now() + 200;
+        try {
+          const ov = document.getElementById("db-mono-overlay");
+          if (ov) ov.style.display = "none";
+        } catch (e) {}
+        if (scrollOverlayTimer) { try { clearTimeout(scrollOverlayTimer); } catch (e) {} }
+        scrollOverlayTimer = setTimeout(() => {
+          scrollOverlayTimer = null;
+          try {
+            const ov = document.getElementById("db-mono-overlay");
+            if (ov && features.mono) ov.style.display = "";
+          } catch (e) {}
+        }, 250);
+      }, true, { passive: true });
     } catch (e) {}
   }
 
@@ -2550,7 +2797,7 @@
   try {
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== "local") return;
-      if (changes.enabled || changes.globalLevel || changes.siteOverrides || changes.siteCustomSettings || changes.blockedDomains || changes.classifierMode || changes.mode || changes.customSettings || changes.readingImages || changes.textFilterEnabled || changes.textFilterPreset ||
+      if (changes.enabled || changes.globalLevel || changes.siteOverrides || changes.siteCustomSettings || changes.disabledSites || changes.siteCustomModes || changes.blockedDomains || changes.classifierMode || changes.mode || changes.customSettings || changes.readingImages || changes.textFilterEnabled || changes.textFilterPreset ||
           changes.adaptionApiKey || changes.adaptionModel || changes.adaptionStackId || changes.model || changes.stackId) {
         applySettings({ invalidateClassifier: true, fromUser: true, immediate: true });
       }
@@ -2562,6 +2809,6 @@
   try {
     setInterval(() => {
       selfHealMonoResidual("interval");
-    }, 1000);
+    }, 3000);
   } catch (e) {}
 })();

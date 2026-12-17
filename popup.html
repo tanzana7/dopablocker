@@ -2,102 +2,612 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8" />
+  <meta name="color-scheme" content="light dark" />
   <title>Dopamine Blocker</title>
   <style>
-    body { font-family: system-ui, sans-serif; width: 320px; padding: 12px; margin: 0; }
-    h1 { font-size: 14px; margin: 0 0 10px; }
-    h2 { font-size: 12px; margin: 12px 0 6px; color: #333; }
-    .row { margin-bottom: 8px; }
-    .site { font-size: 11px; color: #555; word-break: break-all; }
-    .hint { font-size: 11px; color: #666; margin-top: 4px; line-height: 1.35; }
-    .hint.warn { color: #a33; font-weight: 600; }
-    button { cursor: pointer; }
-    .levels { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-    .level-btn { padding: 10px 6px; font-size: 12px; border: 1px solid #ccc; background: #fff; border-radius: 6px; }
-    .level-btn.active { background: #222; color: #fff; border-color: #222; }
-    .toggle-row { display: flex; align-items: center; gap: 8px; font-size: 12px; }
-    select, input[type=text] { width: 100%; padding: 6px; font-size: 12px; box-sizing: border-box; }
-    .badge { display: inline-block; padding: 2px 6px; border-radius: 4px; background: #eee; font-size: 11px; margin-left: 4px; }
+    :root {
+      --bg: #f5f6f8;
+      --bar: #ffffff;
+      --card: #ffffff;
+      --track: #e2e5ec;
+      --dot: rgba(0, 0, 0, 0.22);
+      --dot-on: rgba(255, 255, 255, 0.65);
+      --line: rgba(0, 0, 0, 0.09);
+      --line-strong: rgba(0, 0, 0, 0.18);
+      --text: #181a1f;
+      --muted: #646b78;
+      --strong: #2b2f36;
+      --accent: #2f7df6;
+      --accent-soft: rgba(47, 125, 246, 0.1);
+      --accent-line: rgba(47, 125, 246, 0.42);
+      --off: #8a92a1;
+      --thumb: #ffffff;
+      --thumb-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+      --hover: #eef0f4;
+      --warn: #9a6212;
+      --error: #b23a2e;
+      --badge-text: #96443c;
+      --badge-line: rgba(178, 74, 64, 0.32);
+      --badge-bg: rgba(178, 74, 64, 0.08);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #18191d;
+        --bar: #22242a;
+        --card: #1e2026;
+        --track: #2c2f38;
+        --dot: rgba(255, 255, 255, 0.28);
+        --dot-on: rgba(255, 255, 255, 0.65);
+        --line: rgba(255, 255, 255, 0.08);
+        --line-strong: rgba(255, 255, 255, 0.18);
+        --text: #eef1f6;
+        --muted: #939aa8;
+        --strong: #c9d0dc;
+        --accent: #4b8df8;
+        --accent-soft: rgba(75, 141, 248, 0.1);
+        --accent-line: rgba(75, 141, 248, 0.55);
+        --off: #565c68;
+        --thumb: #ffffff;
+        --thumb-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+        --hover: #262932;
+        --warn: #e0b07a;
+        --error: #e89085;
+        --badge-text: #cfa9a4;
+        --badge-line: rgba(214, 138, 130, 0.34);
+        --badge-bg: rgba(214, 138, 130, 0.1);
+      }
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    html, body { margin: 0; }
+    body {
+      width: 290px;
+      background: var(--bg);
+      color: var(--text);
+      font: 12px/1.45 system-ui, -apple-system, "Segoe UI", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+    button { font: inherit; color: inherit; }
+
+    /* top bar */
+    .topbar {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      height: 34px;
+      padding: 0 8px;
+      background: var(--bar);
+      border-bottom: 1px solid var(--line);
+    }
+    #siteHost {
+      max-width: 196px;
+      font-size: 13px;
+      font-weight: 700;
+      text-align: center;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #blockBadge {
+      position: absolute;
+      right: 8px;
+      top: 50%;
+      transform: translateY(-50%);
+      padding: 3px 5px;
+      border: 1px solid var(--badge-line);
+      border-radius: 3px;
+      background: var(--badge-bg);
+      color: var(--badge-text);
+      font-size: 10px;
+      line-height: 1;
+    }
+
+    /* power: switches this site only */
+    #powerBtn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 64px;
+      height: 64px;
+      margin: 12px auto 10px;
+      padding: 0;
+      border: 1px solid var(--line);
+      border-radius: 50%;
+      background: var(--bar);
+      color: var(--off);
+      cursor: pointer;
+      transition: color 0.16s, border-color 0.16s, background 0.16s, opacity 0.16s;
+    }
+    #powerBtn svg { display: block; width: 30px; height: 30px; }
+    #powerBtn:hover { border-color: var(--line-strong); }
+    #powerBtn[aria-pressed="true"] {
+      background: var(--accent-soft);
+      border-color: var(--accent-line);
+      color: var(--accent);
+    }
+    #powerBtn:disabled { opacity: 0.45; cursor: default; }
+    #powerBtn:disabled:hover { border-color: var(--line); }
+    #powerBtn:focus-visible,
+    .toolbar button:focus-visible,
+    .more-toggle:focus-visible,
+    .track-labels button:focus-visible,
+    .link-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+    /* main controls */
+    .main-controls {
+      padding: 0 10px;
+      opacity: 1;
+      transition: opacity 0.16s;
+    }
+    /* Dimming happens exactly once per region: containers dim everything inside
+       them, rows outside those containers carry .is-off themselves. */
+    .main-controls.is-off,
+    .field.is-off,
+    .switch.is-off { opacity: 0.45; }
+
+    .card {
+      padding: 10px 10px 8px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--card);
+    }
+    .text-filter { margin-top: 8px; }
+    .card-head { margin-bottom: 9px; text-align: center; }
+    .level-name { font-size: 16px; font-weight: 700; }
+    .level-sub { min-height: 13px; margin-top: 1px; font-size: 10.5px; color: var(--muted); }
+
+    /* stepped slider */
+    .track {
+      position: relative;
+      height: 32px;
+      border-radius: 999px;
+      background: var(--track);
+      touch-action: pan-y;
+    }
+    .track:focus-within { outline: 1px solid var(--accent-line); outline-offset: 2px; }
+    /* Fill is hidden at p=0 so no blue cap is left behind the leftmost thumb,
+       and otherwise runs from the track edge to the thumb's right edge. */
+    .track-fill {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      z-index: 2;
+      width: 0;
+      /* The spring easing overshoots its target; clamping the used width keeps
+         the pill from poking out of the track at the MAX step. */
+      max-width: 100%;
+      opacity: 0;
+      border-radius: 999px;
+      background: var(--accent);
+      transition: width 0.28s cubic-bezier(0.22, 1.28, 0.36, 1), opacity 0.16s ease;
+    }
+    .track.is-on .track-fill {
+      width: calc(28px + (100% - 28px) * var(--p, 0));
+      opacity: 1;
+    }
+    /* Dots sit above the fill so the ones inside the accent pill stay visible;
+       they use --dot-on there and --dot on the bare track. */
+    .track-dots {
+      position: absolute;
+      top: 50%;
+      left: 14px;
+      right: 14px;
+      z-index: 3;
+      height: 0;
+    }
+    .track-dots i {
+      position: absolute;
+      top: -2.5px;
+      width: 5px;
+      height: 5px;
+      margin-left: -2.5px;
+      border-radius: 50%;
+      background: var(--dot);
+      transition: background 0.16s ease;
+    }
+    .track-dots i.is-on { background: var(--dot-on); }
+    .track-dots i:nth-child(1) { left: 0; }
+    .track-dots i:nth-child(2) { left: 25%; }
+    .track-dots i:nth-child(3) { left: 50%; }
+    .track-dots i:nth-child(4) { left: 75%; }
+    .track-dots i:nth-child(5) { left: 100%; }
+    .thumb {
+      position: absolute;
+      top: 50%;
+      left: calc(14px + (100% - 28px) * var(--p, 0));
+      z-index: 4;
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      background: var(--thumb);
+      box-shadow: var(--thumb-shadow);
+      transform: translate(-50%, -50%) scale(1);
+      transition: left 0.28s cubic-bezier(0.22, 1.28, 0.36, 1), transform 0.18s cubic-bezier(0.22, 1.28, 0.36, 1);
+      pointer-events: none;
+    }
+    .track:not(.is-disabled):hover .thumb,
+    .track:not(.is-disabled):focus-within .thumb,
+    .track:not(.is-disabled).is-dragging .thumb {
+      transform: translate(-50%, -50%) scale(1.16);
+    }
+    /* While the pointer is down the thumb has to follow it without easing;
+       the release puts the easing back. */
+    .track.is-dragging .thumb { transition: transform 0.18s cubic-bezier(0.22, 1.28, 0.36, 1); }
+    .track.is-dragging .track-fill { transition: opacity 0.16s ease; }
+    .track > input[type="range"] {
+      position: absolute;
+      inset: 0;
+      z-index: 5;
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      opacity: 0;
+      background: transparent;
+      cursor: pointer;
+      -webkit-appearance: none;
+      appearance: none;
+    }
+    /* Thumb width matches the 28px visual thumb so click position maps exactly
+       onto the 14px-inset travel used by .track-fill and .thumb. */
+    .track > input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      background: transparent;
+      cursor: pointer;
+    }
+    .track > input[type="range"]::-webkit-slider-runnable-track { background: transparent; }
+    .track > input[type="range"]:disabled { cursor: default; }
+
+    .track-labels { position: relative; height: 17px; margin: 8px 14px 0; }
+    .track-labels button {
+      position: absolute;
+      top: 0;
+      padding: 0 2px;
+      border: 0;
+      background: none;
+      color: var(--muted);
+      font-size: 10px;
+      line-height: 17px;
+      white-space: nowrap;
+      transform: translateX(-50%);
+      cursor: pointer;
+    }
+    .track-labels button:nth-child(1) { left: 0; }
+    .track-labels button:nth-child(2) { left: 25%; }
+    .track-labels button:nth-child(3) { left: 50%; }
+    .track-labels button:nth-child(4) { left: 75%; }
+    .track-labels button:nth-child(5) { left: 100%; }
+    .track-labels button:hover { color: var(--text); }
+    .track-labels button.active { color: var(--accent); font-weight: 600; }
+    .track-labels button:disabled { cursor: default; }
+    .track-labels button:disabled:hover { color: var(--muted); }
+    .track-labels button:disabled.active:hover { color: var(--accent); }
+
+    /* The site-override slider carries one step more than the level slider
+       (its last step is the site's own custom feature set), so it spreads the
+       dots and labels over six positions. */
+    #siteOverrideTrack .track-dots i:nth-child(1) { left: 0; }
+    #siteOverrideTrack .track-dots i:nth-child(2) { left: 20%; }
+    #siteOverrideTrack .track-dots i:nth-child(3) { left: 40%; }
+    #siteOverrideTrack .track-dots i:nth-child(4) { left: 60%; }
+    #siteOverrideTrack .track-dots i:nth-child(5) { left: 80%; }
+    #siteOverrideTrack .track-dots i:nth-child(6) { left: 100%; }
+    #siteOverrideLabels button:nth-child(1) { left: 0; }
+    #siteOverrideLabels button:nth-child(2) { left: 20%; }
+    #siteOverrideLabels button:nth-child(3) { left: 40%; }
+    #siteOverrideLabels button:nth-child(4) { left: 60%; }
+    #siteOverrideLabels button:nth-child(5) { left: 80%; }
+    #siteOverrideLabels button:nth-child(6) { left: 100%; }
+
+    /* toggle switch: label on the left, pill on the right */
+    .switch {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      min-height: 24px;
+      padding: 1px 0;
+      font-size: 11px;
+      cursor: pointer;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+    .switch-label { min-width: 0; }
+    .switch input {
+      position: absolute;
+      top: 50%;
+      left: 0;
+      width: 1px;
+      height: 1px;
+      margin: 0;
+      opacity: 0;
+      pointer-events: none;
+    }
+    .switch-track {
+      position: relative;
+      flex: none;
+      width: 34px;
+      height: 20px;
+      border-radius: 999px;
+      background: var(--track);
+      transition: background 0.18s ease;
+    }
+    .switch-track::after {
+      content: "";
+      position: absolute;
+      top: 50%;
+      left: 10px;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: var(--dot);
+      transform: translate(-50%, -50%);
+      transition: left 0.2s cubic-bezier(0.22, 1.28, 0.36, 1), background 0.18s ease;
+    }
+    .switch input:checked + .switch-track { background: var(--accent); }
+    /* A pure-white thumb reads as "on" against both accent tints. */
+    .switch input:checked + .switch-track::after { left: 24px; background: var(--thumb); }
+    .switch input:focus-visible + .switch-track { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .switch:has(input:disabled) { cursor: default; }
+
+    /* custom panel */
+    .custom-panel-body { margin-top: 10px; padding-top: 5px; border-top: 1px solid var(--line); }
+
+    /* status */
+    .status { margin: 8px 2px 0; font-size: 11px; color: var(--muted); }
+    .status-line { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .status-strong { color: var(--strong); }
+    .hint { margin: 4px 0 0; font-size: 11px; color: var(--muted); }
+    .warn { margin: 5px 0 0; font-size: 11px; color: var(--warn); }
+    .error { margin: 5px 0 0; font-size: 11px; color: var(--error); word-break: break-word; }
+    .link-btn {
+      padding: 2px 0;
+      margin-top: 2px;
+      border: 0;
+      background: none;
+      color: var(--accent);
+      font-size: 11px;
+      text-decoration: underline;
+      cursor: pointer;
+    }
+
+    /* labeled toolbar */
+    .toolbar {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      margin-top: 10px;
+      border-top: 1px solid var(--line);
+      border-bottom: 1px solid var(--line);
+      background: var(--bar);
+    }
+    .toolbar button {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 36px;
+      padding: 0;
+      border: 0;
+      background: var(--bar);
+      color: var(--muted);
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .toolbar button + button { border-left: 1px solid var(--line); }
+    .toolbar button:hover { background: var(--hover); color: var(--text); }
+    .toolbar button svg { flex: none; width: 16px; height: 16px; }
+
+    /* collapsible sections: a 0fr -> 1fr grid row animates the height, and the
+       inner box clips the content while it opens or closes */
+    .collapsible {
+      display: grid;
+      grid-template-rows: 0fr;
+      opacity: 0;
+      transition: grid-template-rows 0.26s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+    }
+    .collapsible.is-open { grid-template-rows: 1fr; opacity: 1; }
+    .collapsible-inner { overflow: hidden; min-height: 0; }
+
+    /* collapsible detail */
+    .more-toggle {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      width: 100%;
+      height: 30px;
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .more-toggle:hover { color: var(--text); }
+    .more-toggle svg {
+      flex: none;
+      width: 13px;
+      height: 13px;
+      transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .more-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+    .more-panel-body { padding: 2px 10px 12px; }
+    .site-custom-panel-body { margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--line); }
+    .field-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+    .field-label { display: block; margin-bottom: 4px; font-size: 10.5px; color: var(--muted); }
+    .field-head .field-label { margin-bottom: 0; }
+    .field-value { flex: none; font-size: 10.5px; font-weight: 600; color: var(--text); }
+    .more-panel .switch { margin-top: 9px; }
+    .diag {
+      margin-top: 9px;
+      padding-top: 7px;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 10px;
+      line-height: 1.5;
+      word-break: break-word;
+    }
   </style>
 </head>
 <body>
-  <h1>Dopamine Blocker</h1>
-  <div class="row toggle-row">
-    <label><input type="checkbox" id="enabled" /> 有効</label>
-    <span id="modeBadge" class="badge">レベル</span>
+  <header class="topbar">
+    <span id="siteHost">—</span>
+    <span id="blockBadge" hidden>ブロック対象</span>
+  </header>
+
+  <button type="button" id="powerBtn" aria-pressed="true" aria-label="このサイトでの有効/無効">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+      <path d="M12 3v9" />
+      <path d="M7.5 6.4a7.5 7.5 0 1 0 9 0" />
+    </svg>
+  </button>
+
+  <div class="main-controls" id="mainControls">
+    <section class="card">
+      <div class="card-head">
+        <div class="level-name" id="levelName">オフ</div>
+        <div class="level-sub" id="levelSub">全サイト</div>
+      </div>
+
+      <div class="track" id="levelTrack">
+        <div class="track-dots" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+        <div class="track-fill"></div>
+        <div class="thumb" aria-hidden="true"></div>
+        <input type="range" id="levelSlider" min="0" max="4" step="1" value="0" aria-label="レベル" />
+      </div>
+
+      <div class="track-labels" id="levelLabels">
+        <button type="button" data-level="0">0</button>
+        <button type="button" data-level="1">1</button>
+        <button type="button" data-level="2">2</button>
+        <button type="button" data-level="3">MAX</button>
+        <button type="button" data-level="4">カスタム</button>
+      </div>
+
+      <div class="collapsible" id="customPanel" inert aria-hidden="true">
+        <div class="collapsible-inner">
+          <div class="custom-panel-body">
+            <label class="switch"><span class="switch-label">モノクロ</span><input type="checkbox" data-feat="mono" /><span class="switch-track" aria-hidden="true"></span></label>
+            <label class="switch"><span class="switch-label">ファビコン排除</span><input type="checkbox" data-feat="favicon" /><span class="switch-track" aria-hidden="true"></span></label>
+            <label class="switch"><span class="switch-label">アニメーション停止</span><input type="checkbox" data-feat="animStop" /><span class="switch-track" aria-hidden="true"></span></label>
+            <label class="switch"><span class="switch-label">画像テキスト枠</span><input type="checkbox" data-feat="imageFrame" /><span class="switch-track" aria-hidden="true"></span></label>
+            <label class="switch"><span class="switch-label">画像削除</span><input type="checkbox" data-feat="imageRemove" /><span class="switch-track" aria-hidden="true"></span></label>
+            <label class="switch"><span class="switch-label">自動再生停止＋ミュート</span><input type="checkbox" data-feat="mediaMute" /><span class="switch-track" aria-hidden="true"></span></label>
+            <label class="switch"><span class="switch-label">Shorts遷移阻止</span><input type="checkbox" data-feat="shortsBlock" /><span class="switch-track" aria-hidden="true"></span></label>
+            <label class="switch"><span class="switch-label">動画・Canvasブロック</span><input type="checkbox" data-feat="videoCanvasBlock" /><span class="switch-track" aria-hidden="true"></span></label>
+            <label class="switch"><span class="switch-label">WebGL無効化</span><input type="checkbox" data-feat="webglDisable" /><span class="switch-track" aria-hidden="true"></span></label>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card text-filter">
+      <label class="switch"><span class="switch-label">文章フィルター</span><input type="checkbox" id="textFilterEnabled" /><span class="switch-track" aria-hidden="true"></span></label>
+      <div class="hint" id="textFilterStatus"></div>
+    </section>
+
+    <div class="status">
+      <div class="status-line">
+        <span class="status-strong" id="statusLevel">有効レベル 0</span>
+        <span id="statusSource"></span>
+      </div>
+      <div class="hint" id="levelHint" hidden></div>
+      <div class="warn" id="overrideResidual" hidden></div>
+      <button type="button" class="link-btn" id="clearOverrideResidualBtn" hidden>脱出設定を解除</button>
+      <div class="error" id="dnrError" hidden></div>
+    </div>
   </div>
 
-  <h2>今のサイト</h2>
-  <div class="site" id="siteHost"></div>
-  <div class="hint" id="blockBadge"></div>
-  <div class="hint" id="siteState"></div>
-  <div class="hint" id="classifierInfo"></div>
-  <div class="hint" id="levelChangeInfo"></div>
-  <div class="hint warn" id="monoDiagnosisInfo" style="display:none;"></div>
+  <nav class="toolbar">
+    <button type="button" id="reloadTabBtn" aria-label="このタブをリロード" title="このタブをリロード">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M20.5 12a8.5 8.5 0 1 1-2.5-6" />
+        <path d="M20.5 3.5V8h-4.5" />
+      </svg>
+      <span>このタブをリロード</span>
+    </button>
+    <button type="button" id="optionsBtn" aria-label="設定を開く" title="設定を開く">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="3.1" />
+        <path d="M19.1 14.6a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5v.3a2 2 0 1 1-4 0v-.2a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H2.3a2 2 0 1 1 0-4h.2a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3h.1a1.6 1.6 0 0 0 1-1.5v-.3a2 2 0 1 1 4 0v.2a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8v.1a1.6 1.6 0 0 0 1.5 1h.3a2 2 0 1 1 0 4h-.2a1.6 1.6 0 0 0-1.5 1Z" />
+      </svg>
+      <span>設定を開く</span>
+    </button>
+  </nav>
 
-  <h2>文章フィルター</h2>
-  <div class="toggle-row"><label><input type="checkbox" id="textFilterEnabled" /> 刺激的な文章を非表示</label></div>
-  <div class="hint" id="textFilterStatus"></div>
-  <div class="hint">送信内容: 見出し・リンクタイトル・キャプション・投稿本文（Adaption API に送信）</div>
+  <button type="button" class="more-toggle" id="toggleMoreBtn" aria-expanded="false" aria-controls="morePanel">
+    <span id="toggleMoreText">詳細を表示</span>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M6 9.5 12 15.5 18 9.5" />
+    </svg>
+  </button>
 
-  <h2>レベル（0 / 1 / 2 / MAX）</h2>
-  <div class="levels" id="levelButtons">
-    <button class="level-btn" data-level="0">0 オフ</button>
-    <button class="level-btn" data-level="1">1 軽い</button>
-    <button class="level-btn" data-level="2">2 中</button>
-    <button class="level-btn" data-level="3">MAX</button>
-  </div>
-  <div class="hint" id="levelHint">レベルを押すと全体のレベルが変わり、すべてのサイトに適用されます。</div>
+  <div class="more-panel collapsible" id="morePanel" inert aria-hidden="true">
+    <div class="collapsible-inner">
+      <div class="more-panel-body">
+        <div class="field" id="siteOverrideField">
+          <div class="field-head">
+            <label class="field-label" for="siteOverrideSlider">このサイトの上書き</label>
+            <span class="field-value" id="siteOverrideValue">グローバルに従う</span>
+          </div>
+          <div class="track" id="siteOverrideTrack">
+            <div class="track-dots" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+            <div class="track-fill"></div>
+            <div class="thumb" aria-hidden="true"></div>
+            <input type="range" id="siteOverrideSlider" min="0" max="5" step="1" value="0" aria-label="このサイトの上書き" />
+          </div>
+          <div class="track-labels" id="siteOverrideLabels">
+            <button type="button" data-override="0">自動</button>
+            <button type="button" data-override="1">0</button>
+            <button type="button" data-override="2">1</button>
+            <button type="button" data-override="3">2</button>
+            <button type="button" data-override="4">MAX</button>
+            <button type="button" data-override="5">カスタム</button>
+          </div>
 
-  <h2>このサイトの上書き</h2>
-  <select id="siteOverride">
-    <option value="">グローバルに従う</option>
-    <option value="0">0 オフ</option>
-    <option value="1">1 軽い</option>
-    <option value="2">2 中</option>
-    <option value="3">MAX</option>
-  </select>
-  <div class="hint" id="overrideHint"></div>
-  <div class="hint warn" id="overrideResidual" style="display:none;"></div>
-  <button id="clearOverrideResidualBtn" style="display:none;margin-top:4px;">脱出設定を解除</button>
+          <div class="site-custom-panel collapsible" id="siteCustomPanel" inert aria-hidden="true">
+            <div class="collapsible-inner">
+              <div class="site-custom-panel-body">
+                <label class="switch"><span class="switch-label">モノクロ</span><input type="checkbox" data-site-feat="mono" /><span class="switch-track" aria-hidden="true"></span></label>
+                <label class="switch"><span class="switch-label">ファビコン排除</span><input type="checkbox" data-site-feat="favicon" /><span class="switch-track" aria-hidden="true"></span></label>
+                <label class="switch"><span class="switch-label">アニメーション停止</span><input type="checkbox" data-site-feat="animStop" /><span class="switch-track" aria-hidden="true"></span></label>
+                <label class="switch"><span class="switch-label">画像テキスト枠</span><input type="checkbox" data-site-feat="imageFrame" /><span class="switch-track" aria-hidden="true"></span></label>
+                <label class="switch"><span class="switch-label">画像削除</span><input type="checkbox" data-site-feat="imageRemove" /><span class="switch-track" aria-hidden="true"></span></label>
+                <label class="switch"><span class="switch-label">自動再生停止＋ミュート</span><input type="checkbox" data-site-feat="mediaMute" /><span class="switch-track" aria-hidden="true"></span></label>
+                <label class="switch"><span class="switch-label">Shorts遷移阻止</span><input type="checkbox" data-site-feat="shortsBlock" /><span class="switch-track" aria-hidden="true"></span></label>
+                <label class="switch"><span class="switch-label">動画・Canvasブロック</span><input type="checkbox" data-site-feat="videoCanvasBlock" /><span class="switch-track" aria-hidden="true"></span></label>
+                <label class="switch"><span class="switch-label">WebGL無効化</span><input type="checkbox" data-site-feat="webglDisable" /><span class="switch-track" aria-hidden="true"></span></label>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="hint" id="overrideHint"></div>
 
-  <h2>カスタムモード</h2>
-  <div class="toggle-row">
-    <label><input type="checkbox" id="customModeToggle" /> カスタムモードを使う</label>
-  </div>
-  <div id="customPanel" style="display:none;">
-    <label class="toggle-row"><input type="checkbox" data-feat="mono" /> モノクロ</label>
-    <label class="toggle-row"><input type="checkbox" data-feat="favicon" /> ファビコン排除</label>
-    <label class="toggle-row"><input type="checkbox" data-feat="animStop" /> アニメーション停止</label>
-    <label class="toggle-row"><input type="checkbox" data-feat="imageFrame" /> 画像テキスト枠</label>
-    <label class="toggle-row"><input type="checkbox" data-feat="imageRemove" /> 画像削除</label>
-    <label class="toggle-row"><input type="checkbox" data-feat="mediaMute" /> 自動再生停止＋ミュート</label>
-    <label class="toggle-row"><input type="checkbox" data-feat="shortsBlock" /> Shorts遷移阻止</label>
-    <label class="toggle-row"><input type="checkbox" data-feat="videoCanvasBlock" /> 動画・Canvasブロック</label>
-    <label class="toggle-row"><input type="checkbox" data-feat="webglDisable" /> WebGL無効化</label>
-    <div class="hint">チェックは保存ボタンを押すまで反映されません。</div>
-    <button id="saveCustomBtn" style="margin-top:6px;width:100%;">カスタム設定を保存</button>
-  </div>
+        <label class="switch"><span class="switch-label">サイトブロッカー</span><input type="checkbox" id="siteBlocker" /><span class="switch-track" aria-hidden="true"></span></label>
 
-  <h2>サイトブロッカー</h2>
-  <div class="toggle-row">
-    <label><input type="checkbox" id="siteBlocker" checked /> サイトブロッカー</label>
-  </div>
-  <div class="hint">ONのときだけ、ブロック対象ドメインがMAXのときにブロックページへリダイレクトします。OFFでもレベルの効果は効きます。</div>
+        <label class="switch"><span class="switch-label">リーディング表示で画像を表示</span><input type="checkbox" id="readingImages" checked /><span class="switch-track" aria-hidden="true"></span></label>
 
-  <h2>リーディング</h2>
-  <div class="hint">MAXのとき、記事ページは自動でリーディング表示になります。</div>
-  <div class="toggle-row" style="margin-top:6px;">
-    <label><input type="checkbox" id="readingImages" checked /> 画像を表示</label>
+        <div class="diag">
+          <div id="siteState"></div>
+          <div id="classifierInfo"></div>
+          <div id="levelChangeInfo"></div>
+          <div class="warn" id="monoDiagnosisInfo" style="display:none;"></div>
+        </div>
+      </div>
+    </div>
   </div>
 
-  <div class="row" style="margin-top:10px;">
-    <button id="reloadTabBtn" style="width:100%;">このタブをリロード</button>
-  </div>
-  <div class="row">
-    <button id="optionsBtn" style="width:100%;">設定を開く</button>
-  </div>
-  <div id="dnrError" style="display:none;color:#c0392b;font-size:12px;padding:6px 10px;"></div>
   <script src="shared.js"></script>
   <script src="popup.js"></script>
 </body>

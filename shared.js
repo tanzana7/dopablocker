@@ -199,6 +199,40 @@
     return v;
   }
 
+  // Site power switch and site custom mode are both keyed by exact host, so a
+  // subdomain never silently inherits the parent's switch.
+  function normalizeTruthyHostMap(map) {
+    const out = {};
+    if (!map || typeof map !== "object") return out;
+    for (const key of Object.keys(map)) {
+      const host = normalizeHost(key);
+      if (!host) continue;
+      if (!map[key]) continue;
+      out[host] = true;
+    }
+    return out;
+  }
+
+  function normalizeDisabledSites(map) {
+    return normalizeTruthyHostMap(map);
+  }
+
+  function isHostDisabled(disabledSites, host) {
+    const key = normalizeHost(host);
+    if (!key || !disabledSites || typeof disabledSites !== "object") return false;
+    return disabledSites[key] === true;
+  }
+
+  function normalizeSiteCustomModes(map) {
+    return normalizeTruthyHostMap(map);
+  }
+
+  function isSiteCustomMode(siteCustomModes, host) {
+    const key = normalizeHost(host);
+    if (!key || !siteCustomModes || typeof siteCustomModes !== "object") return false;
+    return siteCustomModes[key] === true;
+  }
+
   let logChain = Promise.resolve();
   function logEvent(type, host, details) {
     try {
@@ -286,6 +320,10 @@
     mergeCustomSettings,
     normalizeSiteCustomSettings,
     findSiteCustomSettingsForHost,
+    normalizeDisabledSites,
+    isHostDisabled,
+    normalizeSiteCustomModes,
+    isSiteCustomMode,
     syntheticLevelFromFeatures,
     CUSTOM_FEATURES,
     log: logEvent,

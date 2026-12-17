@@ -17,6 +17,21 @@ importScripts("shared.js", "llm-text-filter.js");
   const normalizeCustomSettings = S.normalizeCustomSettings || ((o) => (o || {}));
   const mergeCustomSettings = S.mergeCustomSettings || ((g, s) => Object.assign({}, normalizeCustomSettings(g), s || {}));
   const normalizeSiteCustomSettings = S.normalizeSiteCustomSettings || ((m) => (m || {}));
+  const findSiteCustomSettingsForHost = S.findSiteCustomSettingsForHost || ((m, h) => {
+    const k = normalizeHost(h);
+    const v = k && m ? m[k] : null;
+    return (v && typeof v === "object") ? v : null;
+  });
+  const normalizeDisabledSites = S.normalizeDisabledSites || ((m) => (m || {}));
+  const isHostDisabled = S.isHostDisabled || ((m, h) => {
+    const k = normalizeHost(h);
+    return !!(k && m && m[k] === true);
+  });
+  const normalizeSiteCustomModes = S.normalizeSiteCustomModes || ((m) => (m || {}));
+  const isSiteCustomMode = S.isSiteCustomMode || ((m, h) => {
+    const k = normalizeHost(h);
+    return !!(k && m && m[k] === true);
+  });
   const findOverrideForHost = S.findOverrideForHost || ((o, h) => {
     const k = normalizeHost(h);
     if (o && typeof o[k] === "number") return { key: k, level: clampLevel(o[k], 0) };
@@ -40,12 +55,14 @@ importScripts("shared.js", "llm-text-filter.js");
     customSettings: {},
     readingImages: true,
     siteBlockerEnabled: true,
+    disabledSites: {},
+    siteCustomModes: {},
     textFilterEnabled: false,
     textFilterPreset: LLM.DEFAULT_PRESET,
   };
 
-  const RULE_KEYS = ["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "siteCustomSettings", "blockedDomains", "siteBlockerEnabled", "mode", "customSettings", "classifierMode"];
-  const SETTINGS_KEYS = ["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "siteCustomSettings", "blockedDomains", "siteBlockerEnabled", "mode", "customSettings", "classifierMode"];
+  const RULE_KEYS = ["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "siteCustomSettings", "disabledSites", "siteCustomModes", "blockedDomains", "siteBlockerEnabled", "mode", "customSettings", "classifierMode"];
+  const SETTINGS_KEYS = ["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "siteCustomSettings", "disabledSites", "siteCustomModes", "blockedDomains", "siteBlockerEnabled", "mode", "customSettings", "classifierMode"];
 
   // Model results are cached per host by content.js (modelCap_<host>). The
   // model only lowers the effective level, so the blocker must use the same cap.
@@ -77,24 +94,32 @@ importScripts("shared.js", "llm-text-filter.js");
       classifierMode: data.classifierMode === "model" ? "model" : "rule",
       customSettings: data.customSettings,
       siteCustomSettings: normalizeSiteCustomSettings(data.siteCustomSettings),
+      disabledSites: normalizeDisabledSites(data.disabledSites),
+      siteCustomModes: normalizeSiteCustomModes(data.siteCustomModes),
     };
   }
 
-  // Effective level that matches content.js: custom mode uses the feature set,
-  // level mode uses overrides, and model mode is capped by the model result.
+  // Effective level that matches content.js. Priority: site power switch,
+  // site custom mode, per-site level override, global custom mode, global level.
   function effectiveLevelForHost(settings, host, overrides, globalLevel, caps) {
     if (!settings.enabled) return 0;
+    if (isHostDisabled(settings.disabledSites, host)) return 0;
+    if (isSiteCustomMode(settings.siteCustomModes, host)) {
+      const siteCustom = findSiteCustomSettingsForHost(settings.siteCustomSettings, host);
+      return syntheticLevelFromFeatures(normalizeCustomSettings(siteCustom));
+    }
+    const withCap = (level) => {
+      if (settings.classifierMode !== "model" || !caps) return level;
+      const cap = findOverrideForHost(caps, host);
+      return cap ? Math.min(level, cap.level) : level;
+    };
+    const found = findOverrideForHost(overrides, host);
+    if (found) return withCap(found.level);
     if (settings.mode === "custom") {
-      const siteCustom = (S.findSiteCustomSettingsForHost ? S.findSiteCustomSettingsForHost(settings.siteCustomSettings, host) : (settings.siteCustomSettings && settings.siteCustomSettings[host]));
-      const merged = mergeCustomSettings(settings.customSettings, siteCustom);
+      const merged = mergeCustomSettings(settings.customSettings, findSiteCustomSettingsForHost(settings.siteCustomSettings, host));
       return syntheticLevelFromFeatures(merged);
     }
-    const base = levelForHost(overrides, host, globalLevel);
-    if (settings.classifierMode === "model" && caps) {
-      const found = findOverrideForHost(caps, host);
-      if (found) return Math.min(base, found.level);
-    }
-    return base;
+    return withCap(clampLevel(globalLevel, 0));
   }
 
   // Effective level for a host, computed from a storage snapshot. Used to
@@ -197,6 +222,8 @@ importScripts("shared.js", "llm-text-filter.js");
     const candidateKeys = Array.from(new Set([
       ...Object.keys(overrides),
       ...Object.keys(settings.siteCustomSettings || {}),
+      ...Object.keys(settings.disabledSites || {}),
+      ...Object.keys(settings.siteCustomModes || {}),
       ...(caps ? Object.keys(caps) : []),
     ]));
     const addRules = [];
