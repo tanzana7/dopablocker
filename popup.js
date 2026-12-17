@@ -9,6 +9,28 @@
   const levelForHost = (o, h, g) => (S.levelForHost ? S.levelForHost(o, h, g) : g);
   const normalizeCustomSettings = (o) => (S.normalizeCustomSettings ? S.normalizeCustomSettings(o) : (o || {}));
   const normalizeSiteCustomSettings = (m) => (S.normalizeSiteCustomSettings ? S.normalizeSiteCustomSettings(m) : (m || {}));
+  const normalizeDisabledSites = (m) => (S.normalizeDisabledSites ? S.normalizeDisabledSites(m) : (m && typeof m === "object" ? m : {}));
+  const isHostDisabled = (m, h) => (S.isHostDisabled ? S.isHostDisabled(m, h) : !!(h && m && m[h]));
+  const normalizeSiteCustomModes = (m) => (S.normalizeSiteCustomModes ? S.normalizeSiteCustomModes(m) : (m && typeof m === "object" ? m : {}));
+  const isSiteCustomMode = (m, h) => (S.isSiteCustomMode ? S.isSiteCustomMode(m, h) : !!(h && m && m[h] === true));
+  const findSiteCustomSettingsForHost = (m, h) => {
+    if (S.findSiteCustomSettingsForHost) return S.findSiteCustomSettingsForHost(m, h);
+    return (h && m && m[h]) ? { host: h, key: h, value: m[h] } : null;
+  };
+  const resolveEffective = (data, h, now) => {
+    if (S.resolveEffective) return S.resolveEffective(data, h, now);
+    return { path: "level", level: clampLevel(data && data.globalLevel, 0), baseUserLevel: clampLevel(data && data.globalLevel, 0), features: normalizeCustomSettings(null), overrideKey: null };
+  };
+
+  // shared.js may hand back the settings map itself or a wrapper around it, so
+  // read the settings off whichever field carries them.
+  function siteCustomSettingsOf(found) {
+    if (!found || typeof found !== "object") return null;
+    if (found.settings) return found.settings;
+    if (found.value) return found.value;
+    if (found.customSettings) return found.customSettings;
+    return found;
+  }
 
   function getStorage(keys) { return new Promise((resolve) => chrome.storage.local.get(keys, (r) => resolve(r || {}))); }
   function setStorage(obj) { return new Promise((resolve) => { try { chrome.storage.local.set(obj, () => { if (chrome.runtime.lastError) { resolve(false); return; } resolve(true); }); } catch (e) { resolve(false); } }); }
@@ -17,13 +39,32 @@
   function liveDebug(tabId) { return new Promise((resolve) => { if (typeof tabId !== "number") { resolve(null); return; } try { chrome.tabs.sendMessage(tabId, { type: "db-get-debug" }, { frameId: 0 }, (res) => { if (chrome.runtime.lastError) { resolve(null); return; } resolve(res && res.ok && res.info ? res.info : null); }); } catch (e) { resolve(null); } }); }
 
   const FEATURES = S.CUSTOM_FEATURES || ["mono","favicon","animStop","imageFrame","imageRemove","mediaMute","shortsBlock","videoCanvasBlock","webglDisable"];
+  const LEVEL_NAMES = ["オフ", "軽い", "中", "MAX"];
+  const MAX_LEVEL = LEVEL_NAMES.length - 1;
+  const CUSTOM_INDEX = 4;
+  // Site-override slider step -> stored override level; step 0 clears the
+  // override and the last step hands the level to the site's own feature set.
+  const OVERRIDE_STEPS = [null, 0, 1, 2, 3];
+  const SITE_CUSTOM_INDEX = 5;
+  const OVERRIDE_VALUES = ["グローバルに従う", "オフ", "軽い", "中", "MAX"];
 
   let currentMode = "level";
   let currentClassifierMode = "rule";
   let currentLevel = 0;
   let host = "";
-  let pageIsHttp = false;
   let debugPollId = null;
+  let overrides = {};
+  let customSettings = normalizeCustomSettings({});
+  let siteCustomModes = {};
+  let siteCustomSettings = normalizeSiteCustomSettings({});
+  let disabledSites = {};
+  let siteOverrideExpiry = {};
+  let escapeOverrides = {};
+  let siteDisabled = false;
+  let siteCustomMode = false;
+  let lastEffectiveLevel = null;
+  let isHttpPage = false;
+  let isEnabled = true;
 
   // Ask the content script in the active tab to apply settings at once.
   // The storage listener in content.js also fires, but a direct message makes
@@ -36,55 +77,329 @@
     } catch (e) {}
   }
 
-  function applyCustomModeUI(on) {
-    document.querySelectorAll(".level-btn").forEach((b) => { b.disabled = !!on; });
-    const so = $("siteOverride");
-    if (so) so.disabled = !!on || !pageIsHttp;
-    const hint = $("levelHint");
-    if (hint) hint.textContent = on
-      ? "カスタムモード中はレベルボタン・サイト別上書きは無効です。"
-      : "レベルを押すと全体のレベルが変わり、すべてのサイトに適用されます。";
+  function setHint(msg) {
+    const el = $("levelHint");
+    if (!el) return;
+    el.textContent = msg || "";
+    el.hidden = !msg;
+  }
+
+  // Every write goes through here so a failed save is reported once.
+  async function save(patch) {
+    const ok = await setStorage(patch);
+    if (!ok) { setHint("保存できませんでした。"); return false; }
+    setHint("");
+    return true;
+  }
+
+  // The site power switch and the whole extension being off both freeze the
+  // per-site controls; the level slider additionally needs no usable host.
+  function levelLocked() { return !isEnabled || siteDisabled; }
+  function overrideLocked() { return levelLocked() || !isHttpPage || !host; }
+
+  function syntheticLevel(settings) {
+    const s = settings || customSettings;
+    return S.syntheticLevelFromFeatures ? S.syntheticLevelFromFeatures(s) : 0;
+  }
+
+  function currentData() {
+    return {
+      enabled: isEnabled,
+      globalLevel: currentLevel,
+      siteOverrides: overrides,
+      siteOverrideExpiry: siteOverrideExpiry,
+      escapeOverrides: escapeOverrides,
+      siteCustomSettings: siteCustomSettings,
+      disabledSites: disabledSites,
+      siteCustomModes: siteCustomModes,
+      mode: currentMode,
+      customSettings: customSettings,
+    };
+  }
+
+  function effectiveNow() {
+    const eff = resolveEffective(currentData(), host, Date.now());
+    const lvl = typeof eff.level === "number" ? eff.level : 0;
+    return {
+      path: eff.path || "off",
+      level: lvl,
+      baseUserLevel: typeof eff.baseUserLevel === "number" ? eff.baseUserLevel : lvl,
+      features: normalizeCustomSettings(eff.features),
+      overrideKey: eff.overrideKey || null,
+      escaped: !!eff.escaped,
+    };
+  }
+
+  function siteCustomLevel() {
+    const found = siteCustomSettingsOf(findSiteCustomSettingsForHost(siteCustomSettings, host));
+    return syntheticLevel(normalizeCustomSettings(found));
+  }
+
+  function sliderIndex() {
+    return currentMode === "custom" ? CUSTOM_INDEX : clampLevel(currentLevel, 0);
+  }
+
+  function inheritedOverride() {
+    return (S.findOverrideForHost ? S.findOverrideForHost(overrides, host) : null) || null;
+  }
+
+  // Step index of the site-override slider: 0 follows the global value, 1-4 map
+  // to level 0-MAX and 5 is this site's own custom feature set.
+  function overrideIndex() {
+    if (siteCustomMode) return SITE_CUSTOM_INDEX;
+    const v = overrides[host];
+    if (typeof v !== "number") return 0;
+    return Math.min(MAX_LEVEL, clampLevel(v, 0)) + 1;
+  }
+
+  // Shared geometry of the stepped sliders: a single --p (0..1) drives the fill
+  // width and the thumb position, is-on hides the fill at the leftmost step, and
+  // the dots up to the current step switch to the on-fill colour.
+  function paintTrack(track, slider, idx, maxIdx) {
+    const max = maxIdx > 0 ? maxIdx : 1;
+    const i = Math.max(0, Math.min(max, idx));
+    const p = i / max;
+    if (track) {
+      track.style.setProperty("--p", String(p));
+      track.classList.toggle("is-on", i > 0);
+      track.querySelectorAll(".track-dots i").forEach((dot, n) => { dot.classList.toggle("is-on", n <= i); });
+    }
+    if (slider) slider.value = String(i);
+  }
+
+  function paintLabelGroup(groupId, dataAttr, idx) {
+    document.querySelectorAll("#" + groupId + " button").forEach((b) => {
+      b.classList.toggle("active", parseInt(b.getAttribute(dataAttr), 10) === idx);
+    });
+  }
+
+  // Visual state of the stepped level slider: fill, thumb, labels and name.
+  function paintSlider(idx) {
+    const i = Math.max(0, Math.min(CUSTOM_INDEX, idx));
+    paintTrack($("levelTrack"), $("levelSlider"), i, CUSTOM_INDEX);
+    paintLabelGroup("levelLabels", "data-level", i);
+    const nameEl = $("levelName");
+    if (nameEl) nameEl.textContent = i === CUSTOM_INDEX ? "カスタム" : LEVEL_NAMES[i] || LEVEL_NAMES[0];
+  }
+
+  function paintOverride(idx) {
+    const i = Math.max(0, Math.min(SITE_CUSTOM_INDEX, idx));
+    paintTrack($("siteOverrideTrack"), $("siteOverrideSlider"), i, SITE_CUSTOM_INDEX);
+    paintLabelGroup("siteOverrideLabels", "data-override", i);
+    const valueEl = $("siteOverrideValue");
+    if (valueEl) {
+      valueEl.textContent = i === SITE_CUSTOM_INDEX
+        ? "カスタム（実効レベル " + siteCustomLevel() + "）"
+        : (OVERRIDE_VALUES[i] || OVERRIDE_VALUES[0]);
+    }
+  }
+
+  // Sub line under the level name: where the current level comes from.
+  // Uses the same order and missing-value handling as resolveEffective.
+  function paintLevelSub(idx) {
+    const el = $("levelSub");
+    if (!el) return;
+    const eff = effectiveNow();
+    if (eff.path === "off") { el.textContent = (!isEnabled ? "拡張全体がオフ" : "このサイトでオフ") + "（有効レベル 0）"; return; }
+    if (eff.escaped) {
+      // The escape leaves the model cap in force, so prefer the live level.
+      const shown = typeof lastEffectiveLevel === "number" ? lastEffectiveLevel : eff.level;
+      el.textContent = "一時解除中（実効レベル " + shown + "）";
+      return;
+    }
+    if (eff.path === "siteCustom") { el.textContent = "サイトカスタム 実効レベル " + eff.level; return; }
+    if (eff.path === "override") { el.textContent = "上書き: レベル " + eff.level; return; }
+    if (eff.path === "custom") { el.textContent = "全体カスタム 実効レベル " + eff.level; return; }
+    const found = inheritedOverride();
+    el.textContent = found ? "継承: " + found.key : "全サイト";
+  }
+
+  function sourceLabel() {
+    const eff = effectiveNow();
+    if (eff.escaped) return "一時解除";
+    if (eff.path === "siteCustom") return "サイトカスタム";
+    if (eff.path === "override") return "上書き";
+    if (inheritedOverride()) return "継承";
+    if (eff.path === "custom") return "カスタム";
+    if (eff.path === "level") return "グローバル";
+    return "全体";
+  }
+
+  // Effective level used when the content script cannot report one.
+  function fallbackLevel() {
+    return effectiveNow().level;
+  }
+
+  function paintStatus() {
+    const levelEl = $("statusLevel");
+    const sourceEl = $("statusSource");
+    // Both states force the effective level to 0; the state text is the
+    // headline and the source slot carries the level.
+    if (siteDisabled) {
+      if (levelEl) levelEl.textContent = "このサイトでオフ";
+      if (sourceEl) sourceEl.textContent = "有効レベル 0";
+      return;
+    }
+    if (!isEnabled) {
+      if (levelEl) levelEl.textContent = "拡張全体がオフ";
+      if (sourceEl) sourceEl.textContent = "有効レベル 0";
+      return;
+    }
+    const shown = typeof lastEffectiveLevel === "number" ? lastEffectiveLevel : fallbackLevel();
+    if (levelEl) levelEl.textContent = "有効レベル " + shown;
+    if (sourceEl) sourceEl.textContent = sourceLabel();
+  }
+
+  function paintAll() {
+    // A site that is switched off keeps its slider where it was set: the
+    // .is-off dimming and the status line carry the off state instead.
+    const idx = sliderIndex();
+    paintSlider(idx);
+    paintLevelSub(idx);
+    paintOverride(overrideIndex());
+    paintStatus();
+  }
+
+  function paintGlobalFeats() {
+    document.querySelectorAll("[data-feat]").forEach((cb) => { cb.checked = !!customSettings[cb.getAttribute("data-feat")]; });
+  }
+
+  function paintSiteFeats() {
+    const found = siteCustomSettingsOf(findSiteCustomSettingsForHost(siteCustomSettings, host));
+    const settings = normalizeCustomSettings(found);
+    document.querySelectorAll("[data-site-feat]").forEach((cb) => { cb.checked = !!settings[cb.getAttribute("data-site-feat")]; });
+  }
+
+  function syncDisabled() {
+    const levelOff = levelLocked();
+    const overrideOff = overrideLocked();
+
+    const main = $("mainControls");
+    if (main) main.classList.toggle("is-off", !isEnabled || siteDisabled);
+
+    const levelTrack = $("levelTrack");
+    if (levelTrack) levelTrack.classList.toggle("is-disabled", levelOff);
+    const levelSlider = $("levelSlider");
+    if (levelSlider) levelSlider.disabled = levelOff;
+    document.querySelectorAll("#levelLabels button").forEach((b) => { b.disabled = levelOff; });
+    document.querySelectorAll("[data-feat]").forEach((cb) => { cb.disabled = levelOff; });
+    document.querySelectorAll("[data-site-feat]").forEach((cb) => { cb.disabled = levelOff; });
+
+    // Global custom mode does not lock the per-site override: a site can still
+    // carry its own level or its own feature set.
+    const overrideField = $("siteOverrideField");
+    if (overrideField) overrideField.classList.toggle("is-off", overrideOff);
+    const overrideTrack = $("siteOverrideTrack");
+    if (overrideTrack) overrideTrack.classList.toggle("is-disabled", overrideOff);
+    const overrideSlider = $("siteOverrideSlider");
+    if (overrideSlider) overrideSlider.disabled = overrideOff;
+    document.querySelectorAll("#siteOverrideLabels button").forEach((b) => { b.disabled = overrideOff; });
+
+    const siteBlocker = $("siteBlocker");
+    if (siteBlocker) {
+      siteBlocker.disabled = levelOff;
+      const row = siteBlocker.closest(".switch");
+      if (row) row.classList.toggle("is-off", levelOff);
+    }
+    const reading = $("readingImages");
+    if (reading) {
+      reading.disabled = levelOff;
+      const row = reading.closest(".switch");
+      if (row) row.classList.toggle("is-off", levelOff);
+    }
+
+    // The text filter card sits inside .main-controls, which already dims it.
+    const textFilter = $("textFilterEnabled");
+    if (textFilter) textFilter.disabled = levelOff;
+  }
+
+  // Collapsed panels keep their contents out of the tab order and out of the
+  // accessibility tree while the grid row animates shut.
+  function setCollapsible(node, open) {
+    if (!node) return;
+    node.classList.toggle("is-open", open);
+    node.toggleAttribute("inert", !open);
+    if (open) node.removeAttribute("aria-hidden");
+    else node.setAttribute("aria-hidden", "true");
+  }
+
+  function syncCustomPanel() {
+    // The global feature set belongs to global custom mode; each site's own set
+    // has its own panel under the override slider.
+    setCollapsible($("customPanel"), currentMode === "custom");
+    paintGlobalFeats();
+  }
+
+  function syncSiteCustomPanel() {
+    setCollapsible($("siteCustomPanel"), siteCustomMode);
+    paintSiteFeats();
+  }
+
+  function syncPower() {
+    const btn = $("powerBtn");
+    if (!btn) return;
+    btn.disabled = !isEnabled || !isHttpPage || !host;
+    btn.setAttribute("aria-pressed", siteDisabled ? "false" : "true");
   }
 
   async function init() {
-    const data = await getStorage(["enabled","globalLevel","siteOverrides","siteOverrideExpiry","escapeOverrides","classifierMode","mode","customSettings","readingImages","siteBlockerEnabled","blockedDomains","textFilterEnabled","textFilterPreset","adaptionApiKey"]);
-    const enabled = data.enabled !== false;
-    $("enabled").checked = enabled;
+    const data = await getStorage(["enabled","globalLevel","siteOverrides","siteOverrideExpiry","escapeOverrides","classifierMode","mode","customSettings","disabledSites","siteCustomModes","siteCustomSettings","readingImages","siteBlockerEnabled","blockedDomains","textFilterEnabled","textFilterPreset","adaptionApiKey"]);
+    isEnabled = data.enabled !== false;
     currentMode = data.mode === "custom" ? "custom" : "level";
     currentClassifierMode = data.classifierMode === "model" ? "model" : "rule";
-    const initSynth = currentMode === "custom" ? (S.syntheticLevelFromFeatures ? S.syntheticLevelFromFeatures(normalizeCustomSettings(data.customSettings)) : 0) : 0;
-    $("modeBadge").textContent = currentMode === "custom" ? "カスタム（実効レベル " + initSynth + "）" : "レベル";
-    $("customModeToggle").checked = (currentMode === "custom");
-    $("customPanel").style.display = currentMode === "custom" ? "block" : "none";
-    const cs = normalizeCustomSettings(data.customSettings);
-    document.querySelectorAll("[data-feat]").forEach((cb) => { cb.checked = !!cs[cb.getAttribute("data-feat")]; });
-    $("readingImages").checked = (data.readingImages !== false);
-    $("siteBlocker").checked = (data.siteBlockerEnabled !== false);
-    $("textFilterEnabled").checked = data.textFilterEnabled === true;
+    currentLevel = clampLevel(data.globalLevel, 0);
+    customSettings = normalizeCustomSettings(data.customSettings);
+    const expiryMap = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
+    const nowTs = Date.now();
+    siteOverrideExpiry = Object.assign({}, expiryMap);
+    disabledSites = normalizeDisabledSites(data.disabledSites);
+    const rawModes = normalizeSiteCustomModes(data.siteCustomModes);
+    siteCustomModes = {};
+    for (const k of Object.keys(rawModes)) {
+      const exp = expiryMap[k];
+      if (exp && nowTs > exp) continue;
+      siteCustomModes[k] = rawModes[k];
+    }
+    const rawSiteCustom = normalizeSiteCustomSettings(data.siteCustomSettings);
+    siteCustomSettings = {};
+    for (const k of Object.keys(rawSiteCustom)) {
+      const exp = expiryMap[k];
+      if (exp && nowTs > exp) continue;
+      siteCustomSettings[k] = rawSiteCustom[k];
+    }
+    escapeOverrides = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? Object.assign({}, data.escapeOverrides) : {};
+
+    const reading = $("readingImages");
+    if (reading) reading.checked = (data.readingImages !== false);
+    const siteBlocker = $("siteBlocker");
+    if (siteBlocker) siteBlocker.checked = data.siteBlockerEnabled !== false;
+    const textFilter = $("textFilterEnabled");
+    if (textFilter) textFilter.checked = data.textFilterEnabled === true;
     renderTextFilterStatus(data.adaptionApiKey, null);
 
     const tab = await activeTab();
     let tabUrl = "";
     try { tabUrl = tab && tab.url ? tab.url : ""; } catch (e) { tabUrl = ""; }
-    const isHttp = /^https?:\/\//i.test(tabUrl);
-    pageIsHttp = isHttp;
-    applyCustomModeUI(currentMode === "custom");
+    isHttpPage = /^https?:\/\//i.test(tabUrl);
     try { host = normalizeHost(new URL(tabUrl).hostname); } catch (e) { host = ""; }
-    $("siteHost").textContent = host || "(不明なページ)";
-
-    const expiryMap0 = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
-    const now0 = Date.now();
-    const rawOverrides0 = normalizeOverrides(data.siteOverrides);
-    const overrides = {};
-    for (const k of Object.keys(rawOverrides0)) { if (expiryMap0[k] && now0 > expiryMap0[k]) continue; overrides[k] = rawOverrides0[k]; }
-    const ov = overrides[host];
-    const sel = $("siteOverride");
-    if (sel) {
-      sel.disabled = !isHttp || currentMode === "custom";
-      sel.value = (typeof ov === "number") ? String(ov) : "";
+    const hostEl = $("siteHost");
+    if (hostEl) {
+      hostEl.textContent = host || "(不明なページ)";
+      hostEl.title = host || "";
     }
-    renderOverrideHint(overrides, clampLevel(data.globalLevel, 0));
-    if (!isHttp) {
+
+    siteDisabled = isHostDisabled(disabledSites, host);
+    siteCustomMode = isSiteCustomMode(siteCustomModes, host);
+
+    const rawOverrides = normalizeOverrides(data.siteOverrides);
+    overrides = {};
+    for (const k of Object.keys(rawOverrides)) {
+      const exp = expiryMap[k];
+      if (exp && nowTs > exp) continue;
+      overrides[k] = rawOverrides[k];
+    }
+    renderOverrideHint(currentLevel);
+    if (!isHttpPage) {
       const h = $("overrideHint");
       if (h) h.textContent = "http(s) ページでのみ上書きできます。";
     }
@@ -94,16 +409,16 @@
     if (badge) {
       const blockedDomains = (S.normalizeDomains ? S.normalizeDomains(data.blockedDomains || []) : (data.blockedDomains || []));
       const isBlocked = host && blockedDomains.some((d) => (S.hostMatchesDomain ? S.hostMatchesDomain(host, d) : host === d));
-      badge.textContent = isBlocked ? "ブロック対象" : "";
-      badge.style.display = isBlocked ? "inline-block" : "none";
+      badge.hidden = !isBlocked;
     }
 
     // Override residual warning
     updateOverrideResidual(data, host);
-
-    // global level buttons active state
-    const gl = clampLevel(data.globalLevel, 0);
-    highlightLevel(gl);
+    syncPower();
+    syncCustomPanel();
+    syncSiteCustomPanel();
+    syncDisabled();
+    paintAll();
 
     await refreshDebug();
     setTimeout(refreshDebug, 500);
@@ -113,55 +428,57 @@
   }
 
   // Show the direct override, the inherited parent-domain override, or global.
-  function renderOverrideHint(overrides, globalLevel) {
+  function renderOverrideHint(globalLevel) {
     const hint = $("overrideHint");
     if (!hint) return;
-    if (typeof overrides[host] === "number") {
-      hint.textContent = "このドメインの上書き: レベル " + overrides[host];
+    const eff = effectiveNow();
+    if (eff.path === "off") {
+      hint.textContent = (!isEnabled ? "拡張全体がオフのため、有効レベルは 0 です。" : "このサイトはオフのため、有効レベルは 0 です。");
       return;
     }
-    const found = (S.findOverrideForHost ? S.findOverrideForHost(overrides, host) : null);
-    if (found) {
-      hint.textContent = "親ドメイン " + found.key + " の上書き（レベル " + found.level + "）を継承しています。";
+    if (eff.path === "siteCustom") {
+      hint.textContent = "このサイト専用のカスタム設定（実効レベル " + eff.level + "）を適用しています。";
+      return;
+    }
+    if (eff.path === "override") {
+      const key = eff.overrideKey || host;
+      if (key === host && typeof overrides[host] === "number") {
+        hint.textContent = "このドメインの上書き: レベル " + overrides[host];
+      } else {
+        hint.textContent = "親ドメイン " + key + " の上書き（レベル " + eff.level + "）を継承しています。";
+      }
+      return;
+    }
+    if (eff.path === "custom") {
+      hint.textContent = "全体カスタム設定（実効レベル " + eff.level + "）に従います。";
       return;
     }
     hint.textContent = "グローバル設定（レベル " + globalLevel + "）に従います。";
   }
 
-  function findEscapeHost(escapeOverrides, currentHost) {
-    let key = normalizeHost(currentHost);
-    if (!key) return null;
-    const now = Date.now();
-    while (key) {
-      const entry = escapeOverrides && escapeOverrides[key];
-      if (entry && (!entry.expiresAt || now <= entry.expiresAt)) return key;
-      if (key.indexOf(".") === -1) break;
-      key = key.slice(key.indexOf(".") + 1);
-    }
-    return null;
+  // A temporary escape carries its own expiry and leaves the per-site settings
+  // in place, so an expired entry is simply inactive.
+  function activeEscapeEntry(map, currentHost, now) {
+    const entry = (map && typeof map === "object" && currentHost) ? map[currentHost] : null;
+    if (!entry) return null;
+    if (typeof entry === "object" && typeof entry.expiresAt === "number" && now > entry.expiresAt) return null;
+    return entry;
   }
+
   function updateOverrideResidual(data, currentHost) {
     const el = $("overrideResidual");
     const btn = $("clearOverrideResidualBtn");
     if (!el || !btn) return;
-    const escapeOverrides = (data && data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : {};
-    const found = findEscapeHost(escapeOverrides, currentHost);
-    const activeEscape = !!found;
-    if (activeEscape) {
-      el.style.display = "block";
-      el.textContent = "このサイトはブロック脱出設定が残っています。期限後に元のレベルへ戻ります。";
-      btn.style.display = "inline-block";
+    const map = (data && data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : escapeOverrides;
+    const entry = activeEscapeEntry(map, currentHost, Date.now());
+    if (entry) {
+      el.textContent = "このサイトは一時解除中です。期限後または解除すると元の設定に戻ります。";
+      el.hidden = false;
+      btn.hidden = false;
     } else {
-      el.style.display = "none";
-      btn.style.display = "none";
+      el.hidden = true;
+      btn.hidden = true;
     }
-  }
-
-  function highlightLevel(level) {
-    document.querySelectorAll(".level-btn").forEach((b) => {
-      const l = parseInt(b.getAttribute("data-level"), 10);
-      b.classList.toggle("active", l === level);
-    });
   }
 
   async function renderMonoDiagnosis(liveInfo) {
@@ -187,40 +504,31 @@
     const tab = await activeTab();
     const info = await liveDebug(tab && tab.id);
     if (!info) {
-      $("siteState").textContent = "状態: 取得できません（リロードが必要な場合があります）";
-      $("classifierInfo").textContent = "";
-      const _el0 = $("levelChangeInfo");
-      if (_el0) _el0.textContent = "";
+      const stateEl = $("siteState");
+      if (stateEl) stateEl.textContent = "状態: 取得できません（リロードが必要な場合があります）";
+      const cls = $("classifierInfo");
+      if (cls) cls.textContent = "";
+      lastEffectiveLevel = null;
+      paintStatus();
+      paintLevelSub(sliderIndex());
       await renderMonoDiagnosis(null);
       await refreshDnrError();
       return;
     }
     const suffix = currentMode === "custom" ? "（カスタムモード）" : (currentClassifierMode === "model" ? "（モデル推奨を上限として適用）" : "（分類器は表示のみ）");
-    $("siteState").textContent = "有効レベル: " + info.effectiveLevel + " / ユーザー: " + info.userLevel + " / 判定: " + info.classifierLevel + (info.readingMode ? " / リーディング表示" : "") + (info.storageError ? " / storage失敗: " + info.storageError : "");
-    $("classifierInfo").textContent = "判定理由: " + ((info.reasons && info.reasons.join(", ")) || "-") + " " + suffix;
+    const stateEl = $("siteState");
+    if (stateEl) stateEl.textContent = "有効レベル: " + info.effectiveLevel + " / ユーザー: " + info.userLevel + " / 判定: " + info.classifierLevel + (info.readingMode ? " / リーディング表示" : "") + (info.storageError ? " / storage失敗: " + info.storageError : "");
+    const cls = $("classifierInfo");
+    if (cls) cls.textContent = "判定理由: " + ((info.reasons && info.reasons.join(", ")) || "-") + " " + suffix;
+    if (typeof info.effectiveLevel === "number") lastEffectiveLevel = info.effectiveLevel;
+    paintStatus();
+    paintLevelSub(sliderIndex());
     if (info.textFilter) renderTextFilterStatus(info.textFilter.hasApiKey, info.textFilter);
     try {
       const ldata = await getStorage(["dbLogs"]);
       const logs = Array.isArray(ldata.dbLogs) ? ldata.dbLogs : [];
-      const pickFn = (S && (S.selectLevelChange || S.latestLevelChange || S.latestLevelChangeForHost || S.getLatestLevelChange || S.pickLevelChange || S.resolveLevelChange)) || null;
-      let last = null;
-      if (typeof pickFn === "function") {
-        last = pickFn(logs, host, info.effectiveLevel);
-      } else {
-        // Fallback inline implementation matching the pure function rules.
-        let cand = null;
-        for (let i = logs.length - 1; i >= 0; i--) {
-          const e = logs[i];
-          if (!e || e.type !== "level_change") continue;
-          if (normalizeHost(e.host) !== normalizeHost(host)) continue;
-          cand = e;
-          break;
-        }
-        if (cand) {
-          const d = cand.details || {};
-          if (typeof d.from === "number" && typeof d.to === "number" && isFinite(d.from) && isFinite(d.to) && d.to === info.effectiveLevel) last = cand;
-        }
-      }
+      const effForLog = typeof lastEffectiveLevel === "number" ? lastEffectiveLevel : fallbackLevel();
+      const last = S.selectLevelChange ? S.selectLevelChange(logs, host, effForLog) : null;
       const el = $("levelChangeInfo");
       if (el) {
         if (last) {
@@ -230,20 +538,19 @@
           el.textContent = "";
         }
       }
-    } catch (e) {
-      const el = $("levelChangeInfo");
-      if (el) el.textContent = "";
-    }
+    } catch (e) {}
     await renderMonoDiagnosis(info);
     await refreshDnrError();
   }
 
   function renderTextFilterStatus(apiKey, stats) {
     const el = $("textFilterStatus");
+    const toggle = $("textFilterEnabled");
     if (!el) return;
+    const on = !!(toggle && toggle.checked);
     const hasKey = typeof apiKey === "string" ? !!apiKey.trim() : !!apiKey;
-    el.classList.toggle("warn", $("textFilterEnabled").checked && !hasKey);
-    if ($("textFilterEnabled").checked && !hasKey) {
+    el.classList.toggle("warn", on && !hasKey);
+    if (on && !hasKey) {
       el.textContent = "設定で Adaption API キーを入力してください。";
       return;
     }
@@ -258,81 +565,223 @@
     if (!el) return;
     if (data && data.dnrError) {
       el.textContent = "DNRエラー: " + data.dnrError;
-      el.style.display = "block";
+      el.hidden = false;
     } else {
       el.textContent = "";
-      el.style.display = "none";
+      el.hidden = true;
     }
   }
 
+  // 0-3 pick a global level in level mode, 4 switches to custom mode.
+  async function commitLevel(idx) {
+    if (levelLocked()) { paintAll(); return; }
+    const prevIdx = sliderIndex();
+    const prevMode = currentMode;
+    if (idx === CUSTOM_INDEX) {
+      if (prevMode !== "custom") {
+        if (!(await save({ mode: "custom" }))) { paintAll(); return; }
+        currentMode = "custom";
+      }
+      syncCustomPanel();
+      paintAll();
+    } else {
+      const newLevel = clampLevel(idx, 1);
+      if (!(await save({ globalLevel: newLevel, mode: "level" }))) { paintAll(); return; }
+      currentLevel = newLevel;
+      currentMode = "level";
+      syncCustomPanel();
+      renderOverrideHint(newLevel);
+      paintAll();
+    }
+    if (prevIdx === idx && prevMode === currentMode) return;
+    await applyToActiveTab();
+    setTimeout(refreshDebug, 300);
+  }
 
-  // level button click -> set global level
-  document.querySelectorAll(".level-btn").forEach((b) => {
-    b.addEventListener("click", async () => {
-      if (currentMode === "custom") return;
-      const lvl = parseInt(b.getAttribute("data-level"), 10);
-      const newLevel = clampLevel(lvl, 1);
-      const ok = await setStorage({ globalLevel: newLevel });
-      if (!ok) { const h = $("levelHint"); if (h) h.textContent = "保存できませんでした。"; return; }
-      const hl = $("levelHint"); if (hl && hl.textContent === "保存できませんでした。") hl.textContent = "";
-      highlightLevel(lvl);
-      const d = await getStorage(["siteOverrides", "siteOverrideExpiry"]);
-      const expiryMap = (d.siteOverrideExpiry && typeof d.siteOverrideExpiry === "object") ? d.siteOverrideExpiry : {};
-      const now = Date.now();
-      const rawOverrides = normalizeOverrides(d.siteOverrides);
-      const overrides = {};
-      for (const k of Object.keys(rawOverrides)) { if (expiryMap[k] && now > expiryMap[k]) continue; overrides[k] = rawOverrides[k]; }
-      renderOverrideHint(overrides, newLevel);
-      await applyToActiveTab();
-      setTimeout(refreshDebug, 300);
+  // Step 0 drops the override, 1-4 store level 0-MAX, 5 enables the site's own
+  // custom feature set (seeded from the global one on first use).
+  async function commitOverride(step) {
+    const idx = Math.max(0, Math.min(SITE_CUSTOM_INDEX, step));
+    // Not usable: repaint from the stored state and drop the attempted step.
+    if (overrideLocked()) { paintAll(); return; }
+    const tab = await activeTab();
+    try { host = normalizeHost(new URL(tab.url).hostname); } catch (e) {}
+    if (!host) { paintAll(); return; }
+
+    const data = await getStorage(["siteOverrides", "siteCustomModes", "siteCustomSettings", "customSettings", "globalLevel", "mode", "siteOverrideExpiry", "escapeOverrides"]);
+    const storedOverrides = normalizeOverrides(data.siteOverrides);
+    const storedModes = normalizeSiteCustomModes(data.siteCustomModes);
+    const storedSiteCustom = normalizeSiteCustomSettings(data.siteCustomSettings);
+    const before = overrideIndex();
+
+    overrides = Object.assign({}, storedOverrides);
+    siteCustomModes = Object.assign({}, storedModes);
+    siteCustomSettings = Object.assign({}, storedSiteCustom);
+
+    let patch;
+    let toCustom = false;
+    if (idx === SITE_CUSTOM_INDEX) {
+      toCustom = true;
+      delete overrides[host];
+      siteCustomModes[host] = true;
+      if (!siteCustomSettingsOf(findSiteCustomSettingsForHost(siteCustomSettings, host))) {
+        siteCustomSettings[host] = Object.assign({}, normalizeCustomSettings(data.customSettings));
+      }
+      patch = { siteOverrides: overrides, siteCustomModes: siteCustomModes, siteCustomSettings: siteCustomSettings };
+    } else {
+      const level = OVERRIDE_STEPS[idx];
+      if (level === null) delete overrides[host]; else overrides[host] = level;
+      delete siteCustomModes[host];
+      patch = { siteOverrides: overrides, siteCustomModes: siteCustomModes };
+    }
+
+    // A manual commit clears the temporary escape for this host in the same patch.
+    const nextExpiry = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? Object.assign({}, data.siteOverrideExpiry) : {};
+    delete nextExpiry[host];
+    const nextEscape = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? Object.assign({}, data.escapeOverrides) : {};
+    delete nextEscape[host];
+    patch.siteOverrideExpiry = nextExpiry;
+    patch.escapeOverrides = nextEscape;
+
+    if (!(await save(patch))) {
+      overrides = storedOverrides;
+      siteCustomModes = storedModes;
+      siteCustomSettings = storedSiteCustom;
+      paintAll();
+      return;
+    }
+
+    siteOverrideExpiry = nextExpiry;
+    escapeOverrides = nextEscape;
+    siteCustomMode = toCustom;
+    // This slider owns the per-site settings only; currentMode tracks the
+    // global mode, which stays whichever the settings page last stored.
+    currentMode = data.mode === "custom" ? "custom" : "level";
+
+    renderOverrideHint(clampLevel(data.globalLevel, 0));
+    syncSiteCustomPanel();
+    syncCustomPanel();
+    syncDisabled();
+    paintAll();
+    updateOverrideResidual({ escapeOverrides: nextEscape }, host);
+    await applyToActiveTab();
+    if (before !== idx) setTimeout(refreshDebug, 300);
+  }
+
+  // Site power: only this host is switched, the global flag is left alone.
+  async function setSitePower(on) {
+    if (!isEnabled || !isHttpPage || !host) return;
+    const prev = siteDisabled;
+    siteDisabled = !on;
+    syncPower();
+    syncDisabled();
+    paintAll();
+
+    const data = await getStorage(["disabledSites", "siteOverrideExpiry", "escapeOverrides"]);
+    const map = Object.assign({}, normalizeDisabledSites(data.disabledSites));
+    const patch = { disabledSites: map };
+    let nextExpiry = siteOverrideExpiry;
+    let nextEscape = escapeOverrides;
+    if (on) {
+      delete map[host];
+      nextExpiry = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? Object.assign({}, data.siteOverrideExpiry) : {};
+      delete nextExpiry[host];
+      nextEscape = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? Object.assign({}, data.escapeOverrides) : {};
+      delete nextEscape[host];
+      patch.siteOverrideExpiry = nextExpiry;
+      patch.escapeOverrides = nextEscape;
+    } else {
+      map[host] = true;
+    }
+    if (!(await save(patch))) {
+      siteDisabled = prev;
+      syncPower();
+      syncDisabled();
+      paintAll();
+      return;
+    }
+    disabledSites = map;
+    siteOverrideExpiry = nextExpiry;
+    escapeOverrides = nextEscape;
+    updateOverrideResidual({ escapeOverrides: nextEscape }, host);
+    await applyToActiveTab();
+    setTimeout(refreshDebug, 300);
+  }
+
+  // A press on the empty track already jumps the thumb, and that jump should keep
+  // its easing. Snapping to the pointer only starts once the pointer really
+  // travels, so a drag follows the pointer while a plain click glides into place.
+  const DRAG_THRESHOLD = 4;
+  function trackDrag(track) {
+    if (!track) return;
+    let startX = 0;
+    let startY = 0;
+    track.addEventListener("pointerdown", (e) => {
+      if (track.classList.contains("is-disabled")) return;
+      startX = e.clientX;
+      startY = e.clientY;
+    });
+    track.addEventListener("pointermove", (e) => {
+      if (track.classList.contains("is-disabled") || (e.buttons & 1) !== 1) return;
+      if (Math.abs(e.clientX - startX) < DRAG_THRESHOLD && Math.abs(e.clientY - startY) < DRAG_THRESHOLD) return;
+      track.classList.add("is-dragging");
+    });
+  }
+  function endDrag() {
+    document.querySelectorAll(".track.is-dragging").forEach((t) => t.classList.remove("is-dragging"));
+  }
+
+  const levelSlider = $("levelSlider");
+  if (levelSlider) {
+    // Preview while dragging, persist on release / keyboard change.
+    levelSlider.addEventListener("input", () => {
+      if (levelLocked()) { paintAll(); return; }
+      const i = parseInt(levelSlider.value, 10);
+      paintSlider(i);
+      paintLevelSub(i);
+    });
+    levelSlider.addEventListener("change", () => {
+      if (levelLocked()) { paintAll(); return; }
+      commitLevel(parseInt(levelSlider.value, 10));
+    });
+  }
+
+  document.querySelectorAll("#levelLabels button").forEach((b) => {
+    b.addEventListener("click", () => {
+      if (levelLocked()) { paintAll(); return; }
+      commitLevel(parseInt(b.getAttribute("data-level"), 10));
     });
   });
 
-  $("enabled").addEventListener("change", async (e) => {
-    const prev = !e.target.checked;
-    const ok = await setStorage({ enabled: e.target.checked });
-    if (!ok) { e.target.checked = prev; const h = $("levelHint"); if (h) h.textContent = "保存できませんでした。"; return; }
-    const hl2 = $("levelHint"); if (hl2 && hl2.textContent === "保存できませんでした。") hl2.textContent = "";
-    await applyToActiveTab();
-    setTimeout(refreshDebug, 300);
+  const overrideSlider = $("siteOverrideSlider");
+  if (overrideSlider) {
+    overrideSlider.addEventListener("input", () => {
+      if (overrideLocked()) { paintAll(); return; }
+      paintOverride(parseInt(overrideSlider.value, 10));
+    });
+    overrideSlider.addEventListener("change", () => {
+      if (overrideLocked()) { paintAll(); return; }
+      commitOverride(parseInt(overrideSlider.value, 10));
+    });
+  }
+
+  document.querySelectorAll("#siteOverrideLabels button").forEach((b) => {
+    b.addEventListener("click", () => {
+      if (overrideLocked()) { paintAll(); return; }
+      commitOverride(parseInt(b.getAttribute("data-override"), 10));
+    });
   });
 
-  $("siteOverride").addEventListener("change", async (e) => {
-    const tab = await activeTab();
-    try { host = normalizeHost(new URL(tab.url).hostname); } catch (e2) {}
-    if (!host) return;
-    if (currentMode !== "level") return;
-    const __u = String(tab && tab.url ? tab.url : "");
-    if (!(__u.startsWith("http://") || __u.startsWith("https://"))) return;
-    const data = await getStorage(["siteOverrides", "globalLevel", "siteOverrideExpiry", "escapeOverrides", "siteCustomSettings"]);
-    const expiryMap0 = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
-    const now0 = Date.now();
-    const rawOverrides0 = normalizeOverrides(data.siteOverrides);
-    const overrides = {};
-    for (const k of Object.keys(rawOverrides0)) { if (expiryMap0[k] && now0 > expiryMap0[k]) continue; overrides[k] = rawOverrides0[k]; }
-    const previousValue = (typeof overrides[host] === "number") ? String(overrides[host]) : "";
-    const v = e.target.value;
-    const hadEscape = !!(data.escapeOverrides && data.escapeOverrides[host]);
-    if (v === "") delete overrides[host]; else overrides[host] = clampLevel(parseInt(v, 10), 0);
-    const expiryMap = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
-    delete expiryMap[host];
-    const escapeOverrides = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : {};
-    delete escapeOverrides[host];
-    const siteCustom = normalizeSiteCustomSettings ? normalizeSiteCustomSettings(data.siteCustomSettings) : (data.siteCustomSettings || {});
-    if (hadEscape) delete siteCustom[host];
-    const freshMaps = await getStorage(["siteOverrideExpiry", "escapeOverrides"]);
-    const mergedExpiry = (freshMaps.siteOverrideExpiry && typeof freshMaps.siteOverrideExpiry === "object") ? { ...freshMaps.siteOverrideExpiry } : {};
-    delete mergedExpiry[host];
-    const mergedEscape = (freshMaps.escapeOverrides && typeof freshMaps.escapeOverrides === "object") ? { ...freshMaps.escapeOverrides } : {};
-    delete mergedEscape[host];
-        const ok = await setStorage({ siteOverrides: overrides, siteOverrideExpiry: mergedExpiry, escapeOverrides: mergedEscape, siteCustomSettings: siteCustom });
-    if (!ok) { e.target.value = previousValue; const h = $("overrideHint"); if (h) h.textContent = "保存できませんでした。"; return; }
-    const oh = $("overrideHint"); if (oh && oh.textContent === "保存できませんでした。") oh.textContent = "";
-    renderOverrideHint(overrides, clampLevel(data.globalLevel, 0));
-    updateOverrideResidual({ siteOverrides: overrides, siteOverrideExpiry: expiryMap, escapeOverrides: escapeOverrides }, host);
-    await applyToActiveTab();
-    setTimeout(refreshDebug, 300);
-  });
+  trackDrag($("levelTrack"));
+  trackDrag($("siteOverrideTrack"));
+  window.addEventListener("pointerup", endDrag);
+  window.addEventListener("pointercancel", endDrag);
+  window.addEventListener("blur", endDrag);
+
+  const powerBtn = $("powerBtn");
+  if (powerBtn) {
+    powerBtn.addEventListener("click", () => { setSitePower(powerBtn.getAttribute("aria-pressed") !== "true"); });
+  }
 
   const clearResidualBtn = $("clearOverrideResidualBtn");
   if (clearResidualBtn) {
@@ -340,117 +789,142 @@
       const tab = await activeTab();
       try { host = normalizeHost(new URL(tab.url).hostname); } catch (e2) {}
       if (!host) return;
-      const data = await getStorage(["siteOverrides", "siteCustomSettings", "siteOverrideExpiry", "escapeOverrides"]);
-      const overrides = normalizeOverrides(data.siteOverrides);
-      const siteCustom = normalizeSiteCustomSettings ? normalizeSiteCustomSettings(data.siteCustomSettings) : (data.siteCustomSettings || {});
-      const expiryMap = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
-      const escapeOverrides = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : {};
-      const escapeHost = findEscapeHost(escapeOverrides, host);
-      if (escapeHost) {
-        delete escapeOverrides[escapeHost];
-        delete expiryMap[escapeHost];
-        delete overrides[escapeHost];
-        delete siteCustom[escapeHost];
+      const data = await getStorage(["escapeOverrides", "siteOverrideExpiry", "siteCustomModes", "siteCustomSettings", "siteOverrides"]);
+      const nextEscape = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? Object.assign({}, data.escapeOverrides) : {};
+      const entry = nextEscape[host];
+      const isLegacy = !!(entry && typeof entry.maxLevel !== "number");
+      delete nextEscape[host];
+      const patch = { escapeOverrides: nextEscape };
+      let nextExpiry = siteOverrideExpiry;
+      let nextModes = siteCustomModes;
+      let nextSiteCustom = siteCustomSettings;
+      let nextOverrides = overrides;
+      if (isLegacy) {
+        // Before Prompt 51 the escape was mirrored into the per-site settings,
+        // so dropping only the escape would leave this host muted for good.
+        nextExpiry = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? Object.assign({}, data.siteOverrideExpiry) : {};
+        nextModes = normalizeSiteCustomModes(data.siteCustomModes);
+        nextSiteCustom = normalizeSiteCustomSettings(data.siteCustomSettings);
+        nextOverrides = normalizeOverrides(data.siteOverrides);
+        delete nextExpiry[host];
+        delete nextModes[host];
+        delete nextSiteCustom[host];
+        delete nextOverrides[host];
+        patch.siteOverrideExpiry = nextExpiry;
+        patch.siteCustomModes = nextModes;
+        patch.siteCustomSettings = nextSiteCustom;
+        patch.siteOverrides = nextOverrides;
       }
-      delete escapeOverrides[host];
-      delete expiryMap[host];
-      if (escapeHost === host || escapeHost === null) {
-        delete overrides[host];
-        delete siteCustom[host];
+      if (!(await save(patch))) return;
+      escapeOverrides = nextEscape;
+      if (isLegacy) {
+        siteOverrideExpiry = nextExpiry;
+        siteCustomModes = nextModes;
+        siteCustomSettings = nextSiteCustom;
+        overrides = nextOverrides;
+        siteCustomMode = isSiteCustomMode(siteCustomModes, host);
+        syncSiteCustomPanel();
+        syncCustomPanel();
+        syncDisabled();
       }
-      const freshMaps = await getStorage(["siteOverrideExpiry", "escapeOverrides"]);
-      const mergedExpiry = (freshMaps.siteOverrideExpiry && typeof freshMaps.siteOverrideExpiry === "object") ? { ...freshMaps.siteOverrideExpiry } : {};
-      const mergedEscape = (freshMaps.escapeOverrides && typeof freshMaps.escapeOverrides === "object") ? { ...freshMaps.escapeOverrides } : {};
-      const keysToDelete = [host];
-      if (escapeHost && escapeHost !== host) keysToDelete.push(escapeHost);
-      for (const k of keysToDelete) { delete mergedExpiry[k]; delete mergedEscape[k]; }
-      const ok = await setStorage({ siteOverrides: overrides, siteCustomSettings: siteCustom, siteOverrideExpiry: mergedExpiry, escapeOverrides: mergedEscape });
-      if (!ok) { const h = $("overrideHint"); if (h) h.textContent = "保存できませんでした。"; return; }
-      const oh2 = $("overrideHint"); if (oh2 && oh2.textContent === "保存できませんでした。") oh2.textContent = "";
-      $("overrideResidual").style.display = "none";
-      clearResidualBtn.style.display = "none";
-      const sel = $("siteOverride");
-      if (sel) sel.value = "";
-      const freshLevel = await getStorage(["globalLevel"]);
-      const now = Date.now();
-      const filteredOverrides = {};
-      for (const k of Object.keys(overrides)) { if (expiryMap[k] && now > expiryMap[k]) continue; filteredOverrides[k] = overrides[k]; }
-      renderOverrideHint(filteredOverrides, clampLevel(freshLevel.globalLevel, 0));
+      updateOverrideResidual({ escapeOverrides: nextEscape }, host);
+      renderOverrideHint(currentLevel);
+      paintAll();
+      await applyToActiveTab();
+      await refreshDebug();
+    });
+  }
+
+  // Global custom features save themselves on every toggle change.
+  document.querySelectorAll("[data-feat]").forEach((cb) => {
+    cb.addEventListener("change", async () => {
+      if (levelLocked()) { paintGlobalFeats(); return; }
+      const cs = {};
+      document.querySelectorAll("[data-feat]").forEach((el) => { cs[el.getAttribute("data-feat")] = el.checked; });
+      const normalized = normalizeCustomSettings(cs);
+      if (!(await save({ customSettings: normalized }))) { paintGlobalFeats(); return; }
+      customSettings = normalized;
+      paintAll();
+      await applyToActiveTab();
+      setTimeout(refreshDebug, 300);
+    });
+  });
+
+  // The site's own feature set saves into siteCustomSettings[host] on every change.
+  document.querySelectorAll("[data-site-feat]").forEach((cb) => {
+    cb.addEventListener("change", async () => {
+      if (levelLocked() || !siteCustomMode) { paintSiteFeats(); return; }
+      const cs = {};
+      document.querySelectorAll("[data-site-feat]").forEach((el) => { cs[el.getAttribute("data-site-feat")] = el.checked; });
+      const normalized = normalizeCustomSettings(cs);
+      const data = await getStorage(["siteCustomSettings"]);
+      const next = normalizeSiteCustomSettings(data.siteCustomSettings);
+      next[host] = normalized;
+      if (!(await save({ siteCustomSettings: next }))) { paintSiteFeats(); return; }
+      siteCustomSettings = next;
+      paintAll();
+      await applyToActiveTab();
+      setTimeout(refreshDebug, 300);
+    });
+  });
+
+  const siteBlocker = $("siteBlocker");
+  if (siteBlocker) {
+    siteBlocker.addEventListener("change", async () => {
+      if (levelLocked()) { siteBlocker.checked = !siteBlocker.checked; return; }
+      const next = siteBlocker.checked;
+      if (!(await save({ siteBlockerEnabled: next }))) { siteBlocker.checked = !next; return; }
       await applyToActiveTab();
       setTimeout(refreshDebug, 300);
     });
   }
 
-  $("customModeToggle").addEventListener("change", async (e) => {
-    const on = e.target.checked;
-    const prev = !on;
-    const okMode = await setStorage({ mode: on ? "custom" : "level" });
-    if (!okMode) { e.target.checked = prev; $("levelHint").textContent = "保存できませんでした。"; return; }
-    const hl3 = $("levelHint"); if (hl3 && hl3.textContent === "保存できませんでした。") hl3.textContent = "";
-    $("customPanel").style.display = on ? "block" : "none";
-    const toggleData = on ? await getStorage(["customSettings"]) : {};
-    const toggleSynth = on ? (S.syntheticLevelFromFeatures ? S.syntheticLevelFromFeatures(normalizeCustomSettings(toggleData.customSettings)) : 0) : 0;
-    $("modeBadge").textContent = on ? "カスタム（実効レベル " + toggleSynth + "）" : "レベル";
-    currentMode = on ? "custom" : "level";
-    applyCustomModeUI(on);
-    await applyToActiveTab();
-    setTimeout(refreshDebug, 300);
-  });
-
-  $("saveCustomBtn").addEventListener("click", async () => {
-    const prevData = await getStorage(["customSettings"]);
-    const prevCs = normalizeCustomSettings(prevData.customSettings);
-    const cs = {};
-    document.querySelectorAll("[data-feat]").forEach((cb) => { cs[cb.getAttribute("data-feat")] = cb.checked; });
-    const okSave = await setStorage({ customSettings: normalizeCustomSettings(cs) });
-    if (!okSave) {
-      document.querySelectorAll("[data-feat]").forEach((cb) => { cb.checked = !!prevCs[cb.getAttribute("data-feat")]; });
-      $("levelHint").textContent = "保存できませんでした。";
-      return;
-    }
-    if (currentMode === "custom") {
-      const saveSynth = S.syntheticLevelFromFeatures ? S.syntheticLevelFromFeatures(normalizeCustomSettings(cs)) : 0;
-      $("modeBadge").textContent = "カスタム（実効レベル " + saveSynth + "）";
-    }
-    await applyToActiveTab();
-    $("levelHint").textContent = "カスタム設定を保存しました。チェックは保存まで反映されません。";
-    setTimeout(refreshDebug, 300);
-  });
-
-  $("siteBlocker").addEventListener("change", async (e) => {
-    const prev = !e.target.checked;
-    const ok = await setStorage({ siteBlockerEnabled: e.target.checked });
-    if (!ok) { e.target.checked = prev; $("levelHint").textContent = "保存できませんでした。"; return; }
-    const hl6 = $("levelHint"); if (hl6 && hl6.textContent === "保存できませんでした。") hl6.textContent = "";
-    await applyToActiveTab();
-    setTimeout(refreshDebug, 300);
-  });
-
-  $("readingImages").addEventListener("change", async (e) => {
-    const prev = !e.target.checked;
-    const ok = await setStorage({ readingImages: e.target.checked });
-    if (!ok) { e.target.checked = prev; return; }
-    await applyToActiveTab();
-  });
-
-  $("textFilterEnabled").addEventListener("change", async (e) => {
-    const prev = !e.target.checked;
-    const ok = await setStorage({ textFilterEnabled: e.target.checked });
-    if (!ok) { e.target.checked = prev; const h = $("levelHint"); if (h) h.textContent = "保存できませんでした。"; return; }
-    const hl5 = $("levelHint"); if (hl5 && hl5.textContent === "保存できませんでした。") hl5.textContent = "";
-    const data = await getStorage(["adaptionApiKey"]);
-    renderTextFilterStatus(data.adaptionApiKey, null);
-    await applyToActiveTab();
-    setTimeout(refreshDebug, 300);
-  });
-
-  $("reloadTabBtn").addEventListener("click", () => {
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      const tab = tabs && tabs[0];
-      if (tab && tab.id) chrome.tabs.reload(tab.id);
+  const readingImages = $("readingImages");
+  if (readingImages) {
+    readingImages.addEventListener("change", async () => {
+      if (levelLocked()) { readingImages.checked = !readingImages.checked; return; }
+      const prev = !readingImages.checked;
+      if (!(await save({ readingImages: readingImages.checked }))) { readingImages.checked = prev; return; }
+      await applyToActiveTab();
     });
-  });
-  $("optionsBtn").addEventListener("click", () => { chrome.runtime.openOptionsPage(); });
+  }
+
+  const textFilter = $("textFilterEnabled");
+  if (textFilter) {
+    textFilter.addEventListener("change", async () => {
+      if (levelLocked()) { textFilter.checked = !textFilter.checked; return; }
+      const next = textFilter.checked;
+      if (!(await save({ textFilterEnabled: next }))) { textFilter.checked = !next; return; }
+      const data = await getStorage(["adaptionApiKey"]);
+      renderTextFilterStatus(data.adaptionApiKey, null);
+      await applyToActiveTab();
+      setTimeout(refreshDebug, 300);
+    });
+  }
+
+  const toggleMoreBtn = $("toggleMoreBtn");
+  if (toggleMoreBtn) {
+    toggleMoreBtn.addEventListener("click", () => {
+      const open = toggleMoreBtn.getAttribute("aria-expanded") !== "true";
+      setCollapsible($("morePanel"), open);
+      toggleMoreBtn.setAttribute("aria-expanded", open ? "true" : "false");
+      const text = $("toggleMoreText");
+      if (text) text.textContent = open ? "折りたたむ" : "詳細を表示";
+    });
+  }
+
+  const reloadTabBtn = $("reloadTabBtn");
+  if (reloadTabBtn) {
+    reloadTabBtn.addEventListener("click", () => {
+      chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+        const tab = tabs && tabs[0];
+        if (tab && tab.id) chrome.tabs.reload(tab.id);
+      });
+    });
+  }
+
+  const optionsBtn = $("optionsBtn");
+  if (optionsBtn) optionsBtn.addEventListener("click", () => { chrome.runtime.openOptionsPage(); });
 
   try { window.addEventListener("beforeunload", () => { if (debugPollId) clearInterval(debugPollId); }); } catch (e) {}
 
