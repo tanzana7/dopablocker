@@ -2,141 +2,534 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8" />
+  <meta name="color-scheme" content="light dark" />
   <title>Dopamine Blocker 設定</title>
   <style>
-    body { font-family: system-ui, sans-serif; max-width: 720px; margin: 24px auto; padding: 0 16px; }
-    h1 { font-size: 18px; }
-    h2 { font-size: 15px; margin: 24px 0 8px; border-bottom: 1px solid #ddd; padding-bottom: 4px; }
-    label { display: block; font-size: 13px; margin: 12px 0 4px; }
-    textarea, input[type=text], input[type=password] { width: 100%; padding: 6px; font-size: 12px; box-sizing: border-box; }
-    textarea { height: 140px; font-family: monospace; }
-    .row { margin-bottom: 16px; }
-    button { padding: 8px 14px; cursor: pointer; }
-    .hint { font-size: 11px; color: #666; }
-    .list { border: 1px solid #ddd; padding: 8px; max-height: 200px; overflow: auto; font-size: 12px; }
-    .list div { display: flex; justify-content: space-between; padding: 2px 0; }
+    /* Palette transplanted from popup.html (light / dark). */
+    :root {
+      --bg: #f5f6f8;
+      --bar: #ffffff;
+      --card: #ffffff;
+      --track: #e2e5ec;
+      --dot: rgba(0, 0, 0, 0.22);
+      --dot-on: rgba(255, 255, 255, 0.65);
+      --line: rgba(0, 0, 0, 0.09);
+      --line-strong: rgba(0, 0, 0, 0.18);
+      --text: #181a1f;
+      --muted: #646b78;
+      --strong: #2b2f36;
+      --accent: #2f7df6;
+      --accent-soft: rgba(47, 125, 246, 0.1);
+      --accent-line: rgba(47, 125, 246, 0.42);
+      --off: #8a92a1;
+      --thumb: #ffffff;
+      --thumb-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+      --hover: #eef0f4;
+      --warn: #9a6212;
+      --warn-bg: rgba(224, 176, 90, 0.16);
+      --warn-line: rgba(190, 140, 40, 0.42);
+      --error: #b23a2e;
+      --badge-text: #96443c;
+      --badge-line: rgba(178, 74, 64, 0.32);
+      --badge-bg: rgba(178, 74, 64, 0.08);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #18191d;
+        --bar: #22242a;
+        --card: #1e2026;
+        --track: #2c2f38;
+        --dot: rgba(255, 255, 255, 0.28);
+        --dot-on: rgba(255, 255, 255, 0.65);
+        --line: rgba(255, 255, 255, 0.08);
+        --line-strong: rgba(255, 255, 255, 0.18);
+        --text: #eef1f6;
+        --muted: #939aa8;
+        --strong: #c9d0dc;
+        --accent: #4b8df8;
+        --accent-soft: rgba(75, 141, 248, 0.1);
+        --accent-line: rgba(75, 141, 248, 0.55);
+        --off: #565c68;
+        --thumb: #ffffff;
+        --thumb-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+        --hover: #262932;
+        --warn: #e0b07a;
+        --warn-bg: rgba(224, 176, 122, 0.12);
+        --warn-line: rgba(224, 176, 122, 0.38);
+        --error: #e89085;
+        --badge-text: #cfa9a4;
+        --badge-line: rgba(214, 138, 130, 0.34);
+        --badge-bg: rgba(214, 138, 130, 0.1);
+      }
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    html, body { margin: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font: 13px/1.55 system-ui, -apple-system, "Segoe UI", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    button, input, select, textarea { font: inherit; color: inherit; }
+    .page {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 28px 16px 44px;
+    }
+
+    /* header */
+    .page-head { margin: 2px 2px 14px; }
+    h1 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: 0.01em; }
+    .current-state {
+      display: inline-block;
+      margin-top: 8px;
+      padding: 3px 10px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: var(--bar);
+      color: var(--muted);
+      font-size: 11.5px;
+      line-height: 1.5;
+    }
+    .current-state:empty { display: none; }
+
+    /* banners: options.js toggles these via style.display = "block"/"none" */
+    .unsaved-bar {
+      position: sticky;
+      top: 12px;
+      z-index: 10;
+      margin-bottom: 12px;
+      padding: 8px 12px;
+      border: 1px solid var(--warn-line);
+      border-radius: 10px;
+      background: var(--warn-bg);
+      color: var(--warn);
+      font-size: 12px;
+      font-weight: 600;
+      backdrop-filter: blur(6px);
+    }
+    .dnr-error {
+      margin-bottom: 12px;
+      padding: 8px 12px;
+      border: 1px solid var(--badge-line);
+      border-radius: 10px;
+      background: var(--badge-bg);
+      color: var(--error);
+      font-size: 12px;
+      word-break: break-word;
+    }
+
+    /* cards (popup .card, scaled up for a page) */
+    .card {
+      margin-top: 14px;
+      padding: 16px 18px 14px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--card);
+    }
+    h2 {
+      margin: 0 0 12px;
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--strong);
+    }
+    .row { margin-bottom: 14px; }
+    .row:last-child { margin-bottom: 2px; }
+    .hint { margin: 5px 0 0; font-size: 11.5px; line-height: 1.55; color: var(--muted); }
+    .list-label { margin: 14px 0 6px; font-size: 12px; font-weight: 600; color: var(--strong); }
+    .list-label:first-of-type { margin-top: 0; }
+    .status { font-size: 11.5px; color: var(--muted); }
+    .status:empty { display: none; }
+
+    /* fields */
+    .field-label {
+      display: block;
+      margin: 0 0 5px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    textarea,
+    input[type="text"],
+    input[type="password"],
+    select {
+      width: 100%;
+      padding: 8px 11px;
+      border: 1px solid var(--line-strong);
+      border-radius: 9px;
+      background: var(--bg);
+      color: var(--text);
+      font-size: 13px;
+      outline: none;
+      transition: border-color 0.16s ease, box-shadow 0.16s ease, opacity 0.16s ease;
+    }
+    select { width: auto; min-width: 168px; cursor: pointer; }
+    textarea {
+      min-height: 140px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12.5px;
+      line-height: 1.55;
+      resize: vertical;
+    }
+    textarea:hover, input[type="text"]:hover, input[type="password"]:hover, select:hover {
+      border-color: var(--off);
+    }
+    textarea:focus, input[type="text"]:focus, input[type="password"]:focus, select:focus {
+      border-color: var(--accent-line);
+      box-shadow: 0 0 0 3px var(--accent-soft);
+    }
+    textarea:disabled, input[type="text"]:disabled, input[type="password"]:disabled, select:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+
+    /* toggle switch: label on the left, pill on the right (popup .switch) */
+    .switch {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      min-height: 30px;
+      margin: 0 -6px;
+      padding: 4px 6px;
+      border-radius: 8px;
+      font-size: 13px;
+      cursor: pointer;
+      -webkit-user-select: none;
+      user-select: none;
+      transition: background 0.16s ease, opacity 0.16s ease;
+    }
+    .switch:hover { background: var(--hover); }
+    .switch-label { min-width: 0; }
+    .switch input {
+      position: absolute;
+      top: 50%;
+      left: 0;
+      width: 1px;
+      height: 1px;
+      margin: 0;
+      opacity: 0;
+      pointer-events: none;
+    }
+    .switch-track {
+      position: relative;
+      flex: none;
+      width: 34px;
+      height: 20px;
+      border-radius: 999px;
+      background: var(--track);
+      transition: background 0.18s ease;
+    }
+    .switch-track::after {
+      content: "";
+      position: absolute;
+      top: 50%;
+      left: 10px;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: var(--dot);
+      transform: translate(-50%, -50%);
+      transition: left 0.2s cubic-bezier(0.22, 1.28, 0.36, 1), background 0.18s ease;
+    }
+    .switch input:checked + .switch-track { background: var(--accent); }
+    /* A pure-white thumb reads as "on" against both accent tints. */
+    .switch input:checked + .switch-track::after { left: 24px; background: var(--thumb); }
+    .switch input:focus-visible + .switch-track { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .switch:has(input:disabled) { opacity: 0.5; cursor: default; }
+    .switch:has(input:disabled):hover { background: transparent; }
+
+    /* custom feature switches: two columns on a wide page, one when narrow */
+    .feat-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      column-gap: 22px;
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid var(--line);
+    }
+    @media (max-width: 560px) {
+      .feat-grid { grid-template-columns: 1fr; }
+      .card { padding: 14px 14px 12px; }
+      select { width: 100%; }
+    }
+
+    /* radio group: segmented pill, echoing the popup level track */
+    .radio-group {
+      display: flex;
+      gap: 3px;
+      padding: 3px;
+      border-radius: 999px;
+      background: var(--track);
+    }
+    .radio-option {
+      position: relative;
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 30px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      color: var(--muted);
+      font-size: 12.5px;
+      text-align: center;
+      cursor: pointer;
+      -webkit-user-select: none;
+      user-select: none;
+      transition: background 0.16s ease, color 0.16s ease, opacity 0.16s ease;
+    }
+    .radio-option:hover { color: var(--text); }
+    .radio-option:has(input:checked) {
+      background: var(--card);
+      color: var(--text);
+      font-weight: 600;
+      box-shadow: var(--thumb-shadow);
+    }
+    .radio-option input {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      margin: 0;
+      opacity: 0;
+      pointer-events: none;
+    }
+    .radio-option:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .radio-option:has(input:disabled) { opacity: 0.5; cursor: default; }
+
+    /* buttons: pill shaped; save = accent, the rest = bordered secondary.
+       The plain `button` rule also styles the per-row buttons options.js
+       creates inside the lists. */
+    .actions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    button {
+      padding: 6px 14px;
+      border: 1px solid var(--line-strong);
+      border-radius: 999px;
+      background: var(--bar);
+      color: var(--strong);
+      font-size: 12.5px;
+      line-height: 1.45;
+      cursor: pointer;
+      transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease, opacity 0.16s ease;
+    }
+    button:hover { background: var(--hover); color: var(--text); }
+    button:active { transform: translateY(1px); }
+    button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    button:disabled { opacity: 0.45; cursor: default; }
+    button:disabled:hover { background: var(--bar); color: var(--strong); }
+    button:disabled:active { transform: none; }
+    .btn-primary {
+      border-color: transparent;
+      background: var(--accent);
+      color: #ffffff;
+      font-weight: 600;
+    }
+    .btn-primary:hover { background: var(--accent); color: #ffffff; filter: brightness(1.07); }
+    .btn-primary:disabled:hover { background: var(--accent); color: #ffffff; filter: none; }
+
+    /* lists: inset panels; rows are built by options.js as div > span + button */
+    .switch + .field-label { margin-top: 12px; }
+    .list {
+      margin-top: 6px;
+      max-height: 200px;
+      overflow: auto;
+      padding: 6px 12px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--bg);
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.55;
+    }
+    .list > div {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 5px 0;
+      color: var(--text);
+    }
+    .list > div + div { border-top: 1px solid var(--line); }
+    .list > div > span { min-width: 0; word-break: break-all; }
+    .list > div > button {
+      flex: none;
+      padding: 2px 11px;
+      font-size: 11.5px;
+    }
+    /* Log rows carry their own inline style from options.js; keep them as
+       plain wrapped text instead of the flex row used by the other lists. */
+    #logList { max-height: 320px; }
+    #logList > div { display: block; word-break: break-all; }
+    #logList > div + div { border-top: 0; }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition: none !important; }
+      button:active { transform: none; }
+    }
   </style>
 </head>
 <body>
-  <h1>設定</h1>
-  <div id="currentState" class="hint" style="margin-bottom:12px;"></div>
-  <div id="unsavedBar" class="hint" style="display:none;position:sticky;top:0;background:#fff7d6;border:1px solid #e0c060;padding:6px 10px;margin-bottom:10px;">未保存の変更があります。各項目の保存ボタンを押してください。</div>
-  <div id="dnrError" class="hint" style="display:none;color:#c00;margin-bottom:12px;"></div>
+  <div class="page">
+    <header class="page-head">
+      <h1>設定</h1>
+      <div id="currentState" class="current-state"></div>
+    </header>
+    <div id="unsavedBar" class="unsaved-bar" style="display:none;">未保存の変更があります。各項目の保存ボタンを押してください。</div>
+    <div id="dnrError" class="dnr-error" style="display:none;"></div>
 
-  <h2>全体設定</h2>
-  <div class="row">
-    <label>グローバルレベル</label>
-    <select disabled id="globalLevel">
-      <option value="0">0 オフ</option>
-      <option value="1">1 軽い</option>
-      <option value="2">2 中</option>
-      <option value="3">MAX</option>
-    </select>
-    <div class="hint">すべてのサイトに適用される基本レベルです。カスタムモード中は選べません（下のスイッチをオフにすると戻ります）。</div>
-  </div>
-  <div class="row">
-    <label><input disabled type="checkbox" id="enabled" /> 拡張を有効にする</label>
-    <span id="globalStatus" class="hint"></span>
-  </div>
-  <div class="row">
-    <label><input disabled type="checkbox" id="siteBlockerEnabled" /> サイトブロッカーを有効にする</label>
-    <div class="hint">ブロック対象ドメインの自動リダイレクトを有効にします。</div>
-  </div>
+    <section class="card">
+      <h2>全体設定</h2>
+      <div class="row">
+        <label class="field-label" for="globalLevel">グローバルレベル</label>
+        <select disabled id="globalLevel">
+          <option value="0">0 オフ</option>
+          <option value="1">1 軽い</option>
+          <option value="2">2 中</option>
+          <option value="3">MAX</option>
+        </select>
+        <div class="hint">すべてのサイトに適用される基本レベルです。カスタムモード中は選べません（下のスイッチをオフにすると戻ります）。</div>
+      </div>
+      <div class="row">
+        <label class="switch"><span class="switch-label">拡張を有効にする</span><input disabled type="checkbox" id="enabled" /><span class="switch-track" aria-hidden="true"></span></label>
+        <span id="globalStatus" class="status"></span>
+      </div>
+      <div class="row">
+        <label class="switch"><span class="switch-label">サイトブロッカーを有効にする</span><input disabled type="checkbox" id="siteBlockerEnabled" /><span class="switch-track" aria-hidden="true"></span></label>
+        <div class="hint">ブロック対象ドメインの自動リダイレクトを有効にします。</div>
+      </div>
+    </section>
 
-  <h2>サイト別</h2>
-  <div class="row">
-    <div class="hint">親ドメインの設定はサブドメインに継承されます。wwwの有無で食い違いません。</div>
-    <div id="overrideList" class="list"></div>
-    <button disabled id="clearOverridesBtn" style="margin-top:6px;">すべてのサイト別レベル上書きを削除</button>
-    <div class="hint" style="margin-top:8px;">サイト電源 OFF のサイト（このホストのみ。解除は下のボタン）</div>
-    <div id="disabledSitesList" class="list"></div>
-    <div class="hint" style="margin-top:8px;">サイト別カスタム設定（blocked脱出で作成されたものを含む）</div>
-    <div id="siteCustomList" class="list"></div>
-    <button disabled id="clearSiteCustomBtn" style="margin-top:6px;">すべてのサイト別カスタム設定を削除</button>
-  </div>
+    <section class="card">
+      <h2>サイト別</h2>
+      <div class="row">
+        <div class="hint">親ドメインの設定はサブドメインに継承されます。wwwの有無で食い違いません。</div>
+        <div id="overrideList" class="list"></div>
+        <div class="actions">
+          <button disabled id="clearOverridesBtn">すべてのサイト別レベル上書きを削除</button>
+        </div>
+        <div class="list-label">サイト電源 OFF のサイト（このホストのみ。解除は下のボタン）</div>
+        <div id="disabledSitesList" class="list"></div>
+        <div class="list-label">サイト別カスタム設定（blocked脱出で作成されたものを含む）</div>
+        <div id="siteCustomList" class="list"></div>
+        <div class="actions">
+          <button disabled id="clearSiteCustomBtn">すべてのサイト別カスタム設定を削除</button>
+        </div>
+      </div>
+    </section>
 
-  <h2>ブロック対象</h2>
-  <div class="row">
-    <label>ブロック対象ドメイン（1行1ドメイン、サブドメインも含む）</label>
-    <textarea disabled id="domains"></textarea>
-    <div class="hint">初期状態では空です。ブロックしたいサイトのドメインをここに登録してください。</div>
-    <div class="hint">例: youtube.com, twitter.com。https:// や www. やパスは保存時に正規化されます。サブドメイン（music.youtube.com 等）もブロックされます。</div>
-    <div class="hint">ブロックは、そのサイトの有効レベルが MAX（3）のときだけ発動します。</div>
-    <button disabled id="saveDomains" style="margin-top:6px;">保存</button>
-    <span id="domainStatus"></span>
-  </div>
+    <section class="card">
+      <h2>ブロック対象</h2>
+      <div class="row">
+        <label class="field-label" for="domains">ブロック対象ドメイン（1行1ドメイン、サブドメインも含む）</label>
+        <textarea disabled id="domains"></textarea>
+        <div class="hint">初期状態では空です。ブロックしたいサイトのドメインをここに登録してください。</div>
+        <div class="hint">例: youtube.com, twitter.com。https:// や www. やパスは保存時に正規化されます。サブドメイン（music.youtube.com 等）もブロックされます。</div>
+        <div class="hint">ブロックは、そのサイトの有効レベルが MAX（3）のときだけ発動します。</div>
+        <div class="actions">
+          <button disabled id="saveDomains" class="btn-primary">保存</button>
+          <span id="domainStatus" class="status"></span>
+        </div>
+      </div>
+    </section>
 
-  <h2>カスタムモード</h2>
-  <div class="row">
-    <label><input disabled type="checkbox" id="customModeToggle" /> カスタムモードを使う（オンの間、上のレベルは選べません）</label>
-    <div class="hint">レベルとは別に、機能単位でON/OFFを選べます。カスタム設定は保存され、レベルモードと切り替えても保持されます。</div>
-    <label class="toggle"><input disabled type="checkbox" data-feat="mono" /> モノクロ</label>
-    <label class="toggle"><input disabled type="checkbox" data-feat="favicon" /> ファビコン排除</label>
-    <label class="toggle"><input disabled type="checkbox" data-feat="animStop" /> アニメーション停止</label>
-    <label class="toggle"><input disabled type="checkbox" data-feat="imageFrame" /> 画像テキスト枠</label>
-    <label class="toggle"><input disabled type="checkbox" data-feat="imageRemove" /> 画像削除</label>
-    <label class="toggle"><input disabled type="checkbox" data-feat="mediaMute" /> 自動再生停止＋ミュート</label>
-    <label class="toggle"><input disabled type="checkbox" data-feat="shortsBlock" /> Shorts遷移阻止</label>
-    <label class="toggle"><input disabled type="checkbox" data-feat="videoCanvasBlock" /> 動画・Canvasブロック</label>
-    <label class="toggle"><input disabled type="checkbox" data-feat="webglDisable" /> WebGL無効化</label>
-    <div class="hint">保存ボタンを押すまでチェックは反映されません。</div>
-    <button disabled id="saveCustom" style="margin-top:6px;">カスタム設定を保存</button>
-    <button disabled id="disableCustom" style="margin-top:6px;">カスタムモードをオフにする</button>
-    <span id="customStatus"></span>
-  </div>
+    <section class="card">
+      <h2>カスタムモード</h2>
+      <div class="row">
+        <label class="switch"><span class="switch-label">カスタムモードを使う（オンの間、上のレベルは選べません）</span><input disabled type="checkbox" id="customModeToggle" /><span class="switch-track" aria-hidden="true"></span></label>
+        <div class="hint">レベルとは別に、機能単位でON/OFFを選べます。カスタム設定は保存され、レベルモードと切り替えても保持されます。</div>
+        <div class="feat-grid">
+          <label class="switch toggle"><span class="switch-label">モノクロ</span><input disabled type="checkbox" data-feat="mono" /><span class="switch-track" aria-hidden="true"></span></label>
+          <label class="switch toggle"><span class="switch-label">ファビコン排除</span><input disabled type="checkbox" data-feat="favicon" /><span class="switch-track" aria-hidden="true"></span></label>
+          <label class="switch toggle"><span class="switch-label">アニメーション停止</span><input disabled type="checkbox" data-feat="animStop" /><span class="switch-track" aria-hidden="true"></span></label>
+          <label class="switch toggle"><span class="switch-label">画像テキスト枠</span><input disabled type="checkbox" data-feat="imageFrame" /><span class="switch-track" aria-hidden="true"></span></label>
+          <label class="switch toggle"><span class="switch-label">画像削除</span><input disabled type="checkbox" data-feat="imageRemove" /><span class="switch-track" aria-hidden="true"></span></label>
+          <label class="switch toggle"><span class="switch-label">自動再生停止＋ミュート</span><input disabled type="checkbox" data-feat="mediaMute" /><span class="switch-track" aria-hidden="true"></span></label>
+          <label class="switch toggle"><span class="switch-label">Shorts遷移阻止</span><input disabled type="checkbox" data-feat="shortsBlock" /><span class="switch-track" aria-hidden="true"></span></label>
+          <label class="switch toggle"><span class="switch-label">動画・Canvasブロック</span><input disabled type="checkbox" data-feat="videoCanvasBlock" /><span class="switch-track" aria-hidden="true"></span></label>
+          <label class="switch toggle"><span class="switch-label">WebGL無効化</span><input disabled type="checkbox" data-feat="webglDisable" /><span class="switch-track" aria-hidden="true"></span></label>
+        </div>
+        <div class="hint">保存ボタンを押すまでチェックは反映されません。</div>
+        <div class="actions">
+          <button disabled id="saveCustom" class="btn-primary">カスタム設定を保存</button>
+          <button disabled id="disableCustom">カスタムモードをオフにする</button>
+          <span id="customStatus" class="status"></span>
+        </div>
+      </div>
+    </section>
 
-  <h2>文章フィルター（LLM）</h2>
-  <div class="row">
-    <label><input disabled type="checkbox" id="textFilterEnabled" /> 刺激的な文章を非表示</label>
-    <label for="apiKey">Adaption API キー</label>
-    <input disabled id="apiKey" type="password" />
-    <div class="hint">キーは端末内の chrome.storage.local に保存されます。モデルとプロンプトは設定済みで、キーだけで動作します。未設定時は外部通信しません。</div>
-    <div class="hint">有効にすると、見出し・リンクの表示テキスト全般・キャプション・投稿本文を Adaption API に送信して判定します。Level 0 またはサイト別 0 のページでは送信しません。同意してから有効にしてください。</div>
-    <div class="hint">送信範囲: 見出し、リンクの表示テキスト全般、キャプション、投稿本文。画面外の候補も送信します。</div>
-    <div class="hint">送信上限: 1日 1000 リクエストまで（日本時間 午前 9 時、UTC 0:00 にリセット）。</div>
-    <div class="hint">コスト: 2 つのプロンプトを並行して送るため、1 回の判定でコストは 2 倍です。（リトライや分割で十数リクエストになり得ます。モデル判定も同じ 1 日 1000 リクエスト枠を共有します。）</div>
-    <div class="hint">判定結果のキャッシュ: 30 分間保持します。</div>
-    <div class="hint">API キーは Adaption（https://adaptionlabs.ai）のダッシュボードで発行します。</div>
-    <button disabled id="saveTextFilter" style="margin-top:8px;">保存</button>
-    <button disabled id="clearTextFilterCache" style="margin-top:8px;">キャッシュを消去</button>
-    <span id="textFilterStatus"></span>
-  </div>
+    <section class="card">
+      <h2>文章フィルター（LLM）</h2>
+      <div class="row">
+        <label class="switch"><span class="switch-label">刺激的な文章を非表示</span><input disabled type="checkbox" id="textFilterEnabled" /><span class="switch-track" aria-hidden="true"></span></label>
+        <label class="field-label" for="apiKey">Adaption API キー</label>
+        <input disabled id="apiKey" type="password" />
+        <div class="hint">キーは端末内の chrome.storage.local に保存されます。モデルとプロンプトは設定済みで、キーだけで動作します。未設定時は外部通信しません。</div>
+        <div class="hint">有効にすると、見出し・リンクの表示テキスト全般・キャプション・投稿本文を Adaption API に送信して判定します。Level 0 またはサイト別 0 のページでは送信しません。同意してから有効にしてください。</div>
+        <div class="hint">送信範囲: 見出し、リンクの表示テキスト全般、キャプション、投稿本文。画面外の候補も送信します。</div>
+        <div class="hint">送信上限: 1日 1000 リクエストまで（日本時間 午前 9 時、UTC 0:00 にリセット）。</div>
+        <div class="hint">コスト: 2 つのプロンプトを並行して送るため、1 回の判定でコストは 2 倍です。（リトライや分割で十数リクエストになり得ます。モデル判定も同じ 1 日 1000 リクエスト枠を共有します。）</div>
+        <div class="hint">判定結果のキャッシュ: 30 分間保持します。</div>
+        <div class="hint">API キーは Adaption（https://adaptionlabs.ai）のダッシュボードで発行します。</div>
+        <div class="actions">
+          <button disabled id="saveTextFilter" class="btn-primary">保存</button>
+          <button disabled id="clearTextFilterCache">キャッシュを消去</button>
+          <span id="textFilterStatus" class="status"></span>
+        </div>
+      </div>
+    </section>
 
-  <h2>モデル判定</h2>
-  <div class="row">
-    <label>判定モード</label>
-    <label><input disabled type="radio" name="mode" value="rule" checked /> ルール</label>
-    <label><input disabled type="radio" name="mode" value="model" /> モデル（Adaption API）</label>
-    <div class="hint" id="modelNote">モデル判定は Adaption API を使います。失敗時はルール判定にフォールバックします。</div>
-    <div class="hint">モデル判定モードでは、現在のページのホスト名・タイトル・画像/動画/Canvasの要素数を Adaption API に送信します。API キー未設定時は送信しません。</div>
-  </div>
-  <div class="row">
-    <label>モデル ID</label>
-    <input disabled id="model" type="text" />
-    <div class="hint">例: gemma-4-31b-it。空欄なら gemma-4-31b-it を使います。</div>
-  </div>
-  <div class="row">
-    <label>スタック ID</label>
-    <input disabled id="stackId" type="text" />
-    <div class="hint">スタック ID がある場合はモデル ID より優先されます。</div>
-  </div>
-  <div class="hint">上の Adaption API キーを使用します。</div>
-    <div class="hint">モデル判定も同じ 1 日 1000 リクエスト枠を共有します。</div>
-  <div class="row">
-    <button disabled id="saveModel">保存</button>
-    <span id="modelStatus"></span>
-  </div>
+    <section class="card">
+      <h2>モデル判定</h2>
+      <div class="row">
+        <label class="field-label">判定モード</label>
+        <div class="radio-group">
+          <label class="radio-option"><input disabled type="radio" name="mode" value="rule" checked /><span>ルール</span></label>
+          <label class="radio-option"><input disabled type="radio" name="mode" value="model" /><span>モデル（Adaption API）</span></label>
+        </div>
+        <div class="hint" id="modelNote">モデル判定は Adaption API を使います。失敗時はルール判定にフォールバックします。</div>
+        <div class="hint">モデル判定モードでは、現在のページのホスト名・タイトル・画像/動画/Canvasの要素数を Adaption API に送信します。API キー未設定時は送信しません。</div>
+      </div>
+      <div class="row">
+        <label class="field-label" for="model">モデル ID</label>
+        <input disabled id="model" type="text" />
+        <div class="hint">例: gemma-4-31b-it。空欄なら gemma-4-31b-it を使います。</div>
+      </div>
+      <div class="row">
+        <label class="field-label" for="stackId">スタック ID</label>
+        <input disabled id="stackId" type="text" />
+        <div class="hint">スタック ID がある場合はモデル ID より優先されます。</div>
+      </div>
+      <div class="hint">上の Adaption API キーを使用します。</div>
+      <div class="hint">モデル判定も同じ 1 日 1000 リクエスト枠を共有します。</div>
+      <div class="row">
+        <div class="actions">
+          <button disabled id="saveModel" class="btn-primary">保存</button>
+          <span id="modelStatus" class="status"></span>
+        </div>
+      </div>
+    </section>
 
-  <h2>ログ</h2>
-  <div class="row">
-    <div class="hint">端末内のみ保存（最大500件）。直近100件を新しい順に表示します。APIキーやページ本文は記録しません。</div>
-    <div id="logList" class="list" style="max-height:320px;"></div>
-    <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;">
-      <button disabled id="copyLogsBtn">コピー</button>
-      <button disabled id="clearLogsBtn">クリア</button>
-      <button disabled id="downloadLogsBtn">ログをファイルに保存</button>
-    </div>
-    <span id="logStatus" class="hint"></span>
+    <section class="card">
+      <h2>ログ</h2>
+      <div class="row">
+        <div class="hint">端末内のみ保存（最大500件）。直近100件を新しい順に表示します。APIキーやページ本文は記録しません。</div>
+        <div id="logList" class="list"></div>
+        <div class="actions">
+          <button disabled id="copyLogsBtn">コピー</button>
+          <button disabled id="clearLogsBtn">クリア</button>
+          <button disabled id="downloadLogsBtn">ログをファイルに保存</button>
+        </div>
+        <span id="logStatus" class="status"></span>
+      </div>
+    </section>
   </div>
 
   <script src="shared.js"></script>

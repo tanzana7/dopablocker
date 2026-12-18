@@ -36,7 +36,137 @@
   function setStorage(obj) { return new Promise((resolve) => { try { chrome.storage.local.set(obj, () => { if (chrome.runtime.lastError) { resolve(false); return; } resolve(true); }); } catch (e) { resolve(false); } }); }
 
   function activeTab() { return new Promise((resolve) => { chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => resolve((tabs && tabs[0]) || null)); }); }
-  function liveDebug(tabId) { return new Promise((resolve) => { if (typeof tabId !== "number") { resolve(null); return; } let done = false; const finish = (v) => { if (!done) { done = true; resolve(v); } }; setTimeout(() => finish(null), 800); try { chrome.tabs.sendMessage(tabId, { type: "db-get-debug" }, { frameId: 0 }, (res) => { if (chrome.runtime.lastError) { finish(null); return; } finish(res && res.ok && res.info ? res.info : null); }); } catch (e) { finish(null); } }); }
+  // --- Re-injection fallback for orphaned tabs ---
+  // After an extension reload/update, content scripts in already-open tabs
+  // are orphaned: sendMessage fails with "Receiving end does not exist" and
+  // nothing applies until the tab is reloaded. Instead of telling the user
+  // to reload, re-inject the content-script set into the top frame and
+  // resend. Injection happens only on that no-receiver error: a reply (even
+  // ok:false) or a timeout means a live copy is there, and injecting again
+  // would duplicate its listeners/observers (content.js has no
+  // double-injection guard of its own).
+  // early.js is not re-injected: its job is setting the WebGL/level
+  // attributes before document_start, which cannot be recovered after the
+  // fact, and content.js maintains both attributes itself. inject.js
+  // (MAIN world) is re-injected once: a tab that predates the install has
+  // no WebGL hook, while an orphaned tab keeps its old hook (the page
+  // world is not orphaned), so a permanent page-world flag caps re-wrapping
+  // at one extra layer.
+  const CONTENT_FILES = ["shared.js", "readability.js", "classifier.js", "text-filter.js", "content.js"];
+
+  function sendToTab(tabId, msg, timeoutMs) {
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = (v) => { if (!done) { done = true; resolve(v); } };
+      setTimeout(() => finish({ status: "timeout" }), timeoutMs);
+      try {
+        chrome.tabs.sendMessage(tabId, msg, { frameId: 0 }, (res) => {
+          if (chrome.runtime.lastError) { finish({ status: "no-receiver" }); return; }
+          finish({ status: "reply", res: res });
+        });
+      } catch (e) { finish({ status: "no-receiver" }); }
+    });
+  }
+
+  // Synchronous check-and-set inside the page. Popup and background both run
+  // this on the page's main thread, so they cannot both claim the same tab.
+  // Returns true (claimed), false (claimed recently by another context), or
+  // null (scripting refused, e.g. a restricted page). windowMs 0 = permanent.
+  async function claimInjection(tabId, world, key, windowMs) {
+    if (!chrome.scripting || !chrome.scripting.executeScript) return null;
+    try {
+      const r = await chrome.scripting.executeScript({
+        target: { tabId: tabId, frameIds: [0] },
+        world: world,
+        func: (k, w) => {
+          const now = Date.now();
+          if (self[k] && (w === 0 || now - self[k] < w)) return false;
+          self[k] = now;
+          return true;
+        },
+        args: [key, windowMs],
+      });
+      return !!(r && r[0] && r[0].result);
+    } catch (e) { return null; }
+  }
+
+  function releaseInjection(tabId, world, key) {
+    try {
+      const p = chrome.scripting.executeScript({
+        target: { tabId: tabId, frameIds: [0] },
+        world: world,
+        func: (k) => { try { delete self[k]; } catch (e) { self[k] = 0; } },
+        args: [key],
+      });
+      if (p && p.catch) p.catch(() => {});
+    } catch (e) {}
+  }
+
+  // Returns "injected", "denied" (another context is injecting this tab), or
+  // "failed". Concurrent calls for the same tab share one injection.
+  const reinjectInFlight = new Map();
+  function reinjectContent(tab) {
+    const existing = reinjectInFlight.get(tab.id);
+    if (existing) return existing;
+    const p = (async () => {
+      const claimed = await claimInjection(tab.id, "ISOLATED", "__dbReinjectAt", 5000);
+      if (claimed === false) return "denied";
+      if (claimed === null) return "failed";
+      // One file at a time: classifier.js has top-level const declarations,
+      // so re-injecting it into a world where the orphaned copy already
+      // declared them throws. That copy's globals are still usable, so a
+      // per-file failure must not stop content.js from loading.
+      let contentOk = false;
+      for (const file of CONTENT_FILES) {
+        try {
+          await chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [0] }, files: [file] });
+          if (file === "content.js") contentOk = true;
+        } catch (e) { /* keep going: see above */ }
+      }
+      const hookClaimed = await claimInjection(tab.id, "MAIN", "__dbWebglHookAt", 0);
+      if (hookClaimed) {
+        try {
+          await chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [0] }, world: "MAIN", files: ["inject.js"] });
+        } catch (e) { releaseInjection(tab.id, "MAIN", "__dbWebglHookAt"); }
+      }
+      if (!contentOk) releaseInjection(tab.id, "ISOLATED", "__dbReinjectAt");
+      return contentOk ? "injected" : "failed";
+    })();
+    reinjectInFlight.set(tab.id, p);
+    const clear = () => { if (reinjectInFlight.get(tab.id) === p) reinjectInFlight.delete(tab.id); };
+    p.then(clear, clear);
+    return p;
+  }
+
+  // Send to the tab's top frame, re-injecting the content scripts first if
+  // the tab has no live receiver. Non-http(s) tabs are never injected into.
+  // Resolves to the reply, or null when there is no usable receiver.
+  async function sendToTabWithReinject(tab, msg) {
+    if (!tab || typeof tab.id !== "number") return null;
+    const first = await sendToTab(tab.id, msg, 800);
+    if (first.status === "reply") return first.res;
+    if (first.status !== "no-receiver") return null;
+    if (!/^https?:\/\//i.test(tab.url || "")) return null;
+    const outcome = await reinjectContent(tab);
+    if (outcome === "denied") {
+      // Another context (background) is mid-injection: wait for its copy
+      // to start answering instead of reporting failure.
+      for (let i = 0; i < 4; i++) {
+        await new Promise((r) => setTimeout(r, 500));
+        const retry = await sendToTab(tab.id, msg, 800);
+        if (retry.status === "reply") return retry.res;
+        if (retry.status !== "no-receiver") return null;
+      }
+      return null;
+    }
+    const second = await sendToTab(tab.id, msg, 1500);
+    return second.status === "reply" ? second.res : null;
+  }
+
+  async function liveDebug(tab) {
+    const res = await sendToTabWithReinject(tab, { type: "db-get-debug" });
+    return res && res.ok && res.info ? res.info : null;
+  }
 
   const FEATURES = S.CUSTOM_FEATURES || ["mono","favicon","animStop","imageFrame","imageRemove","mediaMute","shortsBlock","videoCanvasBlock","webglDisable"];
   const LEVEL_NAMES = ["なし", "弱め", "強め", "MAX"];
@@ -90,14 +220,8 @@
   async function applyToActiveTab() {
     const tab = await activeTab();
     if (!tab || typeof tab.id !== "number") return false;
-    return new Promise((resolve) => {
-      let done = false;
-      const finish = (v) => { if (!done) { done = true; resolve(v); } };
-      setTimeout(() => finish(false), 800);
-      try {
-        chrome.tabs.sendMessage(tab.id, { type: "db-apply-settings" }, { frameId: 0 }, (res) => { finish(!chrome.runtime.lastError && !!(res && res.ok)); });
-      } catch (e) { finish(false); }
-    });
+    const res = await sendToTabWithReinject(tab, { type: "db-apply-settings" });
+    return !!(res && res.ok);
   }
 
   function setHint(msg) {
@@ -647,7 +771,7 @@
 
   async function refreshDebug() {
     const tab = await activeTab();
-    const info = await liveDebug(tab && tab.id);
+    const info = await liveDebug(tab);
     const reloadNote = $("reloadNeeded");
     if (reloadNote) {
       const reloadText = $("reloadNeededText") || reloadNote;
