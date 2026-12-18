@@ -286,7 +286,27 @@ importScripts("shared.js", "llm-text-filter.js");
   let apiKeyGeneration = 0;
   let textFilterCacheEpoch = 0;
   let lastTextFilterInvalidKey = false;
-  try { getStorage(["textFilterInvalidKey"]).then((d) => { lastTextFilterInvalidKey = !!(d && d.textFilterInvalidKey); }).catch(() => {}); } catch (e) {}
+  // The stored flag loads asynchronously after a worker restart. A verdict
+  // (auth success/failure, key change) that lands before that load must win:
+  // the stale load must not resurrect the old value in memory, and a verdict
+  // equal to the in-memory default must still be written when the stored
+  // value is not known yet.
+  let textFilterInvalidKeyKnown = false;
+  const textFilterInvalidKeyReady = getStorage(["textFilterInvalidKey"]).then((d) => {
+    if (!textFilterInvalidKeyKnown) {
+      lastTextFilterInvalidKey = !!(d && d.textFilterInvalidKey);
+      textFilterInvalidKeyKnown = true;
+    }
+  }).catch(() => {});
+  function updateTextFilterInvalidKey(bad, force) {
+    bad = !!bad;
+    const changed = force || !textFilterInvalidKeyKnown || bad !== lastTextFilterInvalidKey;
+    lastTextFilterInvalidKey = bad;
+    textFilterInvalidKeyKnown = true;
+    if (changed) {
+      try { chrome.storage.local.set({ textFilterInvalidKey: bad }, () => { void chrome.runtime.lastError; }); } catch (e) {}
+    }
+  }
   let textCacheWriteChain = Promise.resolve();
   let textUsageWriteChain = Promise.resolve();
   function runTextUsage(task) {
@@ -373,47 +393,65 @@ importScripts("shared.js", "llm-text-filter.js");
   enableSessionAccess();
 
   // Escape entries that carry a backup (prev) restore the site's own custom
-  // settings when the escape expires. Entries without a backup keep the old
-  // behaviour and are left to resolveEffective's expiry check.
-  async function restoreExpiredEscapes() {
+  // settings when the escape expires. Entries without a backup (legacy) are
+  // removed together with the escape's own custom set/mode: deleting only
+  // the escape entry would make that custom set permanent, because
+  // resolveEffective would no longer see an expiry for it. Removing all
+  // three preserves the fall-through resolveEffective already applied.
+  // Stale expiredEscapeNotices are pruned on every run, even when no escape
+  // expired, so they cannot accumulate between expiries. Runs are
+  // serialized: startup, the expiry alarm and worker wake can all ask.
+  let restoreEscapesChain = Promise.resolve();
+  function restoreExpiredEscapes() {
+    restoreEscapesChain = restoreEscapesChain.then(restoreExpiredEscapesOnce, restoreExpiredEscapesOnce);
+    return restoreEscapesChain;
+  }
+  async function restoreExpiredEscapesOnce() {
     try {
-      const data = await getStorage(["escapeOverrides", "siteCustomSettings", "siteCustomModes"]);
+      const data = await getStorage(["escapeOverrides", "siteCustomSettings", "siteCustomModes", "expiredEscapeNotices"]);
       const escapes = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : {};
       const now = Date.now();
       const nextEscapes = Object.assign({}, escapes);
       let nextCustom = null;
       let nextModes = null;
-      let changed = false;
+      let escapesChanged = false;
       const expiredHosts = [];
       for (const k of Object.keys(escapes)) {
         const e = escapes[k];
         if (!e || typeof e.expiresAt !== "number" || now <= e.expiresAt) continue;
-        if (!(e.prev && e.prev.has)) continue;
         if (!nextCustom) nextCustom = Object.assign({}, normalizeSiteCustomSettings(data.siteCustomSettings));
         if (!nextModes) nextModes = Object.assign({}, normalizeSiteCustomModes(data.siteCustomModes));
-        if (e.prev.settings && typeof e.prev.settings === "object") nextCustom[k] = e.prev.settings; else delete nextCustom[k];
-        if (e.prev.mode) nextModes[k] = true; else delete nextModes[k];
+        if (e.prev && e.prev.has) {
+          if (e.prev.settings && typeof e.prev.settings === "object") nextCustom[k] = e.prev.settings; else delete nextCustom[k];
+          if (e.prev.mode) nextModes[k] = true; else delete nextModes[k];
+        } else {
+          delete nextCustom[k];
+          delete nextModes[k];
+        }
         delete nextEscapes[k];
         expiredHosts.push({ host: k, expiresAt: e.expiresAt });
-        changed = true;
+        escapesChanged = true;
       }
-      if (!changed) return;
-      const patch = { escapeOverrides: nextEscapes };
-      if (nextCustom) patch.siteCustomSettings = nextCustom;
-      if (nextModes) patch.siteCustomModes = nextModes;
-      // Stash the expired fact so blocked page can still show the reason.
-      try {
-        const prev = await new Promise((resolve) => { try { chrome.storage.local.get(["expiredEscapeNotices"], (r) => resolve(r || {})); } catch (e) { resolve({}); } });
-        const notices = (prev.expiredEscapeNotices && typeof prev.expiredEscapeNotices === "object") ? Object.assign({}, prev.expiredEscapeNotices) : {};
-        const maxAge = 7 * 24 * 60 * 60 * 1000;
-        for (const k of Object.keys(notices)) {
-          const n = notices[k];
-          const at = (n && typeof n.at === "number") ? n.at : (n && typeof n.expiresAt === "number" ? n.expiresAt : 0);
-          if (!n || typeof n.expiresAt !== "number" || now - at > maxAge) delete notices[k];
-        }
-        for (const x of expiredHosts) notices[x.host] = { expiresAt: x.expiresAt, at: now };
-        patch.expiredEscapeNotices = notices;
-      } catch (e) {}
+      // Stash the expired fact so blocked page can still show the reason,
+      // and prune notices older than a week whether or not anything expired.
+      const rawNotices = (data.expiredEscapeNotices && typeof data.expiredEscapeNotices === "object") ? data.expiredEscapeNotices : {};
+      const notices = Object.assign({}, rawNotices);
+      const maxAge = 7 * 24 * 60 * 60 * 1000;
+      let noticesChanged = false;
+      for (const k of Object.keys(notices)) {
+        const n = notices[k];
+        const at = (n && typeof n.at === "number") ? n.at : (n && typeof n.expiresAt === "number" ? n.expiresAt : 0);
+        if (!n || typeof n.expiresAt !== "number" || now - at > maxAge) { delete notices[k]; noticesChanged = true; }
+      }
+      for (const x of expiredHosts) { notices[x.host] = { expiresAt: x.expiresAt, at: now }; noticesChanged = true; }
+      if (!escapesChanged && !noticesChanged) return;
+      const patch = {};
+      if (escapesChanged) {
+        patch.escapeOverrides = nextEscapes;
+        if (nextCustom) patch.siteCustomSettings = nextCustom;
+        if (nextModes) patch.siteCustomModes = nextModes;
+      }
+      if (noticesChanged) patch.expiredEscapeNotices = notices;
       await new Promise((resolve) => { try { chrome.storage.local.set(patch, () => resolve()); } catch (e) { resolve(); } });
     } catch (e) {}
   }
@@ -483,8 +521,7 @@ importScripts("shared.js", "llm-text-filter.js");
     if (area !== "local") return;
     if (Object.prototype.hasOwnProperty.call(changes, "adaptionApiKey")) {
       apiKeyGeneration++;
-      lastTextFilterInvalidKey = false;
-      try { chrome.storage.local.set({ textFilterInvalidKey: false }, () => { void chrome.runtime.lastError; }); } catch (e) {}
+      updateTextFilterInvalidKey(false, true);
     }
     // Invalidate in-flight text-filter requests when relevant settings change.
     if (RULE_KEYS.some((k) => Object.prototype.hasOwnProperty.call(changes, k)) ||
@@ -689,10 +726,7 @@ importScripts("shared.js", "llm-text-filter.js");
               if (LLM.consumeAuthError) {
                 const bad = !!LLM.consumeAuthError();
                 invalidKeyFlag = invalidKeyFlag || bad;
-                if (bad !== lastTextFilterInvalidKey) {
-                  lastTextFilterInvalidKey = bad;
-                  try { chrome.storage.local.set({ textFilterInvalidKey: bad }, () => { void chrome.runtime.lastError; }); } catch (e) {}
-                }
+                updateTextFilterInvalidKey(bad);
               }
               if (requestEpoch !== textFilterCacheEpoch) {
                 results.forEach((result, index) => unique.get(created[index]).resolve(result));
@@ -723,7 +757,9 @@ importScripts("shared.js", "llm-text-filter.js");
           }
           return { label: null, error: "request failed" };
         }));
-        sendResponse({ ok: true, preset, results, invalidKey: invalidKeyFlag });
+        await textFilterInvalidKeyReady;
+        const creditLimited = results.some((r) => r && r.label == null && r.error === "credit limit");
+        sendResponse({ ok: true, preset, results, invalidKey: invalidKeyFlag || lastTextFilterInvalidKey, reason: creditLimited ? "credit limit" : undefined });
       })().catch(() => sendResponse({ ok: false, reason: "request failed" }));
       return true;
     }
@@ -799,13 +835,13 @@ importScripts("shared.js", "llm-text-filter.js");
           }
           if (!res.ok) {
             if (res.status === 401 || res.status === 403) {
-              lastTextFilterInvalidKey = true;
-              try { chrome.storage.local.set({ textFilterInvalidKey: true }, () => { void chrome.runtime.lastError; }); } catch (e) {}
+              updateTextFilterInvalidKey(true);
             }
             try { DBLog.log("model_classify", host, { ok: false, reason: "http " + res.status, durationMs: Date.now() - classifyStartedAt }); } catch (e) {}
             sendResponse({ ok: false, reason: "http " + res.status });
             return;
           }
+          updateTextFilterInvalidKey(false);
           const json = apiResult.json;
           const text = (json && (json.output_text ||
             (json.output && json.output[0] && json.output[0].content &&
@@ -860,6 +896,6 @@ importScripts("shared.js", "llm-text-filter.js");
 
   // setDefaults runs only from onInstalled (see above); calling it here raced
   // with a user write of level 0 and overwrote it with the default 1.
-  queueRebuild();
+  restoreExpiredEscapes().then(() => queueRebuild(), () => queueRebuild());
   const textCacheReady = Promise.resolve().then(hydrateTextCache);
 })();

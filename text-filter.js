@@ -24,6 +24,8 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
   let lastError = "";
   let invalidKey = false;
   let creditLimitUntil = 0;
+  let currentLevel = null;
+  let lastReadingMode = false;
   // Failed texts back off (5s, 10s, ... up to 5 min) so a failing candidate
   // is not resent on every scan.
   const failures = new Map();
@@ -273,6 +275,7 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
   }
 
   async function flush() {
+    if (timer) clearTimeout(timer);
     timer = null;
     if (Date.now() < creditLimitUntil) {
       timer = setTimeout(flush, Math.max(100, creditLimitUntil - Date.now()));
@@ -289,13 +292,20 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
         root.chrome.runtime.sendMessage({ type: "classifyTexts", texts: batch.map((item) => item.text), preset }, resolve);
       });
       if (requestGen !== gen || !active) return;
-      const creditLimit = !!(response && response.reason === "credit limit");
+      const creditLimit = !!(response && (response.reason === "credit limit" ||
+        (Array.isArray(response.results) && response.results.some((r) => r && r.label == null && r.error === "credit limit"))));
       if (creditLimit) creditLimitUntil = Date.now() + 60000;
       if (!response || !response.ok || !Array.isArray(response.results)) {
         errorCount += batch.length;
         lastError = response && response.reason ? response.reason : "request failed";
-        if (!creditLimit) batch.forEach((item) => { noteFailure(item.text); });
-        batch.forEach((item) => { processed.delete(item.target); if (item && item.source) sourceTexts.delete(item.source); });
+        if (creditLimit) {
+          // No per-text backoff: the 60s suppression above is the throttle,
+          // and the batch is retried once it lifts.
+          batch.forEach((item) => { if (!queued.has(item)) queued.add(item); });
+        } else {
+          batch.forEach((item) => { noteFailure(item.text); });
+          batch.forEach((item) => { processed.delete(item.target); if (item && item.source) sourceTexts.delete(item.source); });
+        }
         return;
       }
       errorCount = 0;
@@ -308,9 +318,15 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
         if (!result || result.label == null) {
           errorCount++;
           lastError = result && result.error ? result.error : "invalid model output";
-          noteFailure(item.text);
-          processed.delete(item.target);
-          if (item && item.source) sourceTexts.delete(item.source);
+          if (result && result.error === "credit limit") {
+            // 60s suppression (set above) replaces the 5s failure backoff;
+            // keep the item queued so it is retried after the suppression.
+            if (!queued.has(item)) queued.add(item);
+          } else {
+            noteFailure(item.text);
+            processed.delete(item.target);
+            if (item && item.source) sourceTexts.delete(item.source);
+          }
         } else if (result.label === 1) {
           failures.delete(item.text);
           item.target.setAttribute("data-db-text-hidden", "1");
@@ -332,7 +348,7 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
         pendingCount = Math.max(0, pendingCount - batch.length);
         checkedCount += batch.length;
       }
-      if (active && queued.size) timer = setTimeout(flush, 0);
+      if (active && queued.size) { if (timer) clearTimeout(timer); timer = setTimeout(flush, 0); }
     }
   }
 
@@ -343,12 +359,19 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
     const nextKey = !!config.hasApiKey;
     const nextUrl = config.url || (root.location && root.location.href) || "";
     const nextKeyTag = String(config.apiKeyTag || "");
-    const changed = nextEnabled !== enabled || nextPreset !== preset || nextKey !== hasApiKey || nextKeyTag !== apiKeyTag || nextUrl !== currentUrl;
+    const nextLevel = typeof config.level === "number" ? config.level :
+      (typeof config.baseLevel === "number" ? config.baseLevel :
+      (typeof config.effectiveLevel === "number" ? config.effectiveLevel : currentLevel));
+    const nextReadingMode = !!config.readingMode;
+    const changed = nextEnabled !== enabled || nextPreset !== preset || nextKey !== hasApiKey || nextKeyTag !== apiKeyTag || nextUrl !== currentUrl || nextLevel !== currentLevel;
     enabled = nextEnabled;
     preset = nextPreset;
     hasApiKey = nextKey;
     apiKeyTag = nextKeyTag;
     currentUrl = nextUrl;
+    currentLevel = nextLevel;
+    if (nextReadingMode !== lastReadingMode) creditLimitUntil = 0;
+    lastReadingMode = nextReadingMode;
     if (changed) {
       gen++;
       if (timer) clearTimeout(timer);
@@ -362,6 +385,7 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
       errorCount = 0;
       lastError = "";
       invalidKey = false;
+      creditLimitUntil = 0;
       failures.clear();
     }
     active = enabled && hasApiKey && !config.readingMode;

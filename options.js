@@ -20,6 +20,34 @@
     saveQueue = saveQueue.then(run, run);
     return saveQueue;
   }
+  // Read-modify-write as one queued unit: the read happens inside the queue,
+  // so two parallel deletions cannot both read the same snapshot and have the
+  // second write resurrect what the first deleted. mutator(fresh) returns the
+  // patch to write, or null to skip (e.g. the user cancelled a confirm that
+  // was worded from the fresh state). mutator must not call the serialized
+  // writers itself, or it would queue behind its own task.
+  function updateStorageSerialized(keys, mutator) {
+    const run = async () => {
+      try {
+        const fresh = await getStorage(keys);
+        const patch = mutator(fresh);
+        if (!patch) return { ok: true, skipped: true };
+        const ok = await setStorage(patch);
+        return { ok: ok, skipped: false };
+      } catch (e) {
+        return { ok: false, skipped: false };
+      }
+    };
+    const p = saveQueue.then(run, run);
+    saveQueue = p.then(() => {}, () => {});
+    return p;
+  }
+  // An escape prev only holds something worth losing when it had a custom
+  // set; blocked.js always writes has:true, even for "nothing before".
+  function escapePrevMeaningful(entry) {
+    const prev = entry && entry.prev;
+    return !!(prev && prev.has && (prev.mode || prev.settings));
+  }
 
   function normalizeDomains(lines) {
     return new Promise((resolve) => {
@@ -112,15 +140,23 @@
       const btn = document.createElement("button");
       btn.textContent = "削除";
       btn.addEventListener("click", async () => {
-        const fresh = await getStorage(["siteOverrides", "siteCustomSettings", "siteOverrideExpiry", "escapeOverrides"]);
-        const ov = normalizeOverrides(fresh.siteOverrides);
-        delete ov[k];
-        const custom = normalizeSiteCustomSettings ? normalizeSiteCustomSettings(fresh.siteCustomSettings) : (fresh.siteCustomSettings || {});
-        const expiry2 = (fresh.siteOverrideExpiry && typeof fresh.siteOverrideExpiry === "object") ? fresh.siteOverrideExpiry : {};
-        const escapeOverrides = (fresh.escapeOverrides && typeof fresh.escapeOverrides === "object") ? fresh.escapeOverrides : {};
-        if (!custom || custom[k] === undefined) { delete expiry2[k]; delete escapeOverrides[k]; }
-        const ok = await setStorageSerialized({ siteOverrides: ov, siteOverrideExpiry: expiry2, escapeOverrides: escapeOverrides });
-        if (!ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
+        const res = await updateStorageSerialized(["siteOverrides", "siteCustomSettings", "siteOverrideExpiry", "escapeOverrides"], (fresh) => {
+          const ov = normalizeOverrides(fresh.siteOverrides);
+          const custom = normalizeSiteCustomSettings(fresh.siteCustomSettings);
+          const expiry2 = (fresh.siteOverrideExpiry && typeof fresh.siteOverrideExpiry === "object") ? Object.assign({}, fresh.siteOverrideExpiry) : {};
+          const escapeOverrides = (fresh.escapeOverrides && typeof fresh.escapeOverrides === "object") ? Object.assign({}, fresh.escapeOverrides) : {};
+          // The escape (and its prev backup) is only dropped when no site
+          // custom set remains for this host; say so before destroying it.
+          const dropsEscape = !custom || custom[k] === undefined;
+          const prevNote = (dropsEscape && escapePrevMeaningful(escapeOverrides[k]))
+            ? "脱出設定（期限後に戻る元の設定）も削除され、復元できません。" : "";
+          if (!confirm(k + " のサイト別レベル上書きを削除します。" + prevNote + "よろしいですか？")) return null;
+          delete ov[k];
+          if (dropsEscape) { delete expiry2[k]; delete escapeOverrides[k]; }
+          return { siteOverrides: ov, siteOverrideExpiry: expiry2, escapeOverrides: escapeOverrides };
+        });
+        if (res.skipped) return;
+        if (!res.ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
         renderOverrides();
       });
       div.appendChild(span);
@@ -137,15 +173,30 @@
       const btn = document.createElement("button");
       btn.textContent = "解除";
       btn.addEventListener("click", async () => {
-        const fresh = await getStorage(["siteCustomSettings", "siteCustomModes", "escapeOverrides"]);
-        const escapeOverrides = (fresh.escapeOverrides && typeof fresh.escapeOverrides === "object") ? Object.assign({}, fresh.escapeOverrides) : {};
-        delete escapeOverrides[k];
-        const custom = normalizeSiteCustomSettings(fresh.siteCustomSettings);
-        const modes = normalizeSiteCustomModes(fresh.siteCustomModes);
-        delete custom[k];
-        delete modes[k];
-        const ok = await setStorageSerialized({ escapeOverrides: escapeOverrides, siteCustomSettings: custom, siteCustomModes: modes });
-        if (!ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
+        const res = await updateStorageSerialized(["siteCustomSettings", "siteCustomModes", "escapeOverrides"], (fresh) => {
+          const escapeOverrides = (fresh.escapeOverrides && typeof fresh.escapeOverrides === "object") ? Object.assign({}, fresh.escapeOverrides) : {};
+          const entry = escapeOverrides[k];
+          const prev = entry && entry.prev;
+          const msg = escapePrevMeaningful(entry)
+            ? k + " の脱出設定を解除し、元のサイト別カスタム設定に戻します。よろしいですか？"
+            : k + " の脱出設定を解除します。現在のサイト別カスタム設定も削除されます。よろしいですか？";
+          if (!confirm(msg)) return null;
+          delete escapeOverrides[k];
+          const custom = normalizeSiteCustomSettings(fresh.siteCustomSettings);
+          const modes = normalizeSiteCustomModes(fresh.siteCustomModes);
+          // Restore the backed-up previous set instead of deleting it along
+          // with the escape; only a prev-less escape clears the custom set.
+          if (prev && prev.has) {
+            if (prev.settings) custom[k] = prev.settings; else delete custom[k];
+            if (prev.mode) modes[k] = true; else delete modes[k];
+          } else {
+            delete custom[k];
+            delete modes[k];
+          }
+          return { escapeOverrides: escapeOverrides, siteCustomSettings: custom, siteCustomModes: modes };
+        });
+        if (res.skipped) return;
+        if (!res.ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
         renderOverrides();
         renderSiteCustomSettings();
       });
@@ -189,17 +240,26 @@
       const btn = document.createElement("button");
       btn.textContent = "削除";
       btn.addEventListener("click", async () => {
-        const fresh = await getStorage(["siteOverrides", "siteCustomSettings", "siteCustomModes", "siteOverrideExpiry", "escapeOverrides"]);
-        const m = normalizeSiteCustomSettings(fresh.siteCustomSettings);
-        delete m[k];
-        const modes = normalizeSiteCustomModes(fresh.siteCustomModes);
-        delete modes[k];
-        const overrides = normalizeOverrides(fresh.siteOverrides);
-        const expiry2 = (fresh.siteOverrideExpiry && typeof fresh.siteOverrideExpiry === "object") ? fresh.siteOverrideExpiry : {};
-        const escapeOverrides = (fresh.escapeOverrides && typeof fresh.escapeOverrides === "object") ? fresh.escapeOverrides : {};
-        if (!overrides || overrides[k] === undefined) { delete expiry2[k]; delete escapeOverrides[k]; }
-        const ok = await setStorageSerialized({ siteCustomSettings: m, siteCustomModes: modes, siteOverrideExpiry: expiry2, escapeOverrides: escapeOverrides });
-        if (!ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
+        const res = await updateStorageSerialized(["siteOverrides", "siteCustomSettings", "siteCustomModes", "siteOverrideExpiry", "escapeOverrides"], (fresh) => {
+          const m = normalizeSiteCustomSettings(fresh.siteCustomSettings);
+          const modes = normalizeSiteCustomModes(fresh.siteCustomModes);
+          const overrides = normalizeOverrides(fresh.siteOverrides);
+          const expiry2 = (fresh.siteOverrideExpiry && typeof fresh.siteOverrideExpiry === "object") ? Object.assign({}, fresh.siteOverrideExpiry) : {};
+          const escapeOverrides = (fresh.escapeOverrides && typeof fresh.escapeOverrides === "object") ? Object.assign({}, fresh.escapeOverrides) : {};
+          const prevNote = escapePrevMeaningful(escapeOverrides[k])
+            ? "脱出設定（期限後に戻る元の設定）も削除され、復元できません。"
+            : (escapeOverrides[k] ? "脱出設定も削除されます。" : "");
+          if (!confirm(k + " のサイト別カスタム設定を削除します。" + prevNote + "よろしいですか？")) return null;
+          delete m[k];
+          delete modes[k];
+          // Always drop the escape, even when an override remains: leaving
+          // it would restore prev at expiry and resurrect the deleted set.
+          delete escapeOverrides[k];
+          if (!overrides || overrides[k] === undefined) delete expiry2[k];
+          return { siteCustomSettings: m, siteCustomModes: modes, siteOverrideExpiry: expiry2, escapeOverrides: escapeOverrides };
+        });
+        if (res.skipped) return;
+        if (!res.ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
         renderSiteCustomSettings();
         renderOverrides();
       });
@@ -224,11 +284,14 @@
       const btn = document.createElement("button");
       btn.textContent = "解除";
       btn.addEventListener("click", async () => {
-        const fresh = await getStorage(["disabledSites"]);
-        const next = Object.assign({}, normalizeDisabledSites(fresh.disabledSites));
-        delete next[k];
-        const ok = await setStorageSerialized({ disabledSites: next });
-        if (!ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
+        const res = await updateStorageSerialized(["disabledSites"], (fresh) => {
+          if (!confirm(k + " の電源 OFF を解除します。よろしいですか？")) return null;
+          const next = Object.assign({}, normalizeDisabledSites(fresh.disabledSites));
+          delete next[k];
+          return { disabledSites: next };
+        });
+        if (res.skipped) return;
+        if (!res.ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
         renderDisabledSites();
       });
       div.appendChild(span);
@@ -257,19 +320,34 @@
 
   async function refreshKeyWarnings() {
     const data = await getStorage(["adaptionApiKey", "textFilterEnabled", "classifierMode", "textFilterInvalidKey"]);
-    const key = String(data.adaptionApiKey || "").trim();
-    const tfOn = data.textFilterEnabled === true || ($("textFilterEnabled") && $("textFilterEnabled").checked);
+    const storedKey = String(data.adaptionApiKey || "").trim();
+    // Judge by what is in the form right now, not only by what is saved:
+    // typing a key must clear the empty-key warning before saving, and
+    // switching the mode radio must move the model warning at once. The
+    // form fields are populated from storage in init(), so falling back to
+    // the stored values only matters before that.
+    const keyInput = $("apiKey");
+    const key = keyInput ? String(keyInput.value || "").trim() : storedKey;
+    const tfToggle = $("textFilterEnabled");
+    const tfOn = tfToggle ? !!tfToggle.checked : data.textFilterEnabled === true;
+    const modeRadio = document.querySelector('input[name="mode"]:checked');
+    const modelOn = modeRadio ? modeRadio.value === "model" : data.classifierMode === "model";
+    // The invalid-key flag belongs to the saved key; a different key typed
+    // into the form has not been judged yet.
+    const invalidKey = data.textFilterInvalidKey === true && key === storedKey && !!key;
+    // A save result stays visible until its own timeout clears it and calls
+    // back here; a warning refresh must not replace it in the same tick.
+    const isSaveResult = (t) => t.indexOf("保存しました") === 0 || t.indexOf("保存できませんでした") === 0;
     const tfEl = $("textFilterStatus");
-    if (tfEl) {
+    if (tfEl && !isSaveResult(tfEl.textContent || "")) {
       const current = tfEl.textContent || "";
       const isWarn = current.indexOf("無効") >= 0 || current.indexOf("空欄") >= 0;
-      if (data.textFilterInvalidKey === true) tfEl.textContent = "キーが無効です。Adaption API キーを確認してください。";
+      if (invalidKey) tfEl.textContent = "キーが無効です。Adaption API キーを確認してください。";
       else if (tfOn && !key) tfEl.textContent = "注意: Adaption API キーが空欄です。このままでは文章フィルターは動作しません。";
       else if (isWarn) tfEl.textContent = "";
     }
-    const modelOn = data.classifierMode === "model";
     const modelEl = $("modelStatus");
-    if (modelEl) {
+    if (modelEl && !isSaveResult(modelEl.textContent || "")) {
       const current = modelEl.textContent || "";
       const isWarn = current.indexOf("空欄") >= 0;
       if (modelOn && !key) modelEl.textContent = "注意: Adaption API キーが空欄です。このままではモデル判定は動かず、ルール判定になります。";
@@ -336,54 +414,53 @@
   });
 
   $("saveDomains").addEventListener("click", async () => {
-    const lines = $("domains").value.split("\n");
+    const submitted = $("domains").value;
+    const lines = submitted.split("\n");
     const res = await normalizeDomains(lines);
     if (!res.ok) { setText("domainStatus", "保存できませんでした。"); return; }
     const okDomains = await setStorageSerialized({ blockedDomains: res.valid });
     if (!okDomains) { setText("domainStatus", "保存できませんでした。"); return; }
-    $("domains").value = res.valid.join("\n");
+    // Only reflect the normalized list back when the textarea still holds
+    // what was submitted; edits made during the save stay untouched.
+    const editedDuringSave = $("domains").value !== submitted;
+    if (!editedDuringSave) $("domains").value = res.valid.join("\n");
     let msg = "保存しました";
     if (res.invalid.length) msg += "（無効な行を除外: " + res.invalid.join(", ") + "）";
+    if (editedDuringSave) msg += "（保存中に編集した内容は未保存です）";
     setText("domainStatus", msg);
-    clearUnsaved("domains");
+    if (editedDuringSave) markUnsaved("domains"); else clearUnsaved("domains");
     setTimeout(() => setText("domainStatus", ""), 4000);
   });
 
   $("clearOverridesBtn").addEventListener("click", async () => {
-    if (!confirm("すべてのサイト別レベル上書きを削除します。対象リスト外ホストの脱出設定（prev含む）も消え、復元できません。よろしいですか？")) return;
-    const fresh = await getStorage(["siteOverrides", "siteCustomSettings", "siteOverrideExpiry", "escapeOverrides"]);
-    const custom = normalizeSiteCustomSettings(fresh.siteCustomSettings);
-    const expiry = (fresh.siteOverrideExpiry && typeof fresh.siteOverrideExpiry === "object") ? fresh.siteOverrideExpiry : {};
-    const escapeOverrides = (fresh.escapeOverrides && typeof fresh.escapeOverrides === "object") ? fresh.escapeOverrides : {};
-    const ov = normalizeOverrides(fresh.siteOverrides);
-    for (const k of Object.keys(ov)) {
-      if (!custom || custom[k] === undefined) { delete expiry[k]; delete escapeOverrides[k]; }
-    }
-    for (const k of Object.keys(expiry)) { if (!custom || custom[k] === undefined) delete expiry[k]; }
-    for (const k of Object.keys(escapeOverrides)) { if (!custom || custom[k] === undefined) delete escapeOverrides[k]; }
-    const ok = await setStorageSerialized({ siteOverrides: {}, siteOverrideExpiry: expiry, escapeOverrides: escapeOverrides });
-    if (!ok) { setText("domainStatus", "保存できませんでした。"); return; }
+    const res = await updateStorageSerialized(["siteOverrides", "siteCustomSettings", "siteOverrideExpiry", "escapeOverrides"], (fresh) => {
+      // Wording matches the actual scope below: escape/expiry are dropped
+      // only for hosts with no site custom set, and kept for the rest.
+      if (!confirm("すべてのサイト別レベル上書きを削除します。サイト別カスタム設定が無いホストについては、脱出設定（期限後に戻る元の設定を含む）と期限も削除され、復元できません。サイト別カスタム設定があるホストの脱出設定と期限は残ります。よろしいですか？")) return null;
+      const custom = normalizeSiteCustomSettings(fresh.siteCustomSettings);
+      const expiry = (fresh.siteOverrideExpiry && typeof fresh.siteOverrideExpiry === "object") ? Object.assign({}, fresh.siteOverrideExpiry) : {};
+      const escapeOverrides = (fresh.escapeOverrides && typeof fresh.escapeOverrides === "object") ? Object.assign({}, fresh.escapeOverrides) : {};
+      for (const k of Object.keys(expiry)) { if (!custom || custom[k] === undefined) delete expiry[k]; }
+      for (const k of Object.keys(escapeOverrides)) { if (!custom || custom[k] === undefined) delete escapeOverrides[k]; }
+      return { siteOverrides: {}, siteOverrideExpiry: expiry, escapeOverrides: escapeOverrides };
+    });
+    if (res.skipped) return;
+    if (!res.ok) { setText("domainStatus", "保存できませんでした。"); return; }
     renderOverrides();
   });
   const clearSiteCustomBtn = $("clearSiteCustomBtn");
   if (clearSiteCustomBtn) clearSiteCustomBtn.addEventListener("click", async () => {
-    if (!confirm("すべてのサイト別カスタム設定を削除します。対象リスト外ホストの脱出設定（prev含む）も消え、復元できません。よろしいですか？")) return;
-    const fresh = await getStorage(["siteOverrides", "siteCustomSettings", "siteCustomModes", "siteOverrideExpiry", "escapeOverrides"]);
-    const overrides = normalizeOverrides(fresh.siteOverrides);
-    const expiry = (fresh.siteOverrideExpiry && typeof fresh.siteOverrideExpiry === "object") ? fresh.siteOverrideExpiry : {};
-    const escapeOverrides = (fresh.escapeOverrides && typeof fresh.escapeOverrides === "object") ? fresh.escapeOverrides : {};
-    const m = normalizeSiteCustomSettings(fresh.siteCustomSettings);
-    for (const k of Object.keys(m)) {
-      if (!overrides || overrides[k] === undefined) { delete expiry[k]; delete escapeOverrides[k]; }
-    }
-    for (const k of Object.keys(expiry)) { if (!overrides || overrides[k] === undefined) delete expiry[k]; }
-    for (const k of Object.keys(escapeOverrides)) { if (!overrides || overrides[k] === undefined) delete escapeOverrides[k]; }
-    const modes = normalizeSiteCustomModes(fresh.siteCustomModes);
-    for (const k of Object.keys(modes)) {
-      if (!overrides || overrides[k] === undefined) { delete expiry[k]; delete escapeOverrides[k]; }
-    }
-    const ok = await setStorageSerialized({ siteCustomSettings: {}, siteCustomModes: {}, siteOverrideExpiry: expiry, escapeOverrides: escapeOverrides });
-    if (!ok) { setText("domainStatus", "保存できませんでした。"); return; }
+    const res = await updateStorageSerialized(["siteOverrides", "siteOverrideExpiry", "escapeOverrides"], (fresh) => {
+      if (!confirm("すべてのサイト別カスタム設定を削除します。脱出設定（期限後に戻る元の設定を含む）もすべて削除され、復元できません。サイト別レベル上書きが無いホストの期限も削除されます。よろしいですか？")) return null;
+      const overrides = normalizeOverrides(fresh.siteOverrides);
+      const expiry = (fresh.siteOverrideExpiry && typeof fresh.siteOverrideExpiry === "object") ? Object.assign({}, fresh.siteOverrideExpiry) : {};
+      for (const k of Object.keys(expiry)) { if (!overrides || overrides[k] === undefined) delete expiry[k]; }
+      // Every escape goes, not just override-less hosts': a surviving prev
+      // would restore the deleted custom set when the escape expires.
+      return { siteCustomSettings: {}, siteCustomModes: {}, siteOverrideExpiry: expiry, escapeOverrides: {} };
+    });
+    if (res.skipped) return;
+    if (!res.ok) { setText("domainStatus", "保存できませんでした。"); return; }
     renderSiteCustomSettings();
     renderOverrides();
   });
@@ -430,16 +507,23 @@
   });
 
   $("saveCustom").addEventListener("click", async () => {
-    const cs = {};
-    document.querySelectorAll("[data-feat]").forEach((cb) => { cs[cb.getAttribute("data-feat")] = cb.checked; });
+    const boxes = Array.from(document.querySelectorAll("[data-feat]"));
+    const submitted = {};
+    boxes.forEach((cb) => { submitted[cb.getAttribute("data-feat")] = cb.checked; });
+    const cs = Object.assign({}, submitted);
     // imageRemove and imageFrame are exclusive; imageRemove wins.
     if (cs.imageRemove && cs.imageFrame) cs.imageFrame = false;
     const normalized = normalizeCustomSettings(cs);
     const ok = await setStorageSerialized({ customSettings: normalized, mode: "custom" });
     if (!ok) { setText("customStatus", "保存できませんでした"); return; }
-    document.querySelectorAll("[data-feat]").forEach((cb) => { cb.checked = !!normalized[cb.getAttribute("data-feat")]; });
-    setText("customStatus", "保存しました（カスタムモードを有効にしました）");
-    clearUnsaved("custom");
+    // Reflect the normalized set back only when nothing was toggled during
+    // the save; otherwise the newer edits stay and remain unsaved.
+    const editedDuringSave = boxes.some((cb) => cb.checked !== !!submitted[cb.getAttribute("data-feat")]);
+    if (!editedDuringSave) boxes.forEach((cb) => { cb.checked = !!normalized[cb.getAttribute("data-feat")]; });
+    setText("customStatus", editedDuringSave
+      ? "保存しました（カスタムモードを有効にしました。保存中に編集した変更は未保存です）"
+      : "保存しました（カスタムモードを有効にしました）");
+    if (editedDuringSave) markUnsaved("custom"); else clearUnsaved("custom");
     setTimeout(() => setText("customStatus", ""), 3000);
   });
   $("disableCustom").addEventListener("click", async () => {
@@ -518,6 +602,11 @@
   try {
     const apiKeyInput = $("apiKey");
     if (apiKeyInput) apiKeyInput.addEventListener("input", () => { try { refreshKeyWarnings(); } catch (e) {} });
+    document.querySelectorAll('input[name="mode"]').forEach((r) => {
+      r.addEventListener("change", () => { try { refreshKeyWarnings(); } catch (e) {} });
+    });
+    const tfToggle = $("textFilterEnabled");
+    if (tfToggle) tfToggle.addEventListener("change", () => { try { refreshKeyWarnings(); } catch (e) {} });
   } catch (e) {}
   try {
     document.querySelectorAll("input, textarea, select").forEach((el) => {

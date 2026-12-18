@@ -8,7 +8,7 @@ const test = require("node:test");
 const crypto = require("node:crypto");
 const filter = require("../llm-text-filter.js");
 
-const sourceRoot = process.env.ADAPTION_SOURCE_DIR || "C:/Users/yoima/.t3/scratch/2026-12-14-adaptionlabs-mcp-86ec07c6";
+const sourceRoot = process.env.ADAPTION_SOURCE_DIR || "";
 const py = [
   "import json, sys",
   `sys.path.insert(0, ${JSON.stringify(path.join(sourceRoot, "scripts"))})`,

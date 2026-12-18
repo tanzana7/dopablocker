@@ -428,3 +428,93 @@ test("stale generation responses are discarded", async () => {
   delete globalThis.location;
   delete globalThis.chrome;
 });
+
+test("failure backoff doubles from 5s and caps at 5 minutes", () => {
+  const text = "バックオフ段階延長の検証用テキストです";
+  const realNow = Date.now;
+  let now = 1700000000000;
+  Date.now = () => now;
+  try {
+    assert.equal(filter.inBackoff(text), false);
+    filter.noteFailure("");
+    assert.equal(filter.inBackoff(""), false);
+    // 1st failure: 5s. Still backing off just before, free exactly at 5s.
+    filter.noteFailure(text);
+    assert.equal(filter.inBackoff(text), true);
+    now += 4999;
+    assert.equal(filter.inBackoff(text), true);
+    now += 1;
+    assert.equal(filter.inBackoff(text), false);
+    // 2nd failure after expiry escalates to 10s (pruning must not reset the
+    // count): at +5s it is still backing off, unlike the first round.
+    filter.noteFailure(text);
+    now += 5000;
+    assert.equal(filter.inBackoff(text), true);
+    now += 4999;
+    assert.equal(filter.inBackoff(text), true);
+    now += 1;
+    assert.equal(filter.inBackoff(text), false);
+    // 3rd failure: 20s.
+    filter.noteFailure(text);
+    now += 10000;
+    assert.equal(filter.inBackoff(text), true);
+    now += 9999;
+    assert.equal(filter.inBackoff(text), true);
+    now += 1;
+    assert.equal(filter.inBackoff(text), false);
+    // 4th-8th failures: 40s, 80s, 160s, then capped at 300s (not 320s/640s).
+    for (const delay of [40000, 80000, 160000, 300000, 300000]) {
+      filter.noteFailure(text);
+      now += delay - 1;
+      assert.equal(filter.inBackoff(text), true);
+      now += 1;
+      assert.equal(filter.inBackoff(text), false);
+    }
+    filter.pruneFailures();
+    assert.equal(filter.inBackoff(text), false);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("credit limit inside an ok response suppresses resend without failure backoff, and level/key changes clear it", async () => {
+  const heading = new MockElement("h2", "クレジット上限の抑制を検証する見出し");
+  heading.ownerDocument = { defaultView: { innerHeight: 1000 } };
+  const style = { isConnected: true, setAttribute() {}, textContent: "" };
+  const sent = [];
+  const responses = [
+    { ok: true, results: [{ label: null, error: "credit limit" }] },
+    { ok: true, results: [{ label: null, error: "credit limit" }] },
+    { ok: true, results: [{ label: 0 }] },
+  ];
+  globalThis.document = { documentElement: { appendChild() {} }, head: { appendChild() {} }, createElement: () => style,
+    querySelectorAll: (selector) => selector.includes("data-db-text-hidden") ? [] : [heading] };
+  globalThis.location = { href: "https://example.test/credit-limit" };
+  globalThis.chrome = { runtime: { sendMessage(message, callback) { sent.push(...message.texts); callback(responses.shift()); } } };
+  try {
+    filter.configure({ enabled: true, hasApiKey: true, apiKeyTag: "key-a", level: 1, url: location.href });
+    await filter.flush();
+    assert.equal(sent.length, 1);
+    assert.equal(filter.getStats().lastError, "credit limit");
+    // The 60s suppression replaces the 5s per-text failure backoff.
+    assert.equal(filter.inBackoff(heading.textContent), false);
+    // Immediate retry is suppressed (no second send).
+    await filter.flush();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(sent.length, 1);
+    // A level change clears the suppression.
+    filter.configure({ enabled: true, hasApiKey: true, apiKeyTag: "key-a", level: 2, url: location.href });
+    await filter.flush();
+    assert.equal(sent.length, 2);
+    await filter.flush();
+    assert.equal(sent.length, 2);
+    // A key change clears it too, so a swapped key is not silenced for 60s.
+    filter.configure({ enabled: true, hasApiKey: true, apiKeyTag: "key-b", level: 2, url: location.href });
+    await filter.flush();
+    assert.equal(sent.length, 3);
+    assert.equal(heading.hasAttribute("data-db-text-hidden"), false);
+  } finally {
+    filter.configure({ enabled: false });
+    delete globalThis.document; delete globalThis.location; delete globalThis.chrome;
+  }
+});

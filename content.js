@@ -139,6 +139,11 @@
   }
   let faviconWatchTimer = null;
   let faviconRestoreTimer = null;
+  let faviconRestoreRetryTimer = null;
+  // Bumped whenever restore timers are cancelled or a new restore is
+  // scheduled, so a callback from a previous ON/OFF round can tell it has
+  // been superseded and must not touch the newer pending restore.
+  let faviconRestoreGen = 0;
   let pendingFaviconRestoreDescriptors = null;
   let faviconRestoreAttempts = 0;
   let imagePlaceholdersRemoved = false;
@@ -393,9 +398,15 @@
     return has;
   }
 
+  function cancelFaviconRestoreTimers() {
+    if (faviconRestoreTimer) { try { clearTimeout(faviconRestoreTimer); } catch (e) {} faviconRestoreTimer = null; }
+    if (faviconRestoreRetryTimer) { try { clearTimeout(faviconRestoreRetryTimer); } catch (e) {} faviconRestoreRetryTimer = null; }
+    faviconRestoreGen++;
+  }
+
   function syncFaviconWatch() {
     if (features.favicon && enabled) {
-      if (faviconRestoreTimer) { try { clearTimeout(faviconRestoreTimer); } catch (e) {} faviconRestoreTimer = null; }
+      cancelFaviconRestoreTimers();
       if (!faviconWatchTimer) {
         faviconWatchTimer = setInterval(() => { try { replaceFavicons(); } catch (e) {} }, 2000);
       }
@@ -795,7 +806,7 @@
       if (!features.mediaMute && !features.videoCanvasBlock) return;
       const t = e.target;
       if (!t || (t.tagName !== "VIDEO" && t.tagName !== "AUDIO")) return;
-      if (features.videoCanvasBlock) {
+      if (features.videoCanvasBlock && t.tagName === "VIDEO") {
         // MAX hides these elements; never let them play with sound.
         try { if (!mediaOriginalMuted.has(t)) mediaOriginalMuted.set(t, !!t.muted); } catch (err) {}
         try { t.pause(); } catch (err) {}
@@ -803,6 +814,10 @@
         try { mutedElements.add(t); } catch (err) {}
         return;
       }
+      // videoCanvasBlock alone does not block audio; only mediaMute does.
+      // (Previously an AUDIO element was paused+muted here, so it played
+      // audibly until restarted and then stopped.)
+      if (!features.mediaMute) return;
       if (isUserPlayback(t)) {
         // The user started playback: restore the original muted state.
         try {
@@ -1095,7 +1110,7 @@
       if (!features.mediaMute) {
         for (const el of Array.from(mutedElements)) {
           if (!el || !el.isConnected) continue;
-          if (features.videoCanvasBlock && hiddenByLevel3 && hiddenByLevel3.has(el)) continue;
+          if (features.videoCanvasBlock && hiddenByLevel3.has(el)) continue;
           const origMuted = mediaOriginalMuted.get(el);
           try { el.muted = (origMuted === undefined ? false : origMuted); } catch (e) {}
           const origAutoplay = mediaOriginalAutoplay.get(el);
@@ -1447,10 +1462,23 @@
         if (ci > 0 && Date.now() - chunkStart > 12) break;
         try { transformEl(todo[ci], tilevel, rects.get(todo[ci]) || null); } catch (e) {}
       }
-      for (; ci < todo.length && pendingCandidates.length < MAX_PENDING_CANDIDATES; ci++) pendingCandidates.push(todo[ci]);
-
-      // Queue leftovers as candidates, not as roots, to avoid full rescan.
-      for (let i = CHUNK_SIZE; i < all.length && pendingCandidates.length < MAX_PENDING_CANDIDATES; i++) pendingCandidates.push(all[i]);
+      // Queue leftovers as candidates, not as roots, to avoid a full
+      // rescan. If the candidate queue is full, the overflow goes back
+      // as roots instead of being dropped silently: the next pass scans
+      // each such element itself, so no collected video/image is lost.
+      const overflowCandidates = [];
+      for (; ci < todo.length; ci++) {
+        if (pendingCandidates.length < MAX_PENDING_CANDIDATES) pendingCandidates.push(todo[ci]);
+        else overflowCandidates.push(todo[ci]);
+      }
+      for (let i = CHUNK_SIZE; i < all.length; i++) {
+        if (pendingCandidates.length < MAX_PENDING_CANDIDATES) pendingCandidates.push(all[i]);
+        else overflowCandidates.push(all[i]);
+      }
+      for (const el of overflowCandidates) {
+        if (el && el.isConnected) pendingRoots.add(el);
+      }
+      if (pendingRoots.size > MAX_PENDING_ROOTS) trimPendingRoots();
       if (pendingCandidates.length > 0 || pendingRoots.size > 0) {
         processQueued = true;
       }
@@ -1494,46 +1522,131 @@
   }
 
   function trimPendingRoots() {
-    // Keep pendingRoots at or below MAX_PENDING_ROOTS. Expanding a root is only
-    // done when it still fits; otherwise the root is dropped on the next pass
-    // and its parent is re-queued so the subtree is not lost.
-    const seen = new Set();
-    let guard = 0;
-    while (pendingRoots.size > MAX_PENDING_ROOTS && guard < MAX_PENDING_ROOTS * 4) {
-      guard++;
-      const first = pendingRoots.values().next();
-      if (first.done) break;
-      const root = first.value;
-      if (seen.has(root)) {
-        // Could not trim this root by expansion; drop it and re-queue parent.
-        pendingRoots.delete(root);
-        try {
-          const parent = root && root.parentNode;
-          if (parent && parent.nodeType === 1 && !isInternal(parent) && !pendingRoots.has(parent) && pendingRoots.size < MAX_PENDING_ROOTS) {
-            pendingRoots.add(parent);
-          }
-        } catch (e) {}
-        continue;
-      }
-      seen.add(root);
-      pendingRoots.delete(root);
-      let children = [];
+    // Keep pendingRoots at or below MAX_PENDING_ROOTS without losing any
+    // subtree. Excess roots are never just dropped (and never pushed into
+    // the capped candidate queue, where a full queue used to swallow leaf
+    // roots silently): sibling roots are merged into their parent root,
+    // and roots without siblings are lifted to a common ancestor. The
+    // ancestor root is scanned on the next pass, so every merged subtree
+    // (video / image leaves included) is still processed. Each merge or
+    // lift strictly reduces the count, so a batch of any size ends at or
+    // below the cap instead of exhausting a guard and staying over it.
+    if (pendingRoots.size <= MAX_PENDING_ROOTS) return;
+    const parentOf = (el) => {
       try {
-        if (root && root.isConnected && root.children && root.children.length) {
-          children = Array.from(root.children).filter((ch) => ch && ch.nodeType === 1 && !isInternal(ch));
+        if (!el) return null;
+        if (el.parentElement) return el.parentElement;
+        // Direct child of a shadow root: its covering ancestor is the host.
+        const pn = el.parentNode;
+        return (pn && pn.host && pn.host.nodeType === 1) ? pn.host : null;
+      } catch (e) { return null; }
+    };
+    const usableParent = (el) => {
+      let node = parentOf(el);
+      while (node && isInternal(node)) node = parentOf(node);
+      return (node && node.nodeType === 1) ? node : null;
+    };
+    // Roots that cannot or need not be scanned: disconnected roots are
+    // re-queued by the MutationObserver if they are inserted again, and
+    // internal roots are our own nodes.
+    for (const root of Array.from(pendingRoots)) {
+      if (!root || root.nodeType !== 1 || !root.isConnected || isInternal(root)) pendingRoots.delete(root);
+    }
+    // A root already covered by another pending root is redundant: the
+    // ancestor scan reaches its whole subtree.
+    const dropCovered = () => {
+      for (const root of Array.from(pendingRoots)) {
+        let node = parentOf(root);
+        while (node) {
+          if (pendingRoots.has(node)) { pendingRoots.delete(root); break; }
+          node = parentOf(node);
         }
-      } catch (e) {}
-      if (children.length === 0) {
-        try { if (root && root.nodeType === 1 && !isInternal(root) && pendingCandidates.length < MAX_PENDING_CANDIDATES) pendingCandidates.push(root); } catch (e) {}
+      }
+    };
+    dropCovered();
+    while (pendingRoots.size > MAX_PENDING_ROOTS) {
+      const excess = pendingRoots.size - MAX_PENDING_ROOTS;
+      const groups = new Map();
+      for (const root of pendingRoots) {
+        const parent = usableParent(root);
+        if (!parent) continue;
+        if (!groups.has(parent)) groups.set(parent, []);
+        groups.get(parent).push(root);
+      }
+      // Merge the smallest sibling groups first, so a small excess only
+      // coarsens a few roots instead of collapsing the whole batch.
+      const mergeable = Array.from(groups.entries())
+        .filter((entry) => entry[1].length > 1)
+        .sort((a, b) => a[1].length - b[1].length);
+      if (mergeable.length > 0) {
+        let reduced = 0;
+        for (const entry of mergeable) {
+          if (reduced >= excess) break;
+          const parent = entry[0];
+          const siblings = entry[1];
+          // Merge only as many siblings as the excess requires; the
+          // rest stay queued as themselves. (No dropCovered here: the
+          // new parent root would otherwise swallow every remaining
+          // sibling root and collapse the whole batch to one root.
+          // processPending already skips roots contained in another
+          // root for the pass, and a truncated parent scan re-queues
+          // the parent, so coverage is kept either way.)
+          const take = Math.min(siblings.length, excess - reduced + 1);
+          for (let i = 0; i < take; i++) pendingRoots.delete(siblings[i]);
+          // If the parent is already queued, the reduction is even
+          // larger than take - 1, never smaller.
+          pendingRoots.add(parent);
+          reduced += take - 1;
+        }
         continue;
       }
-      if (pendingRoots.size + children.length > MAX_PENDING_ROOTS) {
-        // Does not fit now; restore and mark seen so it is dropped next pass.
-        pendingRoots.add(root);
+      // No two roots share a parent. Lift the oldest excess + 1 roots to
+      // their ancestors until they merge into fewer roots (at the latest
+      // at the document element, which covers everything). Replacing
+      // excess + 1 roots with at most excess roots ends the overflow
+      // while leaving the other roots untouched.
+      let subset = [];
+      for (const root of pendingRoots) {
+        if (subset.length >= excess + 1) break;
+        if (usableParent(root)) subset.push(root);
+      }
+      if (subset.length < 2) {
+        // Only parentless roots left (cannot happen for connected roots
+        // in one document, where only the document element is
+        // parentless). Drop covered roots once, then stop rather than
+        // loop forever.
+        dropCovered();
+        if (pendingRoots.size > MAX_PENDING_ROOTS) break;
         continue;
       }
-      for (const ch of children) pendingRoots.add(ch);
-      try { if (pendingCandidates.length < MAX_PENDING_CANDIDATES) pendingCandidates.push(root); } catch (e) {}
+      for (const root of subset) pendingRoots.delete(root);
+      // Ancestor chains are finite and acyclic, so this terminates with
+      // subset.length <= excess (or a single covering root).
+      while (subset.length > 1 && pendingRoots.size + subset.length > MAX_PENDING_ROOTS) {
+        const next = [];
+        for (const root of subset) {
+          const parent = usableParent(root);
+          if (!parent) {
+            if (next.indexOf(root) === -1) next.push(root);
+            continue;
+          }
+          // Already covered by a queued root: that scan reaches this
+          // subtree, so the lifted root can be dropped safely.
+          let covered = false;
+          let node = parent;
+          while (node) {
+            if (pendingRoots.has(node)) { covered = true; break; }
+            node = parentOf(node);
+          }
+          if (!covered && next.indexOf(parent) === -1) next.push(parent);
+        }
+        subset = next;
+      }
+      for (const root of subset) pendingRoots.add(root);
+      // No dropCovered here either: the lifted ancestor may cover many
+      // other queued roots, and deleting them would collapse the batch
+      // to that one root. They stay queued; processPending skips
+      // contained roots per pass and re-queues a truncated ancestor.
     }
   }
 
@@ -1888,11 +2001,19 @@
     faviconOriginals.clear();
     logEvent("favicon", hostname(), { action: "restore" });
     pendingFaviconRestoreDescriptors = descriptors.length ? descriptors.slice() : pendingFaviconRestoreDescriptors;
-    if (faviconRestoreTimer) { try { clearTimeout(faviconRestoreTimer); } catch (e) {} }
+    cancelFaviconRestoreTimers();
+    const restoreGen = ++faviconRestoreGen;
     faviconRestoreAttempts = 0;
     faviconRestoreTimer = setTimeout(() => {
+      if (restoreGen !== faviconRestoreGen) return; // superseded; the newer restore owns pending
       faviconRestoreTimer = null;
-      if (features.favicon) return;
+      if (features.favicon) {
+        // Favicon was turned back on before the restore ran. Discard the
+        // pending descriptors so a stale icon cannot resurrect after an
+        // SPA navigation.
+        pendingFaviconRestoreDescriptors = null;
+        return;
+      }
       const appendAll = (list) => {
         try {
           if (document.querySelectorAll) {
@@ -1918,7 +2039,9 @@
         if (hasBlankFaviconLink() && faviconRestoreAttempts < 3) {
           faviconRestoreAttempts++;
           const retryDelay = faviconRestoreAttempts === 1 ? 100 : (faviconRestoreAttempts === 2 ? 250 : 500);
-          setTimeout(() => {
+          faviconRestoreRetryTimer = setTimeout(() => {
+            if (restoreGen !== faviconRestoreGen) return; // superseded; do not clear the newer pending
+            faviconRestoreRetryTimer = null;
             try {
               if (features.favicon) { pendingFaviconRestoreDescriptors = null; return; }
               appendAll(pendingFaviconRestoreDescriptors || descriptors);
@@ -1993,7 +2116,7 @@
           if (!el) continue;
           if (!el.isConnected) { remaining.add(el); continue; }
           // videoCanvasBlock で隠れている動画は unmute しない（元の muted 情報を保持）。
-          if (n.videoCanvasBlock === true && hiddenByLevel3 && hiddenByLevel3.has(el)) { remaining.add(el); continue; }
+          if (n.videoCanvasBlock === true && hiddenByLevel3.has(el)) { remaining.add(el); continue; }
           const origMuted = mediaOriginalMuted.get(el);
           try { el.muted = (origMuted === undefined ? false : origMuted); } catch (e) {}
           const origAutoplay = mediaOriginalAutoplay.get(el);
@@ -2024,6 +2147,36 @@
         }
         hiddenByLevel3.clear();
         for (const el of remaining3) hiddenByLevel3.add(el);
+        if (!n.mediaMute) {
+          // The videos are visible again and nothing should keep them
+          // muted. This covers the custom-mode order "mediaMute OFF first
+          // (hidden videos stay muted), then video block OFF", which used
+          // to leave visible videos muted forever. Disconnected elements
+          // stay registered so restoreDisconnected can unmute them if
+          // they reconnect.
+          const remainingMuted = new Set();
+          for (const el of Array.from(mutedElements)) {
+            if (!el) continue;
+            if (!el.isConnected) { remainingMuted.add(el); continue; }
+            const tag = (el.tagName || "").toUpperCase();
+            if (tag !== "VIDEO" && tag !== "AUDIO") { remainingMuted.add(el); continue; }
+            const origMuted = mediaOriginalMuted.get(el);
+            try { el.muted = (origMuted === undefined ? false : origMuted); } catch (e) {}
+            if (mediaOriginalAutoplay.has(el)) {
+              const origAutoplay = mediaOriginalAutoplay.get(el);
+              try {
+                if (origAutoplay === null || origAutoplay === undefined) el.removeAttribute("autoplay");
+                else el.setAttribute("autoplay", origAutoplay);
+              } catch (e) {}
+            }
+            // Do not resume playback on our own: the user presses play.
+            mediaOriginalMuted.delete(el);
+            mediaOriginalAutoplay.delete(el);
+            mediaOriginalPaused.delete(el);
+          }
+          mutedElements.clear();
+          for (const el of remainingMuted) mutedElements.add(el);
+        }
       }
     } catch (e) {}
   }
@@ -2460,6 +2613,7 @@
       hasApiKey: !!key,
       apiKeyTag: keyTag >>> 0,
       url: location.href,
+      level: baseLevel,
     });
   }
 

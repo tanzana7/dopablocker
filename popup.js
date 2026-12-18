@@ -63,6 +63,14 @@
   let debugPollId = null;
   let overrides = {};
   let customSettings = normalizeCustomSettings({});
+  // Whether a global custom set was ever saved. customSettings itself is
+  // always normalized to all feature keys, so its key count cannot tell a
+  // never-saved set (seed from the current level) from a saved all-off set.
+  let customSettingsSaved = false;
+  function isSavedCustomSettings(v) {
+    return !!(v && typeof v === "object" && !Array.isArray(v) &&
+      FEATURES.some((f) => Object.prototype.hasOwnProperty.call(v, f)));
+  }
   let siteCustomModes = {};
   let siteCustomSettings = normalizeSiteCustomSettings({});
   let disabledSites = {};
@@ -210,7 +218,10 @@
     paintLabelGroup("siteOverrideLabels", "data-override", i);
     const valueEl = $("siteOverrideValue");
     const inh = inheritedOverride();
-    const inherited = !!(inh && inh.key && inh.key !== host && typeof overrides[host] !== "number");
+    // Site custom mode outranks the inherited override, so while it is on the
+    // slider stays usable (to leave custom) and the value shows the custom
+    // set instead of the inherited parent domain.
+    const inherited = !siteCustomMode && !!(inh && inh.key && inh.key !== host && typeof overrides[host] !== "number");
     if (valueEl) {
       if (inherited) valueEl.textContent = "継承中：" + inh.key;
       else valueEl.textContent = i === SITE_CUSTOM_INDEX
@@ -439,6 +450,7 @@
     hasAdaptionKey = !!(data.adaptionApiKey && String(data.adaptionApiKey).trim());
     currentLevel = clampLevel(data.globalLevel, 0);
     customSettings = normalizeCustomSettings(data.customSettings);
+    customSettingsSaved = isSavedCustomSettings(data.customSettings);
     const expiryMap = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
     const escMap = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : {};
     const siteExpiryFor = (k) => {
@@ -475,6 +487,8 @@
     if (data.textFilterInvalidKey === true) {
       const el = $("textFilterStatus");
       if (el) { el.textContent = "キーが無効です。設定で Adaption API キーを確認してください。"; el.classList.add("warn"); }
+      const link = $("textFilterOptionsLink");
+      if (link) link.hidden = false;
     }
 
     const tab = await activeTab();
@@ -635,6 +649,8 @@
       if (kd && kd.textFilterInvalidKey === true) {
         const tel = $("textFilterStatus");
         if (tel) { tel.textContent = "キーが無効です。設定で Adaption API キーを確認してください。"; tel.classList.add("warn"); }
+        const tlink = $("textFilterOptionsLink");
+        if (tlink) tlink.hidden = false;
       }
     } catch (e) {}
     try {
@@ -675,7 +691,9 @@
       if (optionsLink) optionsLink.hidden = false;
       return;
     }
-    if (optionsLink) optionsLink.hidden = false;
+    // Key is present (or the filter is off): the settings link is only for
+    // the missing/invalid-key states above, not a permanent fixture.
+    if (optionsLink) optionsLink.hidden = true;
     el.classList.remove("warn");
     if (stats && (stats.lastError === "credit limit" || (stats.errorCount > 0 && stats.lastError && String(stats.lastError).includes("credit")))) {
       el.textContent = "1日の上限に達しました";
@@ -705,12 +723,13 @@
       if (currentMode !== "custom") {
         // Seed the custom set from the current level so switching does not
         // drop to zero features. imageRemove wins over imageFrame.
-        const seeded = (customSettings && Object.keys(customSettings).length)
+        const seeded = customSettingsSaved
           ? normalizeCustomSettings(customSettings)
           : normalizeCustomSettings(S.levelFeatures ? S.levelFeatures(currentLevel) : {});
         if (seeded.imageRemove) seeded.imageFrame = false;
         if (!(await save({ mode: "custom", customSettings: seeded }))) { paintAll(); return; }
         customSettings = seeded;
+        customSettingsSaved = true;
         currentMode = "custom";
       }
       renderOverrideHint(currentLevel);
@@ -769,6 +788,14 @@
       storedSiteCustom[k] = rawSiteCustom[k];
     }
     const before = overrideIndex();
+    // Declared before the branch below: the non-custom branch reads escPrev,
+    // so declaring it after the branch was a TDZ ReferenceError that killed
+    // every site-override change.
+    const escEntry = (data.escapeOverrides && data.escapeOverrides[host]) ? data.escapeOverrides[host] : null;
+    const escPrev = escEntry && escEntry.prev;
+    // prev is only worth preserving when it actually held a custom set;
+    // blocked.js always writes has:true, even when there was nothing before.
+    const escPrevMeaningful = !!(escPrev && escPrev.has && (escPrev.mode || escPrev.settings));
 
     overrides = Object.assign({}, storedOverrides);
     siteCustomModes = Object.assign({}, storedModes);
@@ -778,11 +805,17 @@
     let toCustom = false;
     if (idx === SITE_CUSTOM_INDEX) {
       toCustom = true;
-      const needSeed = !siteCustomSettingsOf(findSiteCustomSettingsForHost(siteCustomSettings, host));
+      const needSeed = !escPrevMeaningful && !siteCustomSettingsOf(findSiteCustomSettingsForHost(siteCustomSettings, host));
       const seedLevel = needSeed ? effectiveNow().level : null;
       delete overrides[host];
       siteCustomModes[host] = true;
-      if (needSeed) {
+      if (escPrevMeaningful) {
+        // Entering site custom ends the escape below (escapeOverrides is
+        // cleared in this same patch). Restore the backed-up previous set
+        // as the site custom set instead of silently discarding it; a
+        // mode-only prev keeps merging with the global custom set.
+        if (escPrev.settings) siteCustomSettings[host] = escPrev.settings; else delete siteCustomSettings[host];
+      } else if (needSeed) {
         const seeded = (S.levelFeatures ? S.levelFeatures(seedLevel) : normalizeCustomSettings({}));
         if (seeded && seeded.imageRemove) seeded.imageFrame = false;
         siteCustomSettings[host] = Object.assign({}, normalizeCustomSettings(seeded));
@@ -794,9 +827,6 @@
       if (!(escPrev && escPrev.has)) delete siteCustomModes[host];
       patch = { siteOverrides: overrides, siteCustomModes: siteCustomModes, siteCustomSettings: siteCustomSettings };
     }
-
-    const escEntry = (data.escapeOverrides && data.escapeOverrides[host]) ? data.escapeOverrides[host] : null;
-    const escPrev = escEntry && escEntry.prev;
     // A manual commit clears the temporary escape for this host in the same patch.
     const nextExpiry = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? Object.assign({}, data.siteOverrideExpiry) : {};
     delete nextExpiry[host];
@@ -1055,6 +1085,7 @@
       const normalized = normalizeCustomSettings(cs);
       if (!(await save({ customSettings: normalized }))) { paintGlobalFeats(); return; }
       customSettings = normalized;
+      customSettingsSaved = true;
       renderOverrideHint(currentLevel);
       paintGlobalFeats();
       paintAll();
@@ -1200,6 +1231,13 @@
   try {
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== "local") return;
+      if (changes.blockedDomains || changes.siteBlockerEnabled) updateBlockBadge();
+      if (changes.customSettings) {
+        customSettings = normalizeCustomSettings(changes.customSettings.newValue);
+        customSettingsSaved = isSavedCustomSettings(changes.customSettings.newValue);
+        paintGlobalFeats();
+        paintAll();
+      }
       if (changes.escapeOverrides || changes.siteOverrideExpiry || changes.siteCustomSettings || changes.siteCustomModes || changes.enabled || changes.siteBlockerEnabled) {
         getStorage(["escapeOverrides","siteOverrideExpiry","siteCustomSettings","siteCustomModes","enabled","siteBlockerEnabled"]).then((d) => {
           escapeOverrides = (d.escapeOverrides && typeof d.escapeOverrides === "object") ? d.escapeOverrides : escapeOverrides;

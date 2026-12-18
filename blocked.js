@@ -179,9 +179,15 @@
       const modes = Object.assign({}, rawModes);
       modes[host] = true;
       const escapeOverrides = (data && data.escapeOverrides && typeof data.escapeOverrides === "object") ? Object.assign({}, data.escapeOverrides) : {};
+      // Re-escaping after the previous escape expired but before the worker
+      // restored it must not overwrite the backed-up prev with the escape's
+      // own weakened settings: keep the original backup so expiry still
+      // restores the user's real settings.
+      const expiredPrev = (existingEscape && typeof existingEscape.expiresAt === "number" && now > existingEscape.expiresAt &&
+        existingEscape.prev && existingEscape.prev.has) ? existingEscape.prev : null;
       escapeOverrides[host] = {
         expiresAt: expiresAt,
-        prev: { has: true, mode: hadMode, settings: hadSettings ? rawSiteCustom[host] : null },
+        prev: expiredPrev || { has: true, mode: hadMode, settings: hadSettings ? rawSiteCustom[host] : null },
       };
       chrome.storage.local.set({ siteCustomModes: modes, siteCustomSettings: siteCustom, escapeOverrides: escapeOverrides }, function () {
         if (chrome.runtime.lastError) {
