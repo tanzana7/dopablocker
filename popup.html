@@ -105,13 +105,38 @@
     }
 
     /* power: switches this site only */
+    .power-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 10px 12px 2px;
+      text-align: center;
+    }
+    .power-label {
+      margin-top: 4px;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--strong);
+    }
+    .power-help {
+      margin-top: 2px;
+      font-size: 10px;
+      line-height: 1.4;
+      color: var(--muted);
+    }
+    .level-caption {
+      margin-bottom: 2px;
+      font-size: 10px;
+      font-weight: 600;
+      color: var(--muted);
+    }
     #powerBtn {
       display: flex;
       align-items: center;
       justify-content: center;
       width: 64px;
       height: 64px;
-      margin: 12px auto 10px;
+      margin: 0 auto;
       padding: 0;
       border: 1px solid var(--line);
       border-radius: 50%;
@@ -466,19 +491,25 @@
     <span id="blockBadge" hidden>ブロック対象</span>
   </header>
 
-  <button type="button" id="powerBtn" aria-pressed="true" aria-label="このサイトでの有効/無効">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-      <path d="M12 3v9" />
-      <path d="M7.5 6.4a7.5 7.5 0 1 0 9 0" />
-    </svg>
-  </button>
+  <div class="power-wrap">
+    <button type="button" id="powerBtn" aria-pressed="true" aria-label="このサイトだけをオン／オフ" title="このサイトだけをオン／オフ（全サイトには影響しません）">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+        <path d="M12 3v9" />
+        <path d="M7.5 6.4a7.5 7.5 0 1 0 9 0" />
+      </svg>
+    </button>
+    <div class="power-label" id="powerLabel">このサイト: ON</div>
+    <div class="power-help">押すと、このサイトだけをオン／オフします（全サイトには影響しません）</div>
+  </div>
 
   <div class="main-controls" id="mainControls">
     <section class="card">
+      <div class="level-caption">全サイト共通のレベル（全体設定）</div>
       <div class="card-head">
         <div class="level-name" id="levelName">オフ</div>
-        <div class="level-sub" id="levelSub">全サイト</div>
+        <div class="level-sub" id="levelSub">全サイトに適用（上書きなし）</div>
       </div>
+      <div class="hint" id="scopeHint"></div>
 
       <div class="track" id="levelTrack">
         <div class="track-dots" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>

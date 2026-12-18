@@ -557,10 +557,12 @@
   function selfHealMonoResidual(reason) {
     try {
       const html = document.documentElement;
+      // Fast path: nothing to heal while the overlay is expected on screen.
+      if (extensionAlive() && features.mono) { monoSelfHealLogged = false; return false; }
       const hadMonoClass = !!(html && html.classList && (html.classList.contains("db-mono") || html.classList.contains("db-mono-root")));
       const ov = document.getElementById("db-mono-overlay");
       const stray = [];
-      try { document.querySelectorAll(".db-mono-overlay").forEach((n) => { stray.push(n); }); } catch (e) {}
+      try { document.querySelectorAll(".db-mono-overlay").forEach((n) => { if (n !== ov) stray.push(n); }); } catch (e) {}
       if (!extensionAlive()) {
         if (hadMonoClass) { try { html.classList.remove("db-mono", "db-mono-root"); } catch (e) {} }
         try { html.classList.remove("db-max", "db-no-anim"); } catch (e) {}
@@ -610,7 +612,6 @@
         lastMonoReAddAt = 0;
         return true;
       }
-      if (features.mono) { monoSelfHealLogged = false; return false; }
       if (!ov && !hadMonoClass && !stray.length) { monoSelfHealLogged = false; return false; }
       if (hadMonoClass) { try { html.classList.remove("db-mono", "db-mono-root"); } catch (e) {} }
       if (ov) { try { ov.remove(); } catch (e) {} }
@@ -1738,8 +1739,6 @@
         backdropValue = cs.backdropFilter || cs.webkitBackdropFilter || "(empty)";
       }
     } catch (e) {}
-    let mediaCount = 0;
-    try { mediaCount = document.querySelectorAll("img, video, canvas, iframe").length; } catch (e) {}
     return {
       hostname: hostname(),
       userLevel: userLevel,
@@ -1752,7 +1751,7 @@
       backdropSupported: backdropFilterSupported(),
       rootFilterFallback: document.documentElement.classList.contains("db-mono-root"),
       monoClass: document.documentElement.classList.contains("db-mono"),
-      mediaElements: mediaCount,
+
       monoReAdds: monoReAdds,
       styleReAdds: styleReAdds,
       placeholders: createdPlaceholders.size,
@@ -2836,7 +2835,7 @@
   try {
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== "local") return;
-      if (changes.enabled || changes.globalLevel || changes.siteOverrides || changes.siteOverrideExpiry || changes.siteCustomSettings || changes.disabledSites || changes.siteCustomModes || changes.blockedDomains || changes.classifierMode || changes.mode || changes.customSettings || changes.readingImages || changes.textFilterEnabled || changes.textFilterPreset ||
+      if (changes.enabled || changes.globalLevel || changes.siteOverrides || changes.siteOverrideExpiry || changes.siteCustomSettings || changes.disabledSites || changes.siteCustomModes || changes.escapeOverrides || changes.blockedDomains || changes.classifierMode || changes.mode || changes.customSettings || changes.readingImages || changes.textFilterEnabled || changes.textFilterPreset ||
           changes.adaptionApiKey || changes.adaptionModel || changes.adaptionStackId || changes.model || changes.stackId) {
         applySettings({ invalidateClassifier: true, fromUser: true, immediate: true });
       }

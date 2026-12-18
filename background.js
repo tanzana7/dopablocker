@@ -427,7 +427,12 @@ importScripts("shared.js", "llm-text-filter.js");
       }
     } catch (e) {}
     queueBlockerTabs();
-    scheduleExpiryAlarm();
+    // Alarm times depend only on the two expiry maps; other settings changes
+    // must not re-read storage or recreate the alarm on every write.
+    if (Object.prototype.hasOwnProperty.call(changes, "siteOverrideExpiry") ||
+        Object.prototype.hasOwnProperty.call(changes, "escapeOverrides")) {
+      scheduleExpiryAlarm();
+    }
   });
 
   // Rebuild rules and make open tabs match the current settings: redirect
@@ -466,6 +471,14 @@ importScripts("shared.js", "llm-text-filter.js");
       for (const tab of tabs) {
         if (myGen !== reconcileGen) return;
         if (!tab || typeof tab.id !== "number") continue;
+        // Cheap skip: a normal tab that cannot be blocked needs no tab lookup.
+        const quickUrl = typeof tab.url === "string" ? tab.url : "";
+        if (quickUrl && quickUrl.indexOf(blockedUrl) !== 0) {
+          if (!active || blockedDomains.length === 0) continue;
+          let quickHost = "";
+          try { quickHost = normalizeHost(new URL(quickUrl).hostname); } catch (e) { continue; }
+          if (!blockedDomains.some((d) => hostMatchesDomain(quickHost, d))) continue;
+        }
         // tabs.get failure: skip this tab.
         let tabInfo = null;
         try { tabInfo = await new Promise((resolve) => { try { chrome.tabs.get(tab.id, (r) => resolve(r || null)); } catch (e) { resolve(null); } }); } catch (e) { tabInfo = null; }

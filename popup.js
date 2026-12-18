@@ -208,7 +208,7 @@
     if (eff.path === "override") { el.textContent = "上書き: レベル " + eff.level; return; }
     if (eff.path === "custom") { el.textContent = "全体カスタム 実効レベル " + eff.level; return; }
     const found = inheritedOverride();
-    el.textContent = found ? "継承: " + found.key : "全サイト";
+    el.textContent = found ? "継承: " + found.key : "全サイトに適用（このサイトの上書きなし）";
   }
 
   function sourceLabel() {
@@ -217,7 +217,7 @@
     if (eff.path === "override") return "上書き";
     if (inheritedOverride()) return "継承";
     if (eff.path === "custom") return "カスタム";
-    if (eff.path === "level") return "グローバル";
+    if (eff.path === "level") return "全サイト共通";
     return "全体";
   }
 
@@ -333,9 +333,24 @@
 
   function syncPower() {
     const btn = $("powerBtn");
+    const label = $("powerLabel");
     if (!btn) return;
     btn.disabled = !isEnabled || !isHttpPage || !host;
     btn.setAttribute("aria-pressed", siteDisabled ? "false" : "true");
+    btn.title = "このサイトだけをオン／オフ（全サイトには影響しません）";
+    btn.setAttribute("aria-label", "このサイトだけをオン／オフ。現在は" + (siteDisabled ? "オフ" : "オン"));
+    if (label) {
+      if (!isEnabled) label.textContent = "このサイト: 拡張全体がオフ";
+      else if (!isHttpPage || !host) label.textContent = "このサイト: 対象外";
+      else label.textContent = siteDisabled ? "このサイト: OFF" : "このサイト: ON";
+    }
+    const scope = $("scopeHint");
+    if (scope) {
+      if (!isEnabled) scope.textContent = "拡張全体がオフのため、全サイトで有効レベル 0 です。";
+      else if (siteDisabled) scope.textContent = "このサイトは電源ボタンで OFF です。ON にすると、全サイト共通のレベルが適用されます。";
+      else scope.textContent = "このスライダーは全サイト共通の設定です。このサイトだけを変えるには、電源ボタンか「詳細を表示」のサイト上書きを使います。";
+      scope.hidden = !scope.textContent;
+    }
   }
 
   async function init() {
@@ -425,7 +440,7 @@
     setTimeout(refreshDebug, 500);
     setTimeout(refreshDebug, 1500);
     if (debugPollId) clearInterval(debugPollId);
-    debugPollId = setInterval(() => { try { refreshDebug(); } catch (e) {} }, 2000);
+    debugPollId = setInterval(() => { if (document.hidden) return; try { refreshDebug(); } catch (e) {} }, 5000);
   }
 
   // Show the direct override, the inherited parent-domain override, or global.
@@ -570,7 +585,7 @@
   async function commitLevel(idx) {
     if (levelLocked()) { paintAll(); return; }
     if (idx === CUSTOM_INDEX) {
-      if (prevMode !== "custom") {
+      if (currentMode !== "custom") {
         if (!(await save({ mode: "custom" }))) { paintAll(); return; }
         currentMode = "custom";
       }
