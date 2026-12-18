@@ -191,7 +191,7 @@
   function levelFeatures(level) {
     const lvl = clampLevel(level || 0, 0);
     const f = normalizeCustomSettings({});
-    if (lvl >= 1) { f.mono = true; f.favicon = true; f.animStop = true; }
+    if (lvl >= 1) { f.mono = true; f.animStop = true; } // favicon: default OFF (custom only)
     if (lvl >= 2) { f.imageFrame = true; f.mediaMute = true; f.shortsBlock = true; }
     if (lvl >= 3) { f.imageRemove = true; f.videoCanvasBlock = true; f.webglDisable = true; }
     return f;

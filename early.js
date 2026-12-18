@@ -49,7 +49,18 @@
     } catch (e) {}
   }
 
+  // Single-instance takeover: a stale copy's storage listener would
+  // keep rewriting the level/webgl attributes on every settings change,
+  // fighting content.js. The newest copy wins; older ones go inert.
+  let instanceDead = false;
+  try {
+    const prev = self.__dbEarlyInstance;
+    if (prev && typeof prev.teardown === "function") { try { prev.teardown(); } catch (e) {} }
+    self.__dbEarlyInstance = { teardown: function () { instanceDead = true; } };
+  } catch (e) {}
+
   function load() {
+    if (instanceDead) return;
     try {
       chrome.storage.local.get(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "siteCustomSettings", "disabledSites", "siteCustomModes", "mode", "customSettings", "escapeOverrides", "powerDefaultOnV2"], (data) => {
         // Before the one-time default-ON migration runs, stale saved OFF
@@ -66,6 +77,7 @@
   } catch (e) {}
   try {
     chrome.storage.onChanged.addListener((changes, area) => {
+      if (instanceDead) return;
       if (area !== "local") return;
       try { load(); } catch (e) {}
     });

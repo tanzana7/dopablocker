@@ -440,7 +440,27 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
     };
   }
 
-  const api = { DEFAULT_PRESET, isClassifiableText, resolveHideTarget, configure, observeNodes, getStats, flush, noteFailure, inBackoff, pruneFailures };
+  // Single-instance takeover, same reason as content.js: a re-injected
+  // copy must stop the previous copy's observer/timer and restore what
+  // it hid, instead of stacking a second observer on the page.
+  function teardown() {
+    try {
+      enabled = false;
+      active = false;
+      gen++;
+      if (timer) { clearTimeout(timer); timer = null; }
+      if (mutationObserver) { try { mutationObserver.disconnect(); } catch (e) {} mutationObserver = null; }
+      restore();
+      queued.clear();
+      pendingCount = 0;
+    } catch (e) {}
+  }
+  const api = { DEFAULT_PRESET, isClassifiableText, resolveHideTarget, configure, observeNodes, getStats, flush, noteFailure, inBackoff, pruneFailures, teardown };
+  try {
+    const prev = root.__dbTextFilterInstance;
+    if (prev && typeof prev.teardown === "function") { try { prev.teardown(); } catch (e) {} }
+    root.__dbTextFilterInstance = { teardown: teardown };
+  } catch (e) {}
   root.DBTextFilter = api;
   if (typeof globalThis !== "undefined") globalThis.DBTextFilter = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
