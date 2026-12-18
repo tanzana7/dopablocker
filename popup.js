@@ -57,6 +57,7 @@
 
   let currentMode = "level";
   let currentClassifierMode = "rule";
+  let hasAdaptionKey = false;
   let currentLevel = 0;
   let host = "";
   let debugPollId = null;
@@ -278,7 +279,7 @@
       } else {
         msg = "このサイトの上書きが優先され、このサイトには全体レベルが効きません。「詳細を表示」→サイト上書き「自動」で解除できます。";
       }
-    } else if (currentClassifierMode === "model") {
+    } else if (currentClassifierMode === "model" && hasAdaptionKey) {
       msg = "モデル判定が上限として適用されます。全体レベルはその上限まで使われます（設定で判定モードを変更できます）。";
     }
     el.textContent = msg;
@@ -400,6 +401,7 @@
     isEnabled = data.enabled !== false;
     currentMode = data.mode === "custom" ? "custom" : "level";
     currentClassifierMode = data.classifierMode === "model" ? "model" : "rule";
+    hasAdaptionKey = !!(data.adaptionApiKey && String(data.adaptionApiKey).trim());
     currentLevel = clampLevel(data.globalLevel, 0);
     customSettings = normalizeCustomSettings(data.customSettings);
     const expiryMap = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};

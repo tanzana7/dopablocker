@@ -796,6 +796,7 @@
       if (!t || (t.tagName !== "VIDEO" && t.tagName !== "AUDIO")) return;
       if (features.videoCanvasBlock) {
         // MAX hides these elements; never let them play with sound.
+        try { if (!mediaOriginalMuted.has(t)) mediaOriginalMuted.set(t, !!t.muted); } catch (err) {}
         try { t.pause(); } catch (err) {}
         try { t.muted = true; } catch (err) {}
         return;
@@ -1791,20 +1792,8 @@
   // are left untouched.
   function collectFaviconDescriptors() {
     const collected = [];
-    try {
-      document.querySelectorAll('link[rel*="icon" i]').forEach((link) => {
-        if (faviconOriginals.has(link)) return;
-        let href = null;
-        try { href = link.getAttribute("href"); } catch (e) { href = null; }
-        if (!href || href === BLANK_FAVICON) return;
-        try { if (link.getAttribute("data-db-internal") === "1") return; } catch (e) {}
-        let rel = "icon";
-        try { rel = link.getAttribute("rel") || rel; } catch (e) {}
-        const attrs = {};
-        ["type", "sizes", "media", "crossorigin"].forEach((a) => { try { const v = link.getAttribute(a); if (v !== null) attrs[a] = v; } catch (e) {} });
-        collected.push({ rel: rel, href: href, attrs: attrs });
-      });
-    } catch (e) {}
+    // Unprocessed (never-blanked) links (notification-badge icons etc.) are
+    // left untouched and must not be duplicated on restore.
     for (const pair of Array.from(faviconOriginals)) {
       const link = pair[0];
       const entry = pair[1];
@@ -1815,7 +1804,7 @@
         if (entry && entry.snapshot) {
           try { href = entry.snapshot.getAttribute("href"); } catch (e) {}
           try { rel = entry.snapshot.getAttribute("rel") || rel; } catch (e) {}
-          ["type", "sizes", "media", "crossorigin"].forEach((a) => {
+          ["type", "sizes", "media", "crossorigin", "color"].forEach((a) => {
             try { const v = entry.snapshot.getAttribute(a); if (v !== null) attrs[a] = v; } catch (e) {}
           });
         }
@@ -2222,7 +2211,11 @@
               try {
                 if (gen !== activeApplyGen || !enabled || !levelDrivenPath() || appliedEffectiveLevel < 3 || location.href !== retryUrl || readingMode) return;
                 // Do not switch to reading view while the user is interacting.
-                if (Date.now() - lastUserInteractionAt < 2500) { readingAttemptKey = ""; return; }
+                if (Date.now() - lastUserInteractionAt < 2500) {
+                  readingAttemptKey = "";
+                  setTimeout(() => { try { scheduleRetry(attempt); } catch (e) {} }, 2500);
+                  return;
+                }
                 const k2 = retryUrl + "\n" + (readingImages ? "1" : "0");
                 if (readingAttemptKey === k2) return;
                 readingAttemptKey = k2;
