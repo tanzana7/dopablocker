@@ -8,7 +8,7 @@
   // Build handshake: popup/background compare this against their own copy
   // and re-inject (take over) when a tab still runs older code, instead of
   // leaving the stale instance in charge. Bump on every content-side fix.
-  const DB_BUILD = (self.DBShared && self.DBShared.DB_BUILD) || "2026-12-19-xmedia1";
+  const DB_BUILD = (self.DBShared && self.DBShared.DB_BUILD) || "2026-12-19-readingflat5";
   // Single-instance takeover: re-injecting content.js into a tab that
   // already has a copy (orphaned or merely stale) used to stack a second
   // full instance -- duplicate MutationObservers, capture listeners and
@@ -430,6 +430,12 @@
       }
       /* Hide embedded content in MAX. */
       html.db-max iframe, html.db-max object, html.db-max embed {
+        display: none !important;
+      }
+      html.db-max yt-img-shadow:not(button yt-img-shadow):not([role="button"] yt-img-shadow),
+      html.db-max ytd-merch-shelf-item-renderer #img-container,
+      html.db-max ytd-merch-shelf-item-renderer .img-container,
+      html.db-max ytd-product-item-renderer #image-container {
         display: none !important;
       }
       /* Custom only (default OFF): hide Shorts / Reels shelves and links. */
@@ -1412,6 +1418,7 @@
     } catch (e) { return true; }
   }
   function hideImageFrameAncestors(el) {
+    if (!el || (el.closest && el.closest('button, [role="button"]'))) return;
     let node = el && el.parentElement;
     let depth = 0;
     while (node && depth < MEDIA_FRAME_MAX_DEPTH) {
@@ -1615,6 +1622,10 @@
 
     if (tag === "IMG") {
       if (features.imageRemove) {
+        if (el.closest && el.closest('button, [role="button"]')) {
+          markProcessed(el, level);
+          return;
+        }
         removePlaceholder(el);
         hideElement(el, hiddenByLevel4, r);
         hideImageFrameAncestors(el);
@@ -3357,13 +3368,55 @@
     s.id = "db-reading-style";
     s.setAttribute("data-db-internal", "1");
     s.textContent = `
-      html.db-reading-mode, html.db-reading-mode body { background: #f5f5f5 !important; }
-      #db-reading { filter: grayscale(100%); }
-      #db-reading img { max-width: 100%; height: auto; }
-      #db-reading .db-reading-media-frame {
+      html.db-reading-mode, html.db-reading-mode body { background: #f5f5f5 !important; color: #111 !important; color-scheme: light !important; }
+      html.db-reading-mode #db-reading { filter: grayscale(100%); color: #111 !important; background: transparent !important; }
+      html.db-reading-mode #db-reading h1, html.db-reading-mode #db-reading h2, html.db-reading-mode #db-reading h3,
+      html.db-reading-mode #db-reading h4, html.db-reading-mode #db-reading h5, html.db-reading-mode #db-reading h6 {
+        color: #111 !important; opacity: 1 !important; -webkit-text-fill-color: currentColor !important;
+      }
+      html.db-reading-mode #db-reading, html.db-reading-mode #db-reading p, html.db-reading-mode #db-reading div,
+      html.db-reading-mode #db-reading span, html.db-reading-mode #db-reading li, html.db-reading-mode #db-reading ul,
+      html.db-reading-mode #db-reading ol, html.db-reading-mode #db-reading dl, html.db-reading-mode #db-reading dt,
+      html.db-reading-mode #db-reading dd, html.db-reading-mode #db-reading article, html.db-reading-mode #db-reading section,
+      html.db-reading-mode #db-reading main, html.db-reading-mode #db-reading header, html.db-reading-mode #db-reading footer,
+      html.db-reading-mode #db-reading figure, html.db-reading-mode #db-reading figcaption, html.db-reading-mode #db-reading table,
+      html.db-reading-mode #db-reading th, html.db-reading-mode #db-reading td, html.db-reading-mode #db-reading blockquote,
+      html.db-reading-mode #db-reading strong, html.db-reading-mode #db-reading em, html.db-reading-mode #db-reading b,
+      html.db-reading-mode #db-reading i, html.db-reading-mode #db-reading small, html.db-reading-mode #db-reading label,
+      html.db-reading-mode #db-reading summary, html.db-reading-mode #db-reading details {
+        -webkit-text-fill-color: currentColor !important;
+      }
+      html.db-reading-mode #db-reading p, html.db-reading-mode #db-reading div, html.db-reading-mode #db-reading span,
+      html.db-reading-mode #db-reading li, html.db-reading-mode #db-reading ul, html.db-reading-mode #db-reading ol,
+      html.db-reading-mode #db-reading dl, html.db-reading-mode #db-reading dt, html.db-reading-mode #db-reading dd,
+      html.db-reading-mode #db-reading article, html.db-reading-mode #db-reading section, html.db-reading-mode #db-reading main,
+      html.db-reading-mode #db-reading header, html.db-reading-mode #db-reading footer, html.db-reading-mode #db-reading figure,
+      html.db-reading-mode #db-reading figcaption, html.db-reading-mode #db-reading table, html.db-reading-mode #db-reading th,
+      html.db-reading-mode #db-reading td, html.db-reading-mode #db-reading blockquote, html.db-reading-mode #db-reading strong,
+      html.db-reading-mode #db-reading em, html.db-reading-mode #db-reading b, html.db-reading-mode #db-reading i,
+      html.db-reading-mode #db-reading small, html.db-reading-mode #db-reading label, html.db-reading-mode #db-reading summary,
+      html.db-reading-mode #db-reading details {
+        color: #111 !important; opacity: 1 !important;
+      }
+      html.db-reading-mode #db-reading div, html.db-reading-mode #db-reading section, html.db-reading-mode #db-reading article,
+      html.db-reading-mode #db-reading main, html.db-reading-mode #db-reading header, html.db-reading-mode #db-reading footer,
+      html.db-reading-mode #db-reading figure, html.db-reading-mode #db-reading blockquote, html.db-reading-mode #db-reading table,
+      html.db-reading-mode #db-reading tr, html.db-reading-mode #db-reading th, html.db-reading-mode #db-reading td,
+      html.db-reading-mode #db-reading ul, html.db-reading-mode #db-reading ol, html.db-reading-mode #db-reading li {
+        background-color: transparent !important; background-image: none !important;
+      }
+      html.db-reading-mode #db-reading a, html.db-reading-mode #db-reading a * { color: #222 !important; opacity: 1 !important; -webkit-text-fill-color: currentColor !important; text-decoration: underline !important; }
+      html.db-reading-mode #db-reading blockquote { border-left: 3px solid #999 !important; padding-left: 12px !important; color: #333 !important; opacity: 1 !important; -webkit-text-fill-color: currentColor !important; }
+      html.db-reading-mode #db-reading pre, html.db-reading-mode #db-reading code { background: #eaeaea !important; color: #111 !important; opacity: 1 !important; -webkit-text-fill-color: currentColor !important; }
+      html.db-reading-mode #db-reading pre code { background: transparent !important; }
+      html.db-reading-mode #db-reading th, html.db-reading-mode #db-reading td { border-color: #bbb !important; }
+      html.db-reading-mode #db-reading .db-reading-byline { color: #555 !important; }
+      html.db-reading-mode #db-reading button[data-db-internal="1"] { color: #222 !important; background: #f5f5f5 !important; opacity: 1 !important; -webkit-text-fill-color: currentColor !important; }
+      html.db-reading-mode #db-reading img { max-width: 100%; height: auto; }
+      html.db-reading-mode #db-reading .db-reading-media-frame {
         display: block; box-sizing: border-box; margin: 12px 0; padding: 8px 12px;
-        border: 1px dashed #999; border-radius: 6px; background: #f2f2f2;
-        color: #555; font-size: 13px; line-height: 1.5; font-family: system-ui, sans-serif;
+        border: 1px dashed #999; border-radius: 6px;
+        color: #555 !important; background: #f2f2f2 !important; opacity: 1 !important; -webkit-text-fill-color: currentColor !important; font-size: 13px; line-height: 1.5; font-family: system-ui, sans-serif;
         word-break: break-word;
       }
     `;
@@ -3512,12 +3565,46 @@
       container.appendChild(h1);
       if (article.byline) {
         const b = document.createElement("p");
+        b.className = "db-reading-byline";
         b.style.cssText = "color:#666;font-size:13px;margin:0 0 20px;";
         b.textContent = article.byline;
         container.appendChild(b);
       }
       const content = document.createElement("div");
       content.innerHTML = article.content;
+      const titleNorm = String(article.title || document.title || "").replace(/\s+/g, " ").trim().toLowerCase();
+      // Readability wraps output in <div id="readability-page-1"> (and often
+      // inner section/article/header divs), so descend through leading wrapper
+      // containers to find a duplicated top heading before any body text.
+      let firstHeading = null;
+      let walk = content;
+      for (let guard = 0; walk && guard < 12; guard++) {
+        let firstEl = null;
+        for (const child of Array.from(walk.childNodes)) {
+          if (child.nodeType === 3) {
+            if ((child.textContent || "").trim()) { walk = null; break; }
+            continue;
+          }
+          if (child.nodeType !== 1) continue;
+          if (!((child.textContent || "").trim())) continue;
+          firstEl = child;
+          break;
+        }
+        if (!walk || !firstEl) break;
+        const tag = String(firstEl.tagName || "").toUpperCase();
+        if (tag === "H1" || tag === "H2") { firstHeading = firstEl; break; }
+        if (tag === "DIV" || tag === "ARTICLE" || tag === "SECTION" || tag === "MAIN" || tag === "HEADER") {
+          walk = firstEl;
+          continue;
+        }
+        break;
+      }
+      if (firstHeading && titleNorm) {
+        const headingNorm = (firstHeading.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
+        const titleHasHeadingPrefix = headingNorm.length >= 3 &&
+          [" | ", " - ", " — ", " – ", " : "].some((sep) => titleNorm.startsWith(headingNorm + sep));
+        if (headingNorm && (titleNorm === headingNorm || titleHasHeadingPrefix)) firstHeading.remove();
+      }
       const mediaMode = readingMediaMode();
       if (mediaMode !== "show") {
         const frameFor = (label) => {
