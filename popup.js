@@ -36,7 +36,7 @@
   function setStorage(obj) { return new Promise((resolve) => { try { chrome.storage.local.set(obj, () => { if (chrome.runtime.lastError) { resolve(false); return; } resolve(true); }); } catch (e) { resolve(false); } }); }
 
   function activeTab() { return new Promise((resolve) => { chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => resolve((tabs && tabs[0]) || null)); }); }
-  function liveDebug(tabId) { return new Promise((resolve) => { if (typeof tabId !== "number") { resolve(null); return; } try { chrome.tabs.sendMessage(tabId, { type: "db-get-debug" }, { frameId: 0 }, (res) => { if (chrome.runtime.lastError) { resolve(null); return; } resolve(res && res.ok && res.info ? res.info : null); }); } catch (e) { resolve(null); } }); }
+  function liveDebug(tabId) { return new Promise((resolve) => { if (typeof tabId !== "number") { resolve(null); return; } let done = false; const finish = (v) => { if (!done) { done = true; resolve(v); } }; setTimeout(() => finish(null), 800); try { chrome.tabs.sendMessage(tabId, { type: "db-get-debug" }, { frameId: 0 }, (res) => { if (chrome.runtime.lastError) { finish(null); return; } finish(res && res.ok && res.info ? res.info : null); }); } catch (e) { finish(null); } }); }
 
   const FEATURES = S.CUSTOM_FEATURES || ["mono","favicon","animStop","imageFrame","imageRemove","mediaMute","shortsBlock","videoCanvasBlock","webglDisable"];
   const LEVEL_NAMES = ["オフ", "軽い", "中", "MAX"];
@@ -87,10 +87,15 @@
   // the change immediate even if the storage event is missed.
   async function applyToActiveTab() {
     const tab = await activeTab();
-    if (!tab || typeof tab.id !== "number") return;
-    try {
-      chrome.tabs.sendMessage(tab.id, { type: "db-apply-settings" }, { frameId: 0 }, () => { void chrome.runtime.lastError; });
-    } catch (e) {}
+    if (!tab || typeof tab.id !== "number") return false;
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = (v) => { if (!done) { done = true; resolve(v); } };
+      setTimeout(() => finish(false), 800);
+      try {
+        chrome.tabs.sendMessage(tab.id, { type: "db-apply-settings" }, { frameId: 0 }, (res) => { finish(!chrome.runtime.lastError && !!(res && res.ok)); });
+      } catch (e) { finish(false); }
+    });
   }
 
   function setHint(msg) {
@@ -404,7 +409,7 @@
     const btn = $("powerBtn");
     const label = $("powerLabel");
     if (!btn) return;
-    btn.disabled = !isEnabled || !isHttpPage || !host;
+    btn.disabled = !isHttpPage || !host;
     btn.setAttribute("aria-pressed", siteDisabled ? "false" : "true");
     btn.title = "このサイトだけをオン／オフ（全サイトには影響しません）";
     btn.setAttribute("aria-label", "このサイトだけをオン／オフ。現在は" + (siteDisabled ? "オフ" : "オン"));
@@ -531,6 +536,10 @@
     syncSiteCustomPanel();
     syncDisabled();
     paintAll();
+    ["enableAllBtn","toggleMoreBtn","optionsBtn","textFilterOptionsLink","clearOverrideResidualBtn","reloadTabBtnInline","reloadTabBtn"].forEach((id) => { const el = $(id); if (el) el.disabled = false; });
+    const reloadInline0 = $("reloadTabBtnInline"); if (reloadInline0) reloadInline0.disabled = !isHttpPage;
+    const reloadTab0 = $("reloadTabBtn"); if (reloadTab0) reloadTab0.disabled = !isHttpPage;
+    syncPower();
 
     await refreshDebug();
     setTimeout(refreshDebug, 500);
@@ -874,7 +883,16 @@
 
   // Site power: only this host is switched, the global flag is left alone.
   async function setSitePower(on) {
-    if (!isEnabled || !isHttpPage || !host) return;
+    // Re-derive the host at click time: init may not have finished (or the
+    // tab may have changed), and a silent return here looks like a dead button.
+    try {
+      const tab = await activeTab();
+      const tabUrl = tab && tab.url ? tab.url : "";
+      isHttpPage = /^https?:\/\//i.test(tabUrl);
+      host = normalizeHost(new URL(tabUrl).hostname);
+    } catch (e) {}
+    if (!isHttpPage || !host) { setHint("このページでは電源ボタンは使えません（http(s) ページのみ）。"); syncPower(); return; }
+    if (!isEnabled && on) isEnabled = true;
     const prev = siteDisabled;
     siteDisabled = !on;
     syncPower();
@@ -884,6 +902,7 @@
     const data = await getStorage(["disabledSites", "siteOverrideExpiry", "escapeOverrides", "siteCustomSettings", "siteCustomModes"]);
     const map = Object.assign({}, normalizeDisabledSites(data.disabledSites));
     const patch = { disabledSites: map };
+    if (on) patch.enabled = true;
     let nextExpiry = siteOverrideExpiry;
     let nextEscape = escapeOverrides;
     let nextSiteCustom = siteCustomSettings;
@@ -922,7 +941,11 @@
     if (on) { siteCustomSettings = nextSiteCustom; siteCustomModes = nextSiteModes; }
     try { updateOverrideResidual({ escapeOverrides: escapeOverrides }, host); } catch (e) {}
     renderOverrideHint(currentLevel);
-    await applyToActiveTab();
+    syncPower();
+    const applied = await applyToActiveTab();
+    if (!applied) setHint("保存しましたが、このタブに反映できませんでした。タブを1回リロードしてください。");
+    else if (on && effectiveNow().level === 0) setHint("このサイトはONですが、全体レベルが0のため抑制はかかりません。スライダーでレベルを上げてください。");
+    else setHint(on ? "このサイトをONにしました。" : "このサイトだけOFFにしました。");
     setTimeout(refreshDebug, 300);
   }
 
@@ -1016,7 +1039,7 @@
 
   const powerBtn = $("powerBtn");
   if (powerBtn) {
-    powerBtn.addEventListener("click", () => { setSitePower(powerBtn.getAttribute("aria-pressed") !== "true"); });
+    powerBtn.addEventListener("click", () => { setSitePower(siteDisabled || !isEnabled); });
   }
 
   const clearResidualBtn = $("clearOverrideResidualBtn");
@@ -1238,8 +1261,10 @@
         paintGlobalFeats();
         paintAll();
       }
-      if (changes.escapeOverrides || changes.siteOverrideExpiry || changes.siteCustomSettings || changes.siteCustomModes || changes.enabled || changes.siteBlockerEnabled) {
-        getStorage(["escapeOverrides","siteOverrideExpiry","siteCustomSettings","siteCustomModes","enabled","siteBlockerEnabled"]).then((d) => {
+      if (changes.disabledSites || changes.escapeOverrides || changes.siteOverrideExpiry || changes.siteCustomSettings || changes.siteCustomModes || changes.enabled || changes.siteBlockerEnabled) {
+        getStorage(["disabledSites","escapeOverrides","siteOverrideExpiry","siteCustomSettings","siteCustomModes","enabled","siteBlockerEnabled"]).then((d) => {
+          disabledSites = normalizeDisabledSites(d.disabledSites);
+          siteDisabled = isHostDisabled(disabledSites, host);
           escapeOverrides = (d.escapeOverrides && typeof d.escapeOverrides === "object") ? d.escapeOverrides : escapeOverrides;
           siteOverrideExpiry = (d.siteOverrideExpiry && typeof d.siteOverrideExpiry === "object") ? d.siteOverrideExpiry : siteOverrideExpiry;
           siteCustomSettings = normalizeSiteCustomSettings(d.siteCustomSettings);
