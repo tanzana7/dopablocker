@@ -286,6 +286,7 @@ importScripts("shared.js", "llm-text-filter.js");
   let apiKeyGeneration = 0;
   let textFilterCacheEpoch = 0;
   let lastTextFilterInvalidKey = false;
+  try { getStorage(["textFilterInvalidKey"]).then((d) => { lastTextFilterInvalidKey = !!(d && d.textFilterInvalidKey); }).catch(() => {}); } catch (e) {}
   let textCacheWriteChain = Promise.resolve();
   let textUsageWriteChain = Promise.resolve();
   function runTextUsage(task) {
@@ -404,6 +405,12 @@ importScripts("shared.js", "llm-text-filter.js");
       try {
         const prev = await new Promise((resolve) => { try { chrome.storage.local.get(["expiredEscapeNotices"], (r) => resolve(r || {})); } catch (e) { resolve({}); } });
         const notices = (prev.expiredEscapeNotices && typeof prev.expiredEscapeNotices === "object") ? Object.assign({}, prev.expiredEscapeNotices) : {};
+        const maxAge = 7 * 24 * 60 * 60 * 1000;
+        for (const k of Object.keys(notices)) {
+          const n = notices[k];
+          const at = (n && typeof n.at === "number") ? n.at : (n && typeof n.expiresAt === "number" ? n.expiresAt : 0);
+          if (!n || typeof n.expiresAt !== "number" || now - at > maxAge) delete notices[k];
+        }
         for (const x of expiredHosts) notices[x.host] = { expiresAt: x.expiresAt, at: now };
         patch.expiredEscapeNotices = notices;
       } catch (e) {}
@@ -474,7 +481,11 @@ importScripts("shared.js", "llm-text-filter.js");
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
-    if (Object.prototype.hasOwnProperty.call(changes, "adaptionApiKey")) apiKeyGeneration++;
+    if (Object.prototype.hasOwnProperty.call(changes, "adaptionApiKey")) {
+      apiKeyGeneration++;
+      lastTextFilterInvalidKey = false;
+      try { chrome.storage.local.set({ textFilterInvalidKey: false }, () => { void chrome.runtime.lastError; }); } catch (e) {}
+    }
     // Invalidate in-flight text-filter requests when relevant settings change.
     if (RULE_KEYS.some((k) => Object.prototype.hasOwnProperty.call(changes, k)) ||
         Object.prototype.hasOwnProperty.call(changes, "textFilterEnabled") ||

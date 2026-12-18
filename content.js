@@ -43,6 +43,7 @@
   const THROTTLE_MS = 120;
   const MAX_SCAN_NODES_PER_PASS = 150;
   const MAX_PENDING_ROOTS = 300;
+  const MAX_PENDING_CANDIDATES = 300;
   // Scrolling only defers work for this long, so a long scroll never leaves
   // new cards unprocessed.
   const MAX_SCROLL_DEFER_MS = 600;
@@ -1091,10 +1092,10 @@
           hiddenByLevel3.delete(el);
         }
       }
-      if (!features.mediaMute && !features.videoCanvasBlock) {
+      if (!features.mediaMute) {
         for (const el of Array.from(mutedElements)) {
           if (!el || !el.isConnected) continue;
-          if (features.videoCanvasBlock && hiddenByLevel3 && hiddenByLevel3.has && hiddenByLevel3.has(el)) { remaining.add(el); continue; }
+          if (features.videoCanvasBlock && hiddenByLevel3 && hiddenByLevel3.has && hiddenByLevel3.has(el)) continue;
           const origMuted = mediaOriginalMuted.get(el);
           try { el.muted = (origMuted === undefined ? false : origMuted); } catch (e) {}
           const origAutoplay = mediaOriginalAutoplay.get(el);
@@ -1446,10 +1447,10 @@
         if (ci > 0 && Date.now() - chunkStart > 12) break;
         try { transformEl(todo[ci], tilevel, rects.get(todo[ci]) || null); } catch (e) {}
       }
-      for (; ci < todo.length; ci++) pendingCandidates.push(todo[ci]);
+      for (; ci < todo.length && pendingCandidates.length < MAX_PENDING_CANDIDATES; ci++) pendingCandidates.push(todo[ci]);
 
       // Queue leftovers as candidates, not as roots, to avoid full rescan.
-      for (let i = CHUNK_SIZE; i < all.length; i++) pendingCandidates.push(all[i]);
+      for (let i = CHUNK_SIZE; i < all.length && pendingCandidates.length < MAX_PENDING_CANDIDATES; i++) pendingCandidates.push(all[i]);
       if (pendingCandidates.length > 0 || pendingRoots.size > 0) {
         processQueued = true;
       }
@@ -1510,17 +1511,17 @@
       } catch (e) {}
       if (children.length === 0) {
         // Leaf root (e.g. a single img): keep as a candidate.
-        try { if (root && root.nodeType === 1 && !isInternal(root)) pendingCandidates.push(root); } catch (e) {}
+        try { if (root && root.nodeType === 1 && !isInternal(root) && pendingCandidates.length < MAX_PENDING_CANDIDATES) pendingCandidates.push(root); } catch (e) {}
         continue;
       }
       // If all children do not fit, keep the parent instead of dropping.
-      if (pendingRoots.size + children.length > MAX_PENDING_ROOTS * 2) {
+      if (pendingRoots.size + children.length > MAX_PENDING_ROOTS) {
         pendingRoots.add(root);
         break;
       }
       for (const ch of children) pendingRoots.add(ch);
       // The trimmed root itself is still a candidate for its own subtree.
-      try { pendingCandidates.push(root); } catch (e) {}
+      try { if (pendingCandidates.length < MAX_PENDING_CANDIDATES) pendingCandidates.push(root); } catch (e) {}
     }
   }
 
@@ -1907,10 +1908,10 @@
           const retryDelay = faviconRestoreAttempts === 1 ? 100 : (faviconRestoreAttempts === 2 ? 250 : 500);
           setTimeout(() => {
             try {
-              if (features.favicon) return;
+              if (features.favicon) { pendingFaviconRestoreDescriptors = null; return; }
               appendAll(pendingFaviconRestoreDescriptors || descriptors);
-              if (!hasBlankFaviconLink()) pendingFaviconRestoreDescriptors = null;
-            } catch (e) {}
+              if (!hasBlankFaviconLink() || faviconRestoreAttempts >= 3) pendingFaviconRestoreDescriptors = null;
+            } catch (e) { pendingFaviconRestoreDescriptors = null; }
           }, retryDelay);
         } else {
           pendingFaviconRestoreDescriptors = null;
@@ -2231,16 +2232,18 @@
           readingAttemptKey = "";
           const retryUrl = location.href;
           const retryDelays = [1500, 3000, 6000];
-          const scheduleRetry = (attempt) => {
+          const scheduleRetry = (attempt, delayOverride) => {
             if (attempt >= retryDelays.length) return;
+            const delay = (typeof delayOverride === "number") ? delayOverride : retryDelays[attempt];
             setTimeout(() => {
               try {
                 if (gen !== activeApplyGen || !enabled || !levelDrivenPath() || appliedEffectiveLevel < 3 || location.href !== retryUrl || readingMode || readingDismissedUrl === location.href) return;
                 // Do not switch to reading view while the user is interacting.
                 if (Date.now() - lastUserInteractionAt < 2500) {
                   readingAttemptKey = "";
-                  // Retry with no delay instead of waiting another 2.5s.
-                  setTimeout(() => { try { scheduleRetry(attempt); } catch (e) {} }, 0);
+                  const wait = Math.max(0, 2500 - (Date.now() - lastUserInteractionAt)) + 50;
+                  setTimeout(() => { try { scheduleRetry(attempt, 0); } catch (e) {} }, wait);
+                  return;
                   return;
                 }
                 const k2 = retryUrl + "\n" + (readingImages ? "1" : "0");
@@ -2252,7 +2255,7 @@
                   scheduleRetry(attempt + 1);
                 }
               } catch (e) {}
-            }, retryDelays[attempt]);
+            }, delay);
           };
           scheduleRetry(0);
         }
@@ -2628,7 +2631,8 @@
       if (readingSavedNodes) {
         const nodes = readingSavedNodes;
         readingSavedNodes = null;
-        for (const n of nodes) document.body.appendChild(n);
+        const ref = document.body && document.body.firstChild ? document.body.firstChild : null;
+        for (const n of nodes) { try { document.body.insertBefore(n, ref); } catch (e) { try { document.body.appendChild(n); } catch (e2) {} } }
       }
     } catch (e) {}
   }
@@ -2641,7 +2645,7 @@
       if (!discard && readingSavedNodes) {
         const nodes = readingSavedNodes;
         readingSavedNodes = null;
-        for (const n of nodes) { try { document.body.appendChild(n); } catch (e) {} }
+        const ref = document.body && document.body.firstChild ? document.body.firstChild : null; for (const n of nodes) { try { document.body.insertBefore(n, ref); } catch (e) { try { document.body.appendChild(n); } catch (e2) {} } }
       } else if (discard && readingSavedNodes) {
         // Prefer the current body when an SPA navigation happened; fall back to
         // the saved nodes only when the body would otherwise stay empty.
@@ -2649,7 +2653,7 @@
         readingSavedNodes = null;
         try {
           if (!document.body || document.body.childElementCount === 0) {
-            for (const n of nodes) { try { document.body.appendChild(n); } catch (e) {} }
+            const ref2 = document.body && document.body.firstChild ? document.body.firstChild : null; for (const n of nodes) { try { document.body.insertBefore(n, ref2); } catch (e) { try { document.body.appendChild(n); } catch (e2) {} } }
           }
         } catch (e) {}
       } else {

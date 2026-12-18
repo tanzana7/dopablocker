@@ -64,6 +64,11 @@
       const notice = notices[host];
       if (notice && typeof notice.expiresAt === "number") {
         reasons.push("期限切れで戻った（" + formatTime(notice.expiresAt) + "）。");
+        try {
+          const nextNotices = Object.assign({}, notices);
+          delete nextNotices[host];
+          chrome.storage.local.set({ expiredEscapeNotices: nextNotices }, () => { void chrome.runtime.lastError; });
+        } catch (e) {}
       }
       const domains = (S.normalizeDomains ? S.normalizeDomains(data.blockedDomains || []) : (data.blockedDomains || []));
       const matched = domains.find((d) => (S.hostMatchesDomain ? S.hostMatchesDomain(host, d) : host === d));
@@ -71,7 +76,7 @@
       const eff = S.resolveEffective ? S.resolveEffective(data, host, now) : null;
       if (reasonEl) {
         const lvl = eff ? eff.level : null;
-        const cause = (lvl !== null && lvl >= 3) ? "有効レベルが MAX のためブロックしています。" : ("有効レベルが " + lvl + " のためブロックしています。");
+        const cause = (lvl === null) ? "有効レベルを取得できませんでした。" : (lvl >= 3 ? "有効レベルが MAX のためブロックしています。" : ("有効レベルが " + lvl + " のためブロックしています。"));
         let text = reasons.length ? reasons.join("") + cause : cause;
         if (eff) text += "（現在の有効レベル: " + eff.level + "）";
         reasonEl.textContent = "原因: " + text;
@@ -132,6 +137,7 @@
     const host = hostOf(orig);
     if (!host) {
       el.textContent = "元のURLが分からないため、このサイトだけの設定を変更できません。ブラウザの戻るボタンで戻ってください。";
+      if (lowerBtn) lowerBtn.disabled = false;
       return;
     }
     chrome.storage.local.get(["enabled", "globalLevel", "siteOverrides", "mode", "customSettings", "siteCustomSettings", "siteCustomModes", "disabledSites", "escapeOverrides"], function (data) {

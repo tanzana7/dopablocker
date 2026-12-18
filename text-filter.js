@@ -28,14 +28,26 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
   const failures = new Map();
   function noteFailure(text) {
     if (!text) return;
+    pruneFailures();
     const prev = failures.get(text);
     const count = prev ? Math.min(prev.count + 1, 7) : 1;
     const delay = Math.min(300000, 5000 * Math.pow(2, count - 1));
     failures.set(text, { count: count, until: Date.now() + delay });
+    if (failures.size > 1000) {
+      const oldest = Array.from(failures.keys())[0];
+      failures.delete(oldest);
+    }
   }
   function inBackoff(text) {
+    pruneFailures();
     const f = failures.get(text);
     return !!(f && Date.now() < f.until);
+  }
+  function pruneFailures() {
+    const now = Date.now();
+    for (const [text, f] of Array.from(failures.entries())) {
+      if (!f || typeof f.until !== "number" || f.until <= now) failures.delete(text);
+    }
   }
   let styleNode = null;
   let mutationObserver = null;
@@ -271,10 +283,12 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
         root.chrome.runtime.sendMessage({ type: "classifyTexts", texts: batch.map((item) => item.text), preset }, resolve);
       });
       if (requestGen !== gen || !active) return;
+      const creditLimit = !!(response && response.reason === "credit limit");
       if (!response || !response.ok || !Array.isArray(response.results)) {
         errorCount += batch.length;
         lastError = response && response.reason ? response.reason : "request failed";
-        batch.forEach((item) => { noteFailure(item.text); processed.delete(item.target); if (item && item.source) sourceTexts.delete(item.source); });
+        if (!creditLimit) batch.forEach((item) => { noteFailure(item.text); });
+        batch.forEach((item) => { processed.delete(item.target); if (item && item.source) sourceTexts.delete(item.source); });
         return;
       }
       if (response.invalidKey) invalidKey = true;
@@ -393,7 +407,7 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
     };
   }
 
-  const api = { DEFAULT_PRESET, isClassifiableText, resolveHideTarget, configure, observeNodes, getStats, flush };
+  const api = { DEFAULT_PRESET, isClassifiableText, resolveHideTarget, configure, observeNodes, getStats, flush, noteFailure, inBackoff, pruneFailures };
   root.DBTextFilter = api;
   if (typeof globalThis !== "undefined") globalThis.DBTextFilter = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;

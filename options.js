@@ -26,13 +26,25 @@
     });
   }
 
-  function clearUnsaved() {
+  const dirtySections = new Set();
+  function renderUnsavedBar() {
     const el = $("unsavedBar");
-    if (el) el.style.display = "none";
+    if (el) el.style.display = dirtySections.size ? "block" : "none";
   }
-  function markUnsaved() {
-    const el = $("unsavedBar");
-    if (el) el.style.display = "block";
+  function clearUnsaved(section) {
+    if (section) dirtySections.delete(section); else dirtySections.clear();
+    renderUnsavedBar();
+  }
+  function markUnsaved(section) {
+    dirtySections.add(section || "general");
+    renderUnsavedBar();
+  }
+  function sectionFor(el) {
+    if (!el) return "general";
+    if (el.id === "domains") return "domains";
+    if (el.id === "apiKey" || el.id === "textFilterEnabled") return "textfilter";
+    if (el.id === "model" || el.id === "stackId" || el.name === "mode") return "model";
+    return "global";
   }
   function setText(id, msg) {
     const el = $(id);
@@ -255,6 +267,7 @@
   }
   async function init() {
     setControlsEnabled(false);
+    try {
     const data = await getStorage(["enabled", "globalLevel", "blockedDomains", "classifierMode", "adaptionApiKey", "adaptionModel", "adaptionStackId", "model", "stackId", "customSettings", "mode", "siteBlockerEnabled", "textFilterEnabled", "textFilterPreset"]);
     $("enabled").checked = data.enabled !== false;
     if ($("siteBlockerEnabled")) $("siteBlockerEnabled").checked = data.siteBlockerEnabled !== false;
@@ -276,7 +289,7 @@
     renderSiteCustomSettings();
     renderDisabledSites();
     renderLogs();
-    setControlsEnabled(true);
+    } finally { try { setControlsEnabled(true); } catch (e) {} }
   }
 
   // global level / enabled save on change
@@ -286,7 +299,7 @@
     const ok = await setStorage({ globalLevel: clampLevel(parseInt(e.target.value, 10), 1), mode: "level" });
     if (!ok) { e.target.value = prev; setText("globalStatus", "保存できませんでした。"); return; }
     setText("globalStatus", "保存しました");
-    clearUnsaved();
+    clearUnsaved("global");
     setTimeout(() => setText("globalStatus", ""), 3000);
   });
   $("enabled").addEventListener("change", async (e) => {
@@ -294,7 +307,7 @@
     const ok = await setStorage({ enabled: e.target.checked });
     if (!ok) { e.target.checked = prev; setText("globalStatus", "保存できませんでした。"); return; }
     setText("globalStatus", "保存しました");
-    clearUnsaved();
+    clearUnsaved("global");
     setTimeout(() => setText("globalStatus", ""), 3000);
   });
   const sb = $("siteBlockerEnabled");
@@ -303,7 +316,7 @@
     const ok = await setStorage({ siteBlockerEnabled: e.target.checked });
     if (!ok) { e.target.checked = prev; setText("globalStatus", "保存できませんでした。"); return; }
     setText("globalStatus", "保存しました");
-    clearUnsaved();
+    clearUnsaved("global");
     setTimeout(() => setText("globalStatus", ""), 3000);
   });
 
@@ -317,12 +330,12 @@
     let msg = "保存しました";
     if (res.invalid.length) msg += "（無効な行を除外: " + res.invalid.join(", ") + "）";
     setText("domainStatus", msg);
-    clearUnsaved();
+    clearUnsaved("domains");
     setTimeout(() => setText("domainStatus", ""), 4000);
   });
 
   $("clearOverridesBtn").addEventListener("click", async () => {
-    if (!confirm("すべてのサイト別レベル上書きを削除します。よろしいですか？")) return;
+    if (!confirm("すべてのサイト別レベル上書きを削除します。対象リスト外ホストの脱出設定（prev含む）も消え、復元できません。よろしいですか？")) return;
     const fresh = await getStorage(["siteOverrides", "siteCustomSettings", "siteOverrideExpiry", "escapeOverrides"]);
     const custom = normalizeSiteCustomSettings(fresh.siteCustomSettings);
     const expiry = (fresh.siteOverrideExpiry && typeof fresh.siteOverrideExpiry === "object") ? fresh.siteOverrideExpiry : {};
@@ -339,7 +352,7 @@
   });
   const clearSiteCustomBtn = $("clearSiteCustomBtn");
   if (clearSiteCustomBtn) clearSiteCustomBtn.addEventListener("click", async () => {
-    if (!confirm("すべてのサイト別カスタム設定を削除します。よろしいですか？")) return;
+    if (!confirm("すべてのサイト別カスタム設定を削除します。対象リスト外ホストの脱出設定（prev含む）も消え、復元できません。よろしいですか？")) return;
     const fresh = await getStorage(["siteOverrides", "siteCustomSettings", "siteCustomModes", "siteOverrideExpiry", "escapeOverrides"]);
     const overrides = normalizeOverrides(fresh.siteOverrides);
     const expiry = (fresh.siteOverrideExpiry && typeof fresh.siteOverrideExpiry === "object") ? fresh.siteOverrideExpiry : {};
@@ -411,14 +424,14 @@
     if (!ok) { setText("customStatus", "保存できませんでした"); return; }
     document.querySelectorAll("[data-feat]").forEach((cb) => { cb.checked = !!normalized[cb.getAttribute("data-feat")]; });
     setText("customStatus", "保存しました（カスタムモードを有効にしました）");
-    clearUnsaved();
+    clearUnsaved("custom");
     setTimeout(() => setText("customStatus", ""), 3000);
   });
   $("disableCustom").addEventListener("click", async () => {
     const ok = await setStorage({ mode: "level" });
     if (!ok) { setText("customStatus", "保存できませんでした"); return; }
     setText("customStatus", "カスタムモードをオフにしました");
-    clearUnsaved();
+    clearUnsaved("custom");
     setTimeout(() => setText("customStatus", ""), 3000);
   });
 
@@ -433,6 +446,7 @@
       adaptionApiKey: apiKey,
       adaptionModel: modelId,
       adaptionStackId: stackId,
+      textFilterInvalidKey: false,
     });
     if (!ok) { setText("modelStatus", "保存できませんでした"); return; }
     try { chrome.storage.local.remove(["model", "stackId"], () => { void chrome.runtime.lastError; }); } catch (e) {}
@@ -441,14 +455,16 @@
     } else {
       setText("modelStatus", "保存しました");
     }
-    clearUnsaved();
-    setTimeout(() => setText("modelStatus", ""), 6000);
+    try { refreshKeyWarnings(); } catch (e) {}
+    clearUnsaved("model");
+    setTimeout(() => { try { refreshKeyWarnings(); } catch (e) {} }, 6000);
   });
 
   $("saveTextFilter").addEventListener("click", async () => {
     const ok = await setStorage({
       textFilterEnabled: $("textFilterEnabled").checked,
       adaptionApiKey: $("apiKey").value.trim(),
+      textFilterInvalidKey: false,
     });
     if (!ok) {
       const d = await getStorage(["textFilterEnabled", "adaptionApiKey"]);
@@ -462,8 +478,9 @@
     } else {
       setText("textFilterStatus", "保存しました");
     }
-    clearUnsaved();
-    setTimeout(() => setText("textFilterStatus", ""), 6000);
+    try { refreshKeyWarnings(); } catch (e) {}
+    clearUnsaved("textfilter");
+    setTimeout(() => { try { refreshKeyWarnings(); } catch (e) {} }, 6000);
   });
   $("clearTextFilterCache").addEventListener("click", () => {
     chrome.runtime.sendMessage({ type: "clearTextFilterCache" }, (res) => {
@@ -474,9 +491,23 @@
 
   // Any edit flags unsaved changes; a successful save clears the flag.
   try {
+    document.querySelectorAll('[data-feat="imageFrame"], [data-feat="imageRemove"]').forEach((cb) => {
+      cb.addEventListener("change", () => {
+        if (!cb.checked) return;
+        const other = cb.getAttribute("data-feat") === "imageFrame" ? "imageRemove" : "imageFrame";
+        const otherCb = document.querySelector('[data-feat="' + other + '"]');
+        if (otherCb) otherCb.checked = false;
+      });
+    });
+  } catch (e) {}
+  try {
+    const apiKeyInput = $("apiKey");
+    if (apiKeyInput) apiKeyInput.addEventListener("input", () => { try { refreshKeyWarnings(); } catch (e) {} });
+  } catch (e) {}
+  try {
     document.querySelectorAll("input, textarea, select").forEach((el) => {
-      el.addEventListener("input", markUnsaved);
-      el.addEventListener("change", markUnsaved);
+      el.addEventListener("input", () => markUnsaved(sectionFor(el)));
+      el.addEventListener("change", () => markUnsaved(sectionFor(el)));
     });
   } catch (e) {}
 
