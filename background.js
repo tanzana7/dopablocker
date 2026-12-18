@@ -58,6 +58,7 @@ importScripts("shared.js", "llm-text-filter.js");
     disabledSites: {},
     powerDefaultOnV2: true,
     siteCustomModes: {},
+    escapeOverrides: {},
     textFilterEnabled: false,
     textFilterPreset: LLM.DEFAULT_PRESET,
   };
@@ -102,17 +103,38 @@ importScripts("shared.js", "llm-text-filter.js");
 
   const resolveEffective = S.resolveEffective;
 
-  // Effective level that matches content.js. Everything defers to
-  // shared.js resolveEffective; the model cap only lowers level-driven paths.
+  // Effective level that matches content.js. shared.js resolveEffective owns
+  // the whole calculation, including how a model cap lowers level-driven paths.
   function effectiveLevelForHost(data, host, caps) {
-    const d = data || {};
-    const eff = resolveEffective(d, host, Date.now());
-    let level = eff.level;
-    if ((eff.path === "level" || eff.path === "override") && d.classifierMode === "model" && caps) {
-      const cap = findOverrideForHost(caps, host);
-      if (cap) level = Math.min(level, cap.level);
-    }
-    return level;
+    return resolveEffective(Object.assign({}, data || {}, { modelCaps: caps || {} }), host, Date.now()).level;
+  }
+
+  // A model result can only change the outcome when the level is driven by the
+  // user's level and is nonzero; an override or escape already decides the page.
+  function canClassifyPage(data, host) {
+    if (!host) return true;
+    const res = resolveEffective(data || {}, host, Date.now());
+    return !!(res && res.levelDriven && res.level > 0);
+  }
+
+  // Drop model caps that outlived their TTL. Session caps are invisible to the
+  // DNR rule set once stale, so leaving them makes the rules disagree with the
+  // level content.js computes.
+  async function pruneExpiredModelCaps() {
+    try {
+      const all = (await sessionGet(["modelCaps"])).modelCaps;
+      if (!all || typeof all !== "object") return;
+      const now = Date.now();
+      const next = {};
+      let changed = false;
+      for (const host of Object.keys(all)) {
+        const v = all[host];
+        if (!v || typeof v.at !== "number" || now - v.at > MODEL_CAP_TTL_MS) { changed = true; continue; }
+        next[host] = v;
+      }
+      if (!changed) return;
+      await new Promise((resolve) => { try { chrome.storage.session.set({ modelCaps: next }, () => resolve()); } catch (e) { resolve(); } });
+    } catch (e) {}
   }
 
   // Effective level for a host, computed from a storage snapshot. Used to
@@ -188,20 +210,8 @@ importScripts("shared.js", "llm-text-filter.js");
   async function rebuildRules() {
     const data = await getStorage(SETTINGS_KEYS);
     const settings = settingsOf(data);
-    const enabled = settings.enabled;
-    const blockerOn = data.siteBlockerEnabled !== false;
-    const expiryMap = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
-    const escapeOverrides = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : {};
-    const now = Date.now();
-    const activeKeys = (map) => Object.keys(map || {}).filter((k) => !(expiryMap[k] && now > expiryMap[k]));
-    const siteCustomActiveKeys = (map) => Object.keys(map || {}).filter((k) => {
-      const esc = escapeOverrides[k];
-      const exp = (esc && typeof esc.expiresAt === "number") ? esc.expiresAt : expiryMap[k];
-      return !(exp && now > exp);
-    });
     const blockedDomains = normalizeDomains(data.blockedDomains || []);
     const caps = settings.classifierMode === "model" ? await readModelCaps() : null;
-    const effLevel = (host) => effectiveLevelForHost(data, host, caps);
 
     let existing = [];
     try {
@@ -209,55 +219,14 @@ importScripts("shared.js", "llm-text-filter.js");
     } catch (e) {}
     const removeIds = existing.map((r) => r.id);
 
-    const candidateKeys = Array.from(new Set([
-      ...activeKeys(normalizeOverrides(data.siteOverrides)),
-      ...siteCustomActiveKeys(normalizeSiteCustomSettings(data.siteCustomSettings)),
-      ...Object.keys(settings.disabledSites || {}),
-      ...siteCustomActiveKeys(normalizeSiteCustomModes(data.siteCustomModes)),
-      ...(caps ? Object.keys(caps) : []),
-    ]));
-    const addRules = [];
-    const seenTargets = new Set();
-    if (enabled && blockerOn) {
-      let id = 1;
-      for (const domain of blockedDomains) {
-        // A blocked domain is blocked when its own effective level is MAX.
-        // An override on a subdomain can also raise it to MAX (raise only).
-        const targets = [];
-        if (effLevel(domain) >= 3) {
-          targets.push(domain);
-        } else {
-          for (const key of candidateKeys) {
-            if (key === domain) continue;
-            if (!hostMatchesDomain(key, domain)) continue;
-            if (effLevel(key) >= 3) targets.push(key);
-          }
-        }
-        for (const target of targets) {
-          if (seenTargets.has(target)) continue;
-          seenTargets.add(target);
-          // A subdomain with a lower effective level must escape the rule,
-          // or the user is sent back to blocked.html in a loop.
-          const excluded = candidateKeys.filter((key) =>
-            key !== target && hostMatchesDomain(key, target) && effLevel(key) < 3
-          );
-          const condition = {
-            urlFilter: "||" + target + "^",
-            resourceTypes: ["main_frame"],
-          };
-          if (excluded.length) condition.excludedRequestDomains = excluded;
-          addRules.push({
-            id: id++,
-            priority: 1,
-            action: {
-              type: "redirect",
-              redirect: { url: chrome.runtime.getURL("blocked.html") },
-            },
-            condition: condition,
-          });
-        }
-      }
-    }
+    // shared.js owns which hosts need a redirect rule and which subdomains must
+    // escape it, so the background and the content scripts cannot disagree.
+    const addRules = S.buildDnrRules({
+      state: Object.assign({}, data, { modelCaps: caps || {} }),
+      blockedDomains,
+      blockedUrl: chrome.runtime.getURL("blocked.html"),
+      now: Date.now(),
+    });
 
     try {
       await chrome.declarativeNetRequest.updateDynamicRules({
@@ -429,19 +398,38 @@ importScripts("shared.js", "llm-text-filter.js");
   }
   async function restoreExpiredEscapesOnce() {
     try {
-      const data = await getStorage(["escapeOverrides", "siteCustomSettings", "siteCustomModes", "expiredEscapeNotices"]);
-      const escapes = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : {};
+      const data = await getStorage(["escapeOverrides", "siteOverrideExpiry", "siteOverrides", "siteCustomSettings", "siteCustomModes", "expiredEscapeNotices"]);
       const now = Date.now();
-      const nextEscapes = Object.assign({}, escapes);
-      let nextCustom = null;
-      let nextModes = null;
-      let escapesChanged = false;
       const expiredHosts = [];
-      for (const k of Object.keys(escapes)) {
-        const e = escapes[k];
+      const patch = {};
+
+      // Old escape shapes (Prompt 51/52, Prompt 54 prev, pre-Prompt 51) are
+      // rewritten into the current one first, so the expiry sweep below only
+      // has to understand a single shape.
+      const migrated = S.migrateLegacyEscapes(data, now);
+      let current = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : {};
+      if (migrated && migrated.changed) {
+        Object.assign(patch, migrated.patch || {});
+        current = (patch.escapeOverrides && typeof patch.escapeOverrides === "object") ? patch.escapeOverrides : current;
+        if (Array.isArray(migrated.expiredHosts)) {
+          for (const x of migrated.expiredHosts) if (x && x.host) expiredHosts.push({ host: x.host, expiresAt: x.expiresAt });
+        }
+      }
+      // The migration may itself rewrite these maps (e.g. restoring a backup),
+      // so the expiry sweep must start from the patched values, not the raw ones.
+      let nextEscapes = Object.assign({}, current);
+      const nextCustom = Object.assign({}, normalizeSiteCustomSettings(
+        Object.prototype.hasOwnProperty.call(patch, "siteCustomSettings") ? patch.siteCustomSettings : data.siteCustomSettings
+      ));
+      const nextModes = Object.assign({}, normalizeSiteCustomModes(
+        Object.prototype.hasOwnProperty.call(patch, "siteCustomModes") ? patch.siteCustomModes : data.siteCustomModes
+      ));
+      let customDirty = false;
+      let modesDirty = false;
+      let escapesChanged = false;
+      for (const k of Object.keys(current)) {
+        const e = current[k];
         if (!e || typeof e.expiresAt !== "number" || now <= e.expiresAt) continue;
-        if (!nextCustom) nextCustom = Object.assign({}, normalizeSiteCustomSettings(data.siteCustomSettings));
-        if (!nextModes) nextModes = Object.assign({}, normalizeSiteCustomModes(data.siteCustomModes));
         if (e.prev && e.prev.has) {
           if (e.prev.settings && typeof e.prev.settings === "object") nextCustom[k] = e.prev.settings; else delete nextCustom[k];
           if (e.prev.mode) nextModes[k] = true; else delete nextModes[k];
@@ -449,10 +437,15 @@ importScripts("shared.js", "llm-text-filter.js");
           delete nextCustom[k];
           delete nextModes[k];
         }
+        customDirty = true;
+        modesDirty = true;
         delete nextEscapes[k];
         expiredHosts.push({ host: k, expiresAt: e.expiresAt });
         escapesChanged = true;
       }
+      if (escapesChanged) patch.escapeOverrides = nextEscapes;
+      if (customDirty) patch.siteCustomSettings = nextCustom;
+      if (modesDirty) patch.siteCustomModes = nextModes;
       // Stash the expired fact so blocked page can still show the reason,
       // and prune notices older than a week whether or not anything expired.
       const rawNotices = (data.expiredEscapeNotices && typeof data.expiredEscapeNotices === "object") ? data.expiredEscapeNotices : {};
@@ -465,14 +458,8 @@ importScripts("shared.js", "llm-text-filter.js");
         if (!n || typeof n.expiresAt !== "number" || now - at > maxAge) { delete notices[k]; noticesChanged = true; }
       }
       for (const x of expiredHosts) { notices[x.host] = { expiresAt: x.expiresAt, at: now }; noticesChanged = true; }
-      if (!escapesChanged && !noticesChanged) return;
-      const patch = {};
-      if (escapesChanged) {
-        patch.escapeOverrides = nextEscapes;
-        if (nextCustom) patch.siteCustomSettings = nextCustom;
-        if (nextModes) patch.siteCustomModes = nextModes;
-      }
       if (noticesChanged) patch.expiredEscapeNotices = notices;
+      if (!Object.keys(patch).length) return;
       await new Promise((resolve) => { try { chrome.storage.local.set(patch, () => resolve()); } catch (e) { resolve(); } });
     } catch (e) {}
   }
@@ -717,33 +704,33 @@ importScripts("shared.js", "llm-text-filter.js");
     }
   }
 
+  // The alarm must fire near whichever expiry comes first: site overrides and
+  // escapes live in local, model caps in session. Stale model caps need the
+  // same alarm so the DNR rules are rebuilt when they lapse.
   function scheduleExpiryAlarm() {
     try {
-      chrome.storage.local.get(["siteOverrideExpiry", "escapeOverrides"], (data) => {
-        const expiry = (data && data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
-        const escapes = (data && data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : {};
-        const now = Date.now();
-        let next = Infinity;
-        for (const k of Object.keys(expiry)) {
-          const t = expiry[k];
-          if (typeof t === "number" && t > now && t < next) next = t;
-        }
-        for (const k of Object.keys(escapes)) {
-          const e = escapes[k];
-          const t = e && typeof e.expiresAt === "number" ? e.expiresAt : null;
-          if (t !== null && t > now && t < next) next = t;
-        }
-        try {
-          if (next !== Infinity) chrome.alarms.create("db-expiry", { when: next });
-          else chrome.alarms.clear("db-expiry", () => { void chrome.runtime.lastError; });
-        } catch (e) {}
+      chrome.storage.local.get(["siteOverrideExpiry", "escapeOverrides"], (local) => {
+        chrome.storage.session.get(["modelCaps"], (session) => {
+          const now = Date.now();
+          const next = S.nextExpiryTimestamp({
+            siteOverrideExpiry: local && local.siteOverrideExpiry,
+            escapeOverrides: local && local.escapeOverrides,
+            modelCaps: session && session.modelCaps,
+            modelCapTtlMs: MODEL_CAP_TTL_MS,
+            now,
+          });
+          try {
+            if (typeof next === "number" && isFinite(next)) chrome.alarms.create("db-expiry", { when: next });
+            else chrome.alarms.clear("db-expiry", () => { void chrome.runtime.lastError; });
+          } catch (e) {}
+        });
       });
     } catch (e) {}
   }
   try {
     chrome.alarms.onAlarm.addListener((alarm) => {
       if (!alarm || alarm.name !== "db-expiry") return;
-      restoreExpiredEscapes().then(() => {
+      Promise.all([restoreExpiredEscapes(), pruneExpiredModelCaps()]).then(() => {
         queueRebuild();
         queueBlockerTabs();
         scheduleExpiryAlarm();
@@ -762,6 +749,15 @@ importScripts("shared.js", "llm-text-filter.js");
   });
 
   chrome.storage.onChanged.addListener((changes, area) => {
+    // Model caps live in session and change the level-driven DNR rules, so a
+    // cap appearing, expiring or being deleted has to rebuild them.
+    if (area === "session") {
+      if (Object.prototype.hasOwnProperty.call(changes, "modelCaps")) {
+        queueBlockerTabs();
+        scheduleExpiryAlarm();
+      }
+      return;
+    }
     if (area !== "local") return;
     if (Object.prototype.hasOwnProperty.call(changes, "adaptionApiKey")) {
       apiKeyGeneration++;
@@ -786,10 +782,11 @@ importScripts("shared.js", "llm-text-filter.js");
       }
     } catch (e) {}
     queueBlockerTabs();
-    // Alarm times depend only on the two expiry maps; other settings changes
-    // must not re-read storage or recreate the alarm on every write.
+    // Alarm times depend on the expiry maps and the model caps; other settings
+    // changes must not re-read storage or recreate the alarm on every write.
     if (Object.prototype.hasOwnProperty.call(changes, "siteOverrideExpiry") ||
-        Object.prototype.hasOwnProperty.call(changes, "escapeOverrides")) {
+        Object.prototype.hasOwnProperty.call(changes, "escapeOverrides") ||
+        Object.prototype.hasOwnProperty.call(changes, "classifierMode")) {
       scheduleExpiryAlarm();
     }
   });
@@ -1059,17 +1056,14 @@ importScripts("shared.js", "llm-text-filter.js");
             "canvases: " + Number((msg.counts && msg.counts.canvases) || 0);
 
           if (d.enabled === false || d.classifierMode !== "model") { sendResponse({ ok: false, reason: "disabled" }); return; }
-          if (host) {
-            const eff = await effectiveLevelFromData(d, host);
-            if (eff === 0) { sendResponse({ ok: false, reason: "disabled" }); return; }
-          }
+          if (!canClassifyPage(d, host)) { sendResponse({ ok: false, reason: "disabled" }); return; }
           try {
             const usage = await getTextFilterUsage();
             if (usage.count + 1 > TEXT_FILTER_DAILY_LIMIT) { sendResponse({ ok: false, reason: "credit limit" }); return; }
           } catch (e) {}
           const apiResult = await LLM.callResponsesApi(key, { model: model, input: prompt, max_output_tokens: 200, temperature: 0 }, {
             pacer: textPacer, timeoutMs: 8000,
-            beforeRequest: async () => { const latest = await getStorage(SETTINGS_KEYS.concat(["enabled", "classifierMode", "adaptionApiKey"])); if (!(latest.enabled !== false && latest.classifierMode === "model" && String(latest.adaptionApiKey || "").trim() === String(key).trim())) return false; if (host) { const eff = await effectiveLevelFromData(latest, host); if (eff === 0) return false; } return await tryConsumeTextFilterCredit(); },
+            beforeRequest: async () => { const latest = await getStorage(SETTINGS_KEYS.concat(["enabled", "classifierMode", "adaptionApiKey"])); if (!(latest.enabled !== false && latest.classifierMode === "model" && String(latest.adaptionApiKey || "").trim() === String(key).trim())) return false; if (!canClassifyPage(latest, host)) return false; return await tryConsumeTextFilterCredit(); },
           });
           const res = apiResult.response;
           if (apiResult.requestFailed) {
@@ -1140,6 +1134,6 @@ importScripts("shared.js", "llm-text-filter.js");
 
   // setDefaults runs only from onInstalled (see above); calling it here raced
   // with a user write of level 0 and overwrote it with the default 1.
-  restoreExpiredEscapes().then(() => queueRebuild(), () => queueRebuild());
+  restoreExpiredEscapes().then(() => { queueRebuild(); scheduleExpiryAlarm(); }, () => { queueRebuild(); scheduleExpiryAlarm(); });
   const textCacheReady = Promise.resolve().then(hydrateTextCache);
 })();

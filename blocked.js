@@ -6,10 +6,6 @@
 
   const S = self.DBShared || {};
   const normalizeHost = (h) => (S.normalizeHost ? S.normalizeHost(h) : String(h || "").toLowerCase());
-  const normalizeOverrides = (m) => (S.normalizeOverrides ? S.normalizeOverrides(m) : (m || {}));
-  const normalizeCustomSettings = (o) => (S.normalizeCustomSettings ? S.normalizeCustomSettings(o) : (o || {}));
-  const normalizeSiteCustomSettings = (m) => (S.normalizeSiteCustomSettings ? S.normalizeSiteCustomSettings(m) : (m || {}));
-  const normalizeSiteCustomModes = (m) => (S.normalizeSiteCustomModes ? S.normalizeSiteCustomModes(m) : (m || {}));
 
   // Ignore any ?url= parameter: it could be attacker-supplied. Always ask
   // the background for the stored original URL.
@@ -137,9 +133,10 @@
   } catch (e) {}
 
   // Escape the blocked page for this site only, regardless of the cause.
-  // Always write the top layer: site custom mode on with the current effective
-  // feature set minus the MAX-only features. siteOverrides is never touched.
-  // The existing site custom set is backed up and restored at expiry.
+  // This writes the escape layer alone: a timed cap that resolveEffective
+  // applies on top of whatever setting caused the block. siteOverrides,
+  // siteCustomModes, siteCustomSettings and siteOverrideExpiry are left
+  // untouched, so there is nothing to back up or restore.
   if (lowerBtn) lowerBtn.addEventListener("click", function () {
     if (lowerBtn.disabled) return;
     lowerBtn.disabled = true;
@@ -149,47 +146,22 @@
       if (lowerBtn) lowerBtn.disabled = false;
       return;
     }
-    chrome.storage.local.get(["enabled", "globalLevel", "siteOverrides", "mode", "customSettings", "siteCustomSettings", "siteCustomModes", "disabledSites", "escapeOverrides"], function (data) {
+    chrome.storage.local.get(["escapeOverrides"], function (data) {
       if (chrome.runtime.lastError) {
         el.textContent = "保存できませんでした。拡張を再読み込みしてからやり直してください。";
         lowerBtn.disabled = false;
         return;
       }
       const now = Date.now();
-    const existingEscape = (data.escapeOverrides && data.escapeOverrides[host]) ? data.escapeOverrides[host] : null;
-    if (existingEscape && typeof existingEscape.expiresAt === "number" && now < existingEscape.expiresAt) {
-      el.textContent = "すでに解除中です。";
-      if (lowerBtn) lowerBtn.disabled = false;
-      return;
-    }
-      const expiresAt = now + 24 * 60 * 60 * 1000;
-      const eff = S.resolveEffective ? S.resolveEffective(data || {}, host, now) : { features: normalizeCustomSettings(null) };
-      const baseFeatures = (eff && eff.features) ? eff.features : normalizeCustomSettings(null);
-      const nextFeatures = {};
-      for (const f of (S.CUSTOM_FEATURES || Object.keys(baseFeatures))) nextFeatures[f] = !!baseFeatures[f];
-      nextFeatures.imageRemove = false;
-      nextFeatures.videoCanvasBlock = false;
-      nextFeatures.webglDisable = false;
-      const rawSiteCustom = normalizeSiteCustomSettings(data && data.siteCustomSettings);
-      const hadSettings = Object.prototype.hasOwnProperty.call(rawSiteCustom, host);
-      const siteCustom = Object.assign({}, rawSiteCustom);
-      siteCustom[host] = nextFeatures;
-      const rawModes = normalizeSiteCustomModes(data && data.siteCustomModes);
-      const hadMode = rawModes[host] === true;
-      const modes = Object.assign({}, rawModes);
-      modes[host] = true;
+      const existingEscape = (data && data.escapeOverrides && data.escapeOverrides[host]) ? data.escapeOverrides[host] : null;
+      if (existingEscape && typeof existingEscape.expiresAt === "number" && now < existingEscape.expiresAt) {
+        el.textContent = "すでに解除中です。";
+        if (lowerBtn) lowerBtn.disabled = false;
+        return;
+      }
       const escapeOverrides = (data && data.escapeOverrides && typeof data.escapeOverrides === "object") ? Object.assign({}, data.escapeOverrides) : {};
-      // Re-escaping after the previous escape expired but before the worker
-      // restored it must not overwrite the backed-up prev with the escape's
-      // own weakened settings: keep the original backup so expiry still
-      // restores the user's real settings.
-      const expiredPrev = (existingEscape && typeof existingEscape.expiresAt === "number" && now > existingEscape.expiresAt &&
-        existingEscape.prev && existingEscape.prev.has) ? existingEscape.prev : null;
-      escapeOverrides[host] = {
-        expiresAt: expiresAt,
-        prev: expiredPrev || { has: true, mode: hadMode, settings: hadSettings ? rawSiteCustom[host] : null },
-      };
-      chrome.storage.local.set({ siteCustomModes: modes, siteCustomSettings: siteCustom, escapeOverrides: escapeOverrides }, function () {
+      escapeOverrides[host] = { maxLevel: 2, expiresAt: now + 24 * 60 * 60 * 1000 };
+      chrome.storage.local.set({ escapeOverrides: escapeOverrides }, function () {
         if (chrome.runtime.lastError) {
           el.textContent = "保存できませんでした。拡張を再読み込みしてからやり直してください。";
           lowerBtn.disabled = false;
