@@ -225,7 +225,9 @@
     }
     if (isSiteCustomMode(normalizeSiteCustomModes(d.siteCustomModes), h) && siteCustomActive(h)) {
       const map = normalizeSiteCustomSettings(d.siteCustomSettings);
-      const cs = normalizeCustomSettings(map[h]);
+      // A site custom set can be partial: unspecified features follow the
+      // global custom set instead of turning off.
+      const cs = mergeCustomSettings(d.customSettings, map[h]);
       const lvl = syntheticLevelFromFeatures(cs);
       return Object.assign({}, base, { path: "siteCustom", siteCustomMode: true, features: cs, level: lvl, baseUserLevel: lvl });
     }

@@ -43,6 +43,9 @@
   const THROTTLE_MS = 120;
   const MAX_SCAN_NODES_PER_PASS = 150;
   const MAX_PENDING_ROOTS = 300;
+  // Scrolling only defers work for this long, so a long scroll never leaves
+  // new cards unprocessed.
+  const MAX_SCROLL_DEFER_MS = 600;
   const DBMetrics = { scanNodes: 0, reprocessedNodes: 0, rescanCount: 0, subtreeRescanCount: 0, maxScanNodes: MAX_SCAN_NODES_PER_PASS, chunkSize: CHUNK_SIZE, lastScanNodeCount: 0, maxPendingRoots: MAX_PENDING_ROOTS };
   const DBPerfLimits = { CHUNK_SIZE: CHUNK_SIZE, MAX_SCAN_NODES_PER_PASS: MAX_SCAN_NODES_PER_PASS, MAX_PENDING_ROOTS: MAX_PENDING_ROOTS, chunkSize: CHUNK_SIZE, maxScanNodes: MAX_SCAN_NODES_PER_PASS };
   try {
@@ -83,6 +86,11 @@
   let readingImagesApplied = true;
   let readingUrl = "";
   let readingAttemptKey = "";
+  // User closed the reading view for this URL; do not reopen it automatically.
+  let readingDismissedUrl = "";
+  // Last pointer / key / scroll time, so retries do not convert the page while
+  // the user is working in it.
+  let lastUserInteractionAt = 0;
   let textFilterSnapshot = null;
   let lastFeatures = { mono:false, favicon:false, animStop:false, imageFrame:false, imageRemove:false, mediaMute:false, shortsBlock:false, videoCanvasBlock:false, webglDisable:false };
 
@@ -1091,8 +1099,7 @@
             if (origAutoplay === null || origAutoplay === undefined) el.removeAttribute("autoplay");
             else el.setAttribute("autoplay", origAutoplay);
           } catch (e) {}
-          const wasPaused = mediaOriginalPaused.get(el);
-          if (wasPaused === false) { try { el.play(); } catch (e) {} }
+            // Do not resume playback on our own: the user presses play.
           mediaOriginalMuted.delete(el);
           mediaOriginalAutoplay.delete(el);
           mediaOriginalPaused.delete(el);
@@ -1310,8 +1317,8 @@
     const forcedNow = forceProcessNow;
     forceProcessNow = false;
     // Do not run heavy DOM work while the user is scrolling, unless a user
-    // action requested an immediate apply.
-    if (!forcedNow && Date.now() < scrollingUntil) {
+    // action requested an immediate apply or the deferral hit its time cap.
+    if (!forcedNow && Date.now() < scrollingUntil && (Date.now() - lastProcessTime) < MAX_SCROLL_DEFER_MS) {
       isProcessing = false;
       processQueued = true;
       scheduleProcess();
@@ -1468,8 +1475,9 @@
     if (processTimer) return;
     const now = Date.now();
     const scrollDelay = Math.max(0, scrollingUntil - now);
+    const cappedScroll = Math.min(scrollDelay, Math.max(0, MAX_SCROLL_DEFER_MS - (now - lastProcessTime)));
     const queueDelay = Math.min(50, Math.max(0, THROTTLE_MS - (now - lastProcessTime)));
-    const delay = forceProcessNow ? 0 : (scrollDelay > 0 ? scrollDelay : queueDelay);
+    const delay = forceProcessNow ? 0 : (scrollDelay > 0 ? cappedScroll : queueDelay);
     processTimer = setTimeout(() => {
       processTimer = null;
       if (isProcessing) {
@@ -1482,10 +1490,22 @@
   }
 
   function trimPendingRoots() {
-    while (pendingRoots.size > MAX_PENDING_ROOTS) {
+    // Never drop a subtree silently: when a root is discarded, queue its
+    // element children so its descendants still get processed.
+    let guard = 0;
+    while (pendingRoots.size > MAX_PENDING_ROOTS && guard < MAX_PENDING_ROOTS * 4) {
+      guard++;
       const first = pendingRoots.values().next();
       if (first.done) break;
-      pendingRoots.delete(first.value);
+      const root = first.value;
+      pendingRoots.delete(root);
+      try {
+        if (root && root.isConnected && root.children && root.children.length) {
+          for (const ch of Array.from(root.children)) {
+            if (ch && ch.nodeType === 1 && !isInternal(ch) && pendingRoots.size < MAX_PENDING_ROOTS * 2) pendingRoots.add(ch);
+          }
+        }
+      } catch (e) {}
     }
   }
 
@@ -1765,6 +1785,129 @@
   }
 
 
+  // Collect every favicon that was blanked (all sizes / rel values), plus any
+  // still-connected original icon links, into descriptors for restore. Links
+  // we never blanked (e.g. a notification-badge icon the site added later)
+  // are left untouched.
+  function collectFaviconDescriptors() {
+    const collected = [];
+    try {
+      document.querySelectorAll('link[rel*="icon" i]').forEach((link) => {
+        if (faviconOriginals.has(link)) return;
+        let href = null;
+        try { href = link.getAttribute("href"); } catch (e) { href = null; }
+        if (!href || href === BLANK_FAVICON) return;
+        try { if (link.getAttribute("data-db-internal") === "1") return; } catch (e) {}
+        let rel = "icon";
+        try { rel = link.getAttribute("rel") || rel; } catch (e) {}
+        const attrs = {};
+        ["type", "sizes", "media", "crossorigin"].forEach((a) => { try { const v = link.getAttribute(a); if (v !== null) attrs[a] = v; } catch (e) {} });
+        collected.push({ rel: rel, href: href, attrs: attrs });
+      });
+    } catch (e) {}
+    for (const pair of Array.from(faviconOriginals)) {
+      const link = pair[0];
+      const entry = pair[1];
+      try {
+        let href = null;
+        let rel = "icon";
+        const attrs = {};
+        if (entry && entry.snapshot) {
+          try { href = entry.snapshot.getAttribute("href"); } catch (e) {}
+          try { rel = entry.snapshot.getAttribute("rel") || rel; } catch (e) {}
+          ["type", "sizes", "media", "crossorigin"].forEach((a) => {
+            try { const v = entry.snapshot.getAttribute(a); if (v !== null) attrs[a] = v; } catch (e) {}
+          });
+        }
+        if ((href === null || href === undefined || href === BLANK_FAVICON) && entry && entry.originalHref && entry.originalHref !== BLANK_FAVICON) href = entry.originalHref;
+        if (href && href !== BLANK_FAVICON) collected.push({ rel: rel, href: href, attrs: attrs });
+      } catch (e) {}
+    }
+    if (Array.isArray(pendingFaviconRestoreDescriptors)) {
+      for (const d of pendingFaviconRestoreDescriptors) {
+        if (d && d.href && d.href !== BLANK_FAVICON) collected.push(d);
+      }
+    }
+    const seen = new Set();
+    const descriptors = [];
+    for (const d of collected) {
+      if (!d || !d.href || d.href === BLANK_FAVICON) continue;
+      const key = d.href + "\n" + (d.rel || "") + "\n" + JSON.stringify(d.attrs || {});
+      if (seen.has(key)) continue;
+      seen.add(key);
+      descriptors.push(d);
+    }
+    return descriptors;
+  }
+
+  // Remove only links we blanked or inserted. Untouched site links stay.
+  function removeBlankedFaviconLinks() {
+    for (const link of Array.from(faviconOriginals.keys())) {
+      try { if (link && link.parentNode) link.remove(); } catch (e) {}
+    }
+    try {
+      document.querySelectorAll('link[data-db-internal="1"][rel*="icon" i]').forEach((n) => { try { n.remove(); } catch (e) {} });
+    } catch (e) {}
+    if (insertedFaviconLink) {
+      try { if (insertedFaviconLink.isConnected) insertedFaviconLink.remove(); } catch (e) {}
+      insertedFaviconLink = null;
+    }
+  }
+
+  // Re-attach every saved favicon descriptor, then retry if a blank link
+  // lingers after an SPA swap.
+  function scheduleFaviconRestore(descriptors) {
+    if (faviconWatchTimer) { try { clearInterval(faviconWatchTimer); } catch (e) {} faviconWatchTimer = null; }
+    removeBlankedFaviconLinks();
+    faviconOriginals.clear();
+    logEvent("favicon", hostname(), { action: "restore" });
+    pendingFaviconRestoreDescriptors = descriptors.length ? descriptors.slice() : pendingFaviconRestoreDescriptors;
+    if (faviconRestoreTimer) { try { clearTimeout(faviconRestoreTimer); } catch (e) {} }
+    faviconRestoreAttempts = 0;
+    faviconRestoreTimer = setTimeout(() => {
+      faviconRestoreTimer = null;
+      if (features.favicon) return;
+      const appendAll = (list) => {
+        try {
+          if (document.querySelectorAll) {
+            document.querySelectorAll('link[data-db-restored="1"]').forEach((l) => { try { l.remove(); } catch (e) {} });
+            document.querySelectorAll('link[rel*="icon" i]').forEach((l) => { try { if (l.getAttribute("href") === BLANK_FAVICON) l.remove(); } catch (e) {} });
+          }
+          const head = document.head || document.documentElement;
+          for (const d of list || []) {
+            try {
+              const l = document.createElement("link");
+              if (d.rel) l.setAttribute("rel", d.rel);
+              const href = cacheBustHref(d.href);
+              if (href !== null && href !== undefined && String(href).trim() !== "") l.setAttribute("href", href);
+              if (d.attrs) { for (const a of Object.keys(d.attrs)) { try { l.setAttribute(a, d.attrs[a]); } catch (e) {} } }
+              l.setAttribute("data-db-restored", "1");
+              head.appendChild(l);
+            } catch (e) {}
+          }
+        } catch (e) {}
+      };
+      appendAll(pendingFaviconRestoreDescriptors || descriptors);
+      try {
+        if (hasBlankFaviconLink() && faviconRestoreAttempts < 3) {
+          faviconRestoreAttempts++;
+          const retryDelay = faviconRestoreAttempts === 1 ? 100 : (faviconRestoreAttempts === 2 ? 250 : 500);
+          setTimeout(() => {
+            try {
+              if (features.favicon) return;
+              appendAll(pendingFaviconRestoreDescriptors || descriptors);
+              if (!hasBlankFaviconLink()) pendingFaviconRestoreDescriptors = null;
+            } catch (e) {}
+          }, retryDelay);
+        } else {
+          pendingFaviconRestoreDescriptors = null;
+        }
+      } catch (e) {
+        pendingFaviconRestoreDescriptors = null;
+      }
+    }, 50);
+  }
+
   // Undo only the effects of features that were on before and are off now.
   // Used on a feature change so an added feature does not tear down the page.
   function restoreFeatures(oldF, newF) {
@@ -1778,142 +1921,7 @@
         lastMonoReAddAt = 0;
       }
       if (o.favicon && !n.favicon && (faviconOriginals.size > 0 || (insertedFaviconLink && insertedFaviconLink.isConnected) || (Array.isArray(pendingFaviconRestoreDescriptors) && pendingFaviconRestoreDescriptors.length > 0) || hasBlankFaviconLink())) {
-        // Collect original hrefs from saved entries.
-        const collected = [];
-        // Prioritise connected links' originals.
-        const connected = [];
-        try {
-          document.querySelectorAll('link[rel*="icon" i]').forEach((link) => {
-            if (faviconOriginals.has(link)) return;
-            let href = null;
-            try { href = link.getAttribute("href"); } catch (e) { href = null; }
-            if (!href || href === BLANK_FAVICON) return;
-            try { if (link.getAttribute("data-db-internal") === "1") return; } catch (e) {}
-            let rel = "icon";
-            try { rel = link.getAttribute("rel") || rel; } catch (e) {}
-            const attrs = {};
-            ["type","sizes","media","crossorigin"].forEach((a) => { try { const v = link.getAttribute(a); if (v !== null) attrs[a] = v; } catch (e) {} });
-            connected.push({ rel: rel, href: href, attrs: attrs });
-          });
-        } catch (e) {}
-        if (connected.length > 0) {
-          collected.push(...connected);
-        } else {
-          // No connected originals: use only the latest tracked entry.
-          const tracked = Array.from(faviconOriginals.values());
-          if (tracked.length > 0) {
-            const entry = tracked[tracked.length - 1];
-            try {
-              let href = null;
-              let rel = "icon";
-              if (entry && entry.snapshot) {
-                try { href = entry.snapshot.getAttribute("href"); } catch (e) {}
-                try { rel = entry.snapshot.getAttribute("rel") || rel; } catch (e) {}
-              }
-              if ((href === null || href === undefined || href === BLANK_FAVICON) && entry && entry.originalHref && entry.originalHref !== BLANK_FAVICON) href = entry.originalHref;
-              if (href && href !== BLANK_FAVICON) {
-                const attrs = {};
-                if (entry && entry.snapshot) {
-                  ["type","sizes","media","crossorigin"].forEach((a) => {
-                    try { const v = entry.snapshot.getAttribute(a); if (v !== null) attrs[a] = v; } catch (e) {}
-                  });
-                }
-                collected.push({ rel: rel, href: href, attrs: attrs });
-              }
-            } catch (e) {}
-          }
-        }
-        // Also include other tracked entries' hrefs only if no connected originals? Already handled.
-        // Merge pending descriptors from a previous cancelled restore.
-        if (Array.isArray(pendingFaviconRestoreDescriptors)) {
-          for (const d of pendingFaviconRestoreDescriptors) {
-            if (d && d.href && d.href !== BLANK_FAVICON) collected.push(d);
-          }
-        }
-        // Dedupe by href.
-        const seenHref = new Set();
-        const descriptors = [];
-        for (const d of collected) {
-          if (!d || !d.href || d.href === BLANK_FAVICON) continue;
-          if (seenHref.has(d.href)) continue;
-          seenHref.add(d.href);
-          descriptors.push(d);
-        }
-        // Remove ALL existing icon links first.
-        try {
-          document.querySelectorAll('link[rel*="icon" i]').forEach((link) => { try { link.remove(); } catch (e) {} });
-        } catch (e) {}
-        if (faviconWatchTimer) { try { clearInterval(faviconWatchTimer); } catch (e) {} faviconWatchTimer = null; }
-        if (insertedFaviconLink) {
-          try { if (insertedFaviconLink.isConnected) insertedFaviconLink.remove(); } catch (e) {}
-          insertedFaviconLink = null;
-        }
-        try {
-          document.querySelectorAll('link[data-db-internal="1"][rel*="icon" i]').forEach((el) => { try { el.remove(); } catch (e) {} });
-        } catch (e) {}
-        faviconOriginals.clear();
-        logEvent("favicon", hostname(), { action: "restore" });
-        // Keep descriptors pending across rapid toggles.
-        pendingFaviconRestoreDescriptors = descriptors.length ? descriptors.slice() : pendingFaviconRestoreDescriptors;
-        // Append new links after a short delay so the browser re-fetches.
-        if (faviconRestoreTimer) { try { clearTimeout(faviconRestoreTimer); } catch (e) {} }
-        faviconRestoreAttempts = 0;
-        faviconRestoreTimer = setTimeout(() => {
-          faviconRestoreTimer = null;
-          if (features.favicon) return;
-          try {
-            const head = document.head || document.documentElement;
-            const toRestore = Array.isArray(pendingFaviconRestoreDescriptors) ? pendingFaviconRestoreDescriptors : descriptors;
-            for (const d of toRestore) {
-              try {
-                const l = document.createElement("link");
-                if (d.rel) l.setAttribute("rel", d.rel);
-                const href = cacheBustHref(d.href);
-                if (href !== null && href !== undefined && String(href).trim() !== "") {
-                  l.setAttribute("href", href);
-                }
-                if (d.attrs) {
-                  for (const a of Object.keys(d.attrs)) {
-                    try { l.setAttribute(a, d.attrs[a]); } catch (e) {}
-                  }
-                }
-                head.appendChild(l);
-              } catch (e) {}
-            }
-          } catch (e) {}
-          // Retry a few times if a blank favicon link still lingers, so the
-          // restore succeeds even under races with SPA favicon swaps.
-          try {
-            if (hasBlankFaviconLink() && faviconRestoreAttempts < 3) {
-              faviconRestoreAttempts++;
-              const retryDelay = faviconRestoreAttempts === 1 ? 100 : (faviconRestoreAttempts === 2 ? 250 : 500);
-              setTimeout(() => {
-                try {
-                  if (features.favicon) return;
-                  const head = document.head || document.documentElement;
-                  const toRestore2 = Array.isArray(pendingFaviconRestoreDescriptors) ? pendingFaviconRestoreDescriptors : [];
-                  // Remove lingering blank links before re-appending.
-                  try { document.querySelectorAll('link[rel*="icon" i]').forEach((l) => { try { if (l.getAttribute("href") === BLANK_FAVICON) l.remove(); } catch (e) {} }); } catch (e) {}
-                  for (const d of toRestore2) {
-                    try {
-                      const l = document.createElement("link");
-                      if (d.rel) l.setAttribute("rel", d.rel);
-                      const href = cacheBustHref(d.href);
-                      if (href !== null && href !== undefined && String(href).trim() !== "") l.setAttribute("href", href);
-                      if (d.attrs) { for (const a of Object.keys(d.attrs)) { try { l.setAttribute(a, d.attrs[a]); } catch (e) {} } }
-                      head.appendChild(l);
-                    } catch (e) {}
-                  }
-                  if (!hasBlankFaviconLink()) pendingFaviconRestoreDescriptors = null;
-                } catch (e) {}
-              }, retryDelay);
-            } else {
-              pendingFaviconRestoreDescriptors = null;
-            }
-          } catch (e) {
-            pendingFaviconRestoreDescriptors = null;
-          }
-        }, 50);
+        scheduleFaviconRestore(collectFaviconDescriptors());
       }
 
       if (o.imageFrame && !n.imageFrame) {
@@ -1965,8 +1973,7 @@
             if (origAutoplay === null || origAutoplay === undefined) el.removeAttribute("autoplay");
             else el.setAttribute("autoplay", origAutoplay);
           } catch (e) {}
-          const wasPaused = mediaOriginalPaused.get(el);
-          if (wasPaused === false) { try { el.play(); } catch (e) {} }
+          // Do not resume playback on our own: the user presses play.
           mediaOriginalMuted.delete(el);
           mediaOriginalAutoplay.delete(el);
           mediaOriginalPaused.delete(el);
@@ -2056,8 +2063,7 @@
             if (origAutoplay === null || origAutoplay === undefined) el.removeAttribute("autoplay");
             else el.setAttribute("autoplay", origAutoplay);
           } catch (e) {}
-          const wasPaused = mediaOriginalPaused.get(el);
-          if (wasPaused === false) { try { el.play(); } catch (e) {} }
+          // Do not resume playback on our own: the user presses play.
           mediaOriginalMuted.delete(el);
           mediaOriginalAutoplay.delete(el);
           mediaOriginalPaused.delete(el);
@@ -2072,136 +2078,8 @@
         // Only restore favicons that we actually blanked; otherwise leave the
         // page's own icon links untouched.
         if (faviconOriginals.size > 0 || (insertedFaviconLink && insertedFaviconLink.isConnected) || (Array.isArray(pendingFaviconRestoreDescriptors) && pendingFaviconRestoreDescriptors.length > 0) || hasBlankFaviconLink()) {
-        const collected2 = [];
-        const connected2 = [];
-        try {
-          document.querySelectorAll('link[rel*="icon" i]').forEach((link) => {
-            if (faviconOriginals.has(link)) return;
-            let href = null;
-            try { href = link.getAttribute("href"); } catch (e) { href = null; }
-            if (!href || href === BLANK_FAVICON) return;
-            try { if (link.getAttribute("data-db-internal") === "1") return; } catch (e) {}
-            let rel = "icon";
-            try { rel = link.getAttribute("rel") || rel; } catch (e) {}
-            const attrs = {};
-            ["type","sizes","media","crossorigin"].forEach((a) => { try { const v = link.getAttribute(a); if (v !== null) attrs[a] = v; } catch (e) {} });
-            connected2.push({ rel: rel, href: href, attrs: attrs });
-          });
-        } catch (e) {}
-        if (connected2.length > 0) {
-          collected2.push(...connected2);
-        } else {
-          const tracked2 = Array.from(faviconOriginals.values());
-          if (tracked2.length > 0) {
-            const entry = tracked2[tracked2.length - 1];
-            try {
-              let href = null;
-              let rel = "icon";
-              if (entry && entry.snapshot) {
-                try { href = entry.snapshot.getAttribute("href"); } catch (e) {}
-                try { rel = entry.snapshot.getAttribute("rel") || rel; } catch (e) {}
-              }
-              if ((href === null || href === undefined || href === BLANK_FAVICON) && entry && entry.originalHref && entry.originalHref !== BLANK_FAVICON) href = entry.originalHref;
-              if (href && href !== BLANK_FAVICON) {
-                const attrs = {};
-                if (entry && entry.snapshot) {
-                  ["type","sizes","media","crossorigin"].forEach((a) => {
-                    try { const v = entry.snapshot.getAttribute(a); if (v !== null) attrs[a] = v; } catch (e) {}
-                  });
-                }
-                collected2.push({ rel: rel, href: href, attrs: attrs });
-              }
-            } catch (e) {}
-          }
+          scheduleFaviconRestore(collectFaviconDescriptors());
         }
-        if (Array.isArray(pendingFaviconRestoreDescriptors)) {
-          for (const d of pendingFaviconRestoreDescriptors) {
-            if (d && d.href && d.href !== BLANK_FAVICON) collected2.push(d);
-          }
-        }
-        const seenHref2 = new Set();
-        const descriptors = [];
-        for (const d of collected2) {
-          if (!d || !d.href || d.href === BLANK_FAVICON) continue;
-          if (seenHref2.has(d.href)) continue;
-          seenHref2.add(d.href);
-          descriptors.push(d);
-        }
-        // Remove ALL existing icon links first.
-        try {
-          document.querySelectorAll('link[rel*="icon" i]').forEach((link) => { try { link.remove(); } catch (e) {} });
-        } catch (e) {}
-        if (faviconWatchTimer) { try { clearInterval(faviconWatchTimer); } catch (e) {} faviconWatchTimer = null; }
-        if (insertedFaviconLink) {
-          try { if (insertedFaviconLink.isConnected) insertedFaviconLink.remove(); } catch (e) {}
-          insertedFaviconLink = null;
-        }
-        try {
-          document.querySelectorAll('link[data-db-internal="1"][rel*="icon" i]').forEach((n) => { try { n.remove(); } catch (e) {} });
-        } catch (e) {}
-        faviconOriginals.clear();
-        logEvent("favicon", hostname(), { action: "restore" });
-        pendingFaviconRestoreDescriptors = descriptors.length ? descriptors.slice() : pendingFaviconRestoreDescriptors;
-        // Append new links after a short delay so the browser re-fetches.
-        if (faviconRestoreTimer) { try { clearTimeout(faviconRestoreTimer); } catch (e) {} }
-        faviconRestoreAttempts = 0;
-        faviconRestoreTimer = setTimeout(() => {
-          faviconRestoreTimer = null;
-          if (features.favicon) return;
-          try {
-            const head = document.head || document.documentElement;
-            const toRestore = Array.isArray(pendingFaviconRestoreDescriptors) ? pendingFaviconRestoreDescriptors : descriptors;
-            for (const d of toRestore) {
-              try {
-                const l = document.createElement("link");
-                if (d.rel) l.setAttribute("rel", d.rel);
-                const href = cacheBustHref(d.href);
-                if (href !== null && href !== undefined && String(href).trim() !== "") {
-                  l.setAttribute("href", href);
-                }
-                if (d.attrs) {
-                  for (const a of Object.keys(d.attrs)) {
-                    try { l.setAttribute(a, d.attrs[a]); } catch (e) {}
-                  }
-                }
-                head.appendChild(l);
-              } catch (e) {}
-            }
-          } catch (e) {}
-          // Retry a few times if a blank favicon link still lingers, so the
-          // restore succeeds even under races with SPA favicon swaps.
-          try {
-            if (hasBlankFaviconLink() && faviconRestoreAttempts < 3) {
-              faviconRestoreAttempts++;
-              const retryDelay = faviconRestoreAttempts === 1 ? 100 : (faviconRestoreAttempts === 2 ? 250 : 500);
-              setTimeout(() => {
-                try {
-                  if (features.favicon) return;
-                  const head = document.head || document.documentElement;
-                  const toRestore2 = Array.isArray(pendingFaviconRestoreDescriptors) ? pendingFaviconRestoreDescriptors : [];
-                  // Remove lingering blank links before re-appending.
-                  try { document.querySelectorAll('link[rel*="icon" i]').forEach((l) => { try { if (l.getAttribute("href") === BLANK_FAVICON) l.remove(); } catch (e) {} }); } catch (e) {}
-                  for (const d of toRestore2) {
-                    try {
-                      const l = document.createElement("link");
-                      if (d.rel) l.setAttribute("rel", d.rel);
-                      const href = cacheBustHref(d.href);
-                      if (href !== null && href !== undefined && String(href).trim() !== "") l.setAttribute("href", href);
-                      if (d.attrs) { for (const a of Object.keys(d.attrs)) { try { l.setAttribute(a, d.attrs[a]); } catch (e) {} } }
-                      head.appendChild(l);
-                    } catch (e) {}
-                  }
-                  if (!hasBlankFaviconLink()) pendingFaviconRestoreDescriptors = null;
-                } catch (e) {}
-              }, retryDelay);
-            } else {
-              pendingFaviconRestoreDescriptors = null;
-            }
-          } catch (e) {
-            pendingFaviconRestoreDescriptors = null;
-          }
-        }, 50);
-      }
       }
 
       // Reset processed levels so raising again re-applies.
@@ -2324,9 +2202,12 @@
       }
     }
 
+    // A navigation starts a fresh page: allow reading view again.
+    if (readingDismissedUrl && readingDismissedUrl !== location.href) readingDismissedUrl = "";
+
     // MAX on an article page: try reading view only after Readability succeeds.
     // Do not restoreTo(0) before trying; on failure keep MAX effects and retry later.
-    if (maxActive && !readingMode) {
+    if (maxActive && !readingMode && readingDismissedUrl !== location.href) {
       const attemptKey = location.href + "\n" + (readingImages ? "1" : "0");
       if (readingAttemptKey !== attemptKey) {
         readingAttemptKey = attemptKey;
@@ -2340,6 +2221,8 @@
             setTimeout(() => {
               try {
                 if (gen !== activeApplyGen || !enabled || !levelDrivenPath() || appliedEffectiveLevel < 3 || location.href !== retryUrl || readingMode) return;
+                // Do not switch to reading view while the user is interacting.
+                if (Date.now() - lastUserInteractionAt < 2500) { readingAttemptKey = ""; return; }
                 const k2 = retryUrl + "\n" + (readingImages ? "1" : "0");
                 if (readingAttemptKey === k2) return;
                 readingAttemptKey = k2;
@@ -2556,7 +2439,11 @@
         // Only defer heavy DOM work. The monochrome overlay stays on screen
         // while scrolling, so Level 1+ never flashes back to colour.
         scrollingUntil = Date.now() + 200;
+        lastUserInteractionAt = Date.now();
       }, true, { passive: true });
+      ["pointerdown", "keydown"].forEach((type) => {
+        window.addEventListener(type, () => { lastUserInteractionAt = Date.now(); }, true, { passive: true });
+      });
     } catch (e) {}
   }
 
@@ -2664,6 +2551,18 @@
       container.id = "db-reading";
       container.setAttribute("data-db-internal", "1");
       container.style.cssText = "max-width:760px;margin:24px auto;padding:24px 28px;background:#fff;color:#111;font-family:Georgia,serif;line-height:1.75;font-size:17px;box-shadow:0 2px 12px rgba(0,0,0,.08);border-radius:8px;";
+      // Give the user a way out of reading view.
+      try {
+        const closeBtn = document.createElement("button");
+        closeBtn.type = "button";
+        closeBtn.setAttribute("data-db-internal", "1");
+        closeBtn.textContent = "リーディング表示を閉じる";
+        closeBtn.style.cssText = "float:right;margin:0 0 12px 12px;padding:6px 12px;border:1px solid #999;border-radius:6px;background:#f4f4f4;color:#222;font-size:13px;font-family:system-ui,sans-serif;cursor:pointer;";
+        closeBtn.addEventListener("click", (e) => {
+          try { e.preventDefault(); readingDismissedUrl = location.href; exitReadingMode(false); } catch (err) {}
+        });
+        container.appendChild(closeBtn);
+      } catch (e) {}
       const h1 = document.createElement("h1");
       h1.style.cssText = "font-size:24px;margin:0 0 16px;line-height:1.3;";
       h1.textContent = article.title || document.title || "";
@@ -2814,6 +2713,9 @@
   try {
     chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (!msg) return;
+      // Only the top frame answers: iframe content scripts must not race the
+      // popup's frameId 0 message and answer with their own state.
+      if (!isTopFrame()) return;
       if (msg.type === "db-get-debug") {
         try { sendResponse({ ok: true, info: getDebugInfo(), url: location.href, readingMode: readingMode }); } catch (e) { sendResponse({ ok: false, error: String(e && e.message ? e.message : e) }); }
         return;

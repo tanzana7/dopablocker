@@ -7,6 +7,8 @@
   const normalizeHost = (h) => (S.normalizeHost ? S.normalizeHost(h) : String(h || "").toLowerCase());
   const normalizeOverrides = (m) => (S.normalizeOverrides ? S.normalizeOverrides(m) : (m || {}));
   const normalizeSiteCustomSettings = (m) => (S.normalizeSiteCustomSettings ? S.normalizeSiteCustomSettings(m) : (m || {}));
+  const normalizeSiteCustomModes = (m) => (S.normalizeSiteCustomModes ? S.normalizeSiteCustomModes(m) : (m && typeof m === "object" ? m : {}));
+  const normalizeDisabledSites = (m) => (S.normalizeDisabledSites ? S.normalizeDisabledSites(m) : (m && typeof m === "object" ? m : {}));
   const normalizeCustomSettings = (o) => (S.normalizeCustomSettings ? S.normalizeCustomSettings(o) : (o || {}));
   const CUSTOM_FEATURES = S.CUSTOM_FEATURES || [];
 
@@ -24,6 +26,30 @@
     });
   }
 
+  function clearUnsaved() {
+    const el = $("unsavedBar");
+    if (el) el.style.display = "none";
+  }
+  function markUnsaved() {
+    const el = $("unsavedBar");
+    if (el) el.style.display = "block";
+  }
+  function setText(id, msg) {
+    const el = $(id);
+    if (el) el.textContent = msg || "";
+  }
+  function formatTime(t) {
+    try {
+      const d = new Date(t);
+      const pad = (n) => String(n).padStart(2, "0");
+      return d.getFullYear() + "/" + pad(d.getMonth() + 1) + "/" + pad(d.getDate()) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
+    } catch (e) { return ""; }
+  }
+  function levelLabel(n) {
+    const lvl = clampLevel(n, 0);
+    return lvl >= 3 ? "MAX" : String(lvl);
+  }
+
   function updateCurrentState(data) {
     const el = $("currentState");
     if (!el) return;
@@ -36,25 +62,34 @@
     const data = await getStorage(["dnrError"]);
     const el = $("dnrError");
     if (!el) return;
-    if (data && data.dnrError) { el.textContent = "DNRエラー: " + data.dnrError; el.style.display = "block"; }
-    else { el.textContent = ""; el.style.display = "none"; }
+    if (data && data.dnrError) {
+      el.textContent = "サイトブロックのルール更新に失敗しました。拡張を再読み込みしてください。";
+      el.style.display = "block";
+    } else {
+      el.textContent = "";
+      el.style.display = "none";
+    }
   }
 
   async function renderOverrides() {
-    const data = await getStorage(["siteOverrides", "siteOverrideExpiry"]);
+    const data = await getStorage(["siteOverrides", "siteOverrideExpiry", "escapeOverrides"]);
     const expiry = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
+    const escapes = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : {};
     const now = Date.now();
     const raw = normalizeOverrides(data.siteOverrides);
     const overrides = {};
     for (const k of Object.keys(raw)) { if (expiry[k] && now > expiry[k]) continue; overrides[k] = raw[k]; }
     const list = $("overrideList");
+    if (!list) return;
     list.innerHTML = "";
     const keys = Object.keys(overrides).sort();
-    if (!keys.length) { list.textContent = "（サイト別設定はありません）"; return; }
+    const escapeKeys = Object.keys(escapes).sort();
+    if (!keys.length && !escapeKeys.length) { list.textContent = "（サイト別設定はありません）"; return; }
     keys.forEach((k) => {
       const div = document.createElement("div");
       const span = document.createElement("span");
-      span.textContent = k + " → " + overrides[k];
+      const exp = expiry[k];
+      span.textContent = k + " → " + levelLabel(overrides[k]) + (exp ? "（期限: " + formatTime(exp) + "）" : "");
       const btn = document.createElement("button");
       btn.textContent = "削除";
       btn.addEventListener("click", async () => {
@@ -62,12 +97,120 @@
         const ov = normalizeOverrides(fresh.siteOverrides);
         delete ov[k];
         const custom = normalizeSiteCustomSettings ? normalizeSiteCustomSettings(fresh.siteCustomSettings) : (fresh.siteCustomSettings || {});
-        const expiry = (fresh.siteOverrideExpiry && typeof fresh.siteOverrideExpiry === "object") ? fresh.siteOverrideExpiry : {};
+        const expiry2 = (fresh.siteOverrideExpiry && typeof fresh.siteOverrideExpiry === "object") ? fresh.siteOverrideExpiry : {};
         const escapeOverrides = (fresh.escapeOverrides && typeof fresh.escapeOverrides === "object") ? fresh.escapeOverrides : {};
-        if (!custom || custom[k] === undefined) { delete expiry[k]; delete escapeOverrides[k]; }
-        const ok = await setStorage({ siteOverrides: ov, siteOverrideExpiry: expiry, escapeOverrides: escapeOverrides });
+        if (!custom || custom[k] === undefined) { delete expiry2[k]; delete escapeOverrides[k]; }
+        const ok = await setStorage({ siteOverrides: ov, siteOverrideExpiry: expiry2, escapeOverrides: escapeOverrides });
         if (!ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
         renderOverrides();
+      });
+      div.appendChild(span);
+      div.appendChild(btn);
+      list.appendChild(div);
+    });
+    escapeKeys.forEach((k) => {
+      const e = escapes[k];
+      if (!e || typeof e.expiresAt !== "number") return;
+      const expired = now > e.expiresAt;
+      const div = document.createElement("div");
+      const span = document.createElement("span");
+      span.textContent = k + " → 脱出設定（" + (expired ? "期限切れ" : "期限") + ": " + formatTime(e.expiresAt) + "）";
+      const btn = document.createElement("button");
+      btn.textContent = "解除";
+      btn.addEventListener("click", async () => {
+        const fresh = await getStorage(["siteCustomSettings", "siteCustomModes", "escapeOverrides"]);
+        const escapeOverrides = (fresh.escapeOverrides && typeof fresh.escapeOverrides === "object") ? Object.assign({}, fresh.escapeOverrides) : {};
+        delete escapeOverrides[k];
+        const custom = normalizeSiteCustomSettings(fresh.siteCustomSettings);
+        const modes = normalizeSiteCustomModes(fresh.siteCustomModes);
+        delete custom[k];
+        delete modes[k];
+        const ok = await setStorage({ escapeOverrides: escapeOverrides, siteCustomSettings: custom, siteCustomModes: modes });
+        if (!ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
+        renderOverrides();
+        renderSiteCustomSettings();
+      });
+      div.appendChild(span);
+      div.appendChild(btn);
+      list.appendChild(div);
+    });
+  }
+
+  async function renderSiteCustomSettings() {
+    const data = await getStorage(["siteCustomSettings", "siteCustomModes", "siteOverrideExpiry", "escapeOverrides"]);
+    const expiry = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
+    const escapes = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : {};
+    const now = Date.now();
+    const raw = normalizeSiteCustomSettings(data.siteCustomSettings);
+    const modesRaw = normalizeSiteCustomModes(data.siteCustomModes);
+    const siteExpiryFor = (k) => {
+      const e = escapes[k];
+      return (e && typeof e.expiresAt === "number") ? e.expiresAt : expiry[k];
+    };
+    const map = {};
+    for (const k of Object.keys(raw)) { const exp = siteExpiryFor(k); if (exp && now > exp) continue; map[k] = { settings: raw[k], mode: !!modesRaw[k] }; }
+    for (const k of Object.keys(modesRaw)) {
+      if (map[k]) continue;
+      const exp = siteExpiryFor(k);
+      if (exp && now > exp) continue;
+      if (modesRaw[k]) map[k] = { settings: null, mode: true };
+    }
+    const list = $("siteCustomList");
+    if (!list) return;
+    list.innerHTML = "";
+    const keys = Object.keys(map).sort();
+    if (!keys.length) { list.textContent = "（サイト別カスタム設定はありません）"; return; }
+    keys.forEach((k) => {
+      const entry = map[k];
+      const exp = siteExpiryFor(k);
+      const div = document.createElement("div");
+      const span = document.createElement("span");
+      const features = entry.settings ? Object.keys(entry.settings).filter((f) => entry.settings[f]).join(", ") : "（設定なし・モードのみ）";
+      span.textContent = k + " → " + (features || "（すべて OFF）") + (exp ? "（期限: " + formatTime(exp) + "）" : "");
+      const btn = document.createElement("button");
+      btn.textContent = "削除";
+      btn.addEventListener("click", async () => {
+        const fresh = await getStorage(["siteOverrides", "siteCustomSettings", "siteCustomModes", "siteOverrideExpiry", "escapeOverrides"]);
+        const m = normalizeSiteCustomSettings(fresh.siteCustomSettings);
+        delete m[k];
+        const modes = normalizeSiteCustomModes(fresh.siteCustomModes);
+        delete modes[k];
+        const overrides = normalizeOverrides(fresh.siteOverrides);
+        const expiry2 = (fresh.siteOverrideExpiry && typeof fresh.siteOverrideExpiry === "object") ? fresh.siteOverrideExpiry : {};
+        const escapeOverrides = (fresh.escapeOverrides && typeof fresh.escapeOverrides === "object") ? fresh.escapeOverrides : {};
+        if (!overrides || overrides[k] === undefined) { delete expiry2[k]; delete escapeOverrides[k]; }
+        const ok = await setStorage({ siteCustomSettings: m, siteCustomModes: modes, siteOverrideExpiry: expiry2, escapeOverrides: escapeOverrides });
+        if (!ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
+        renderSiteCustomSettings();
+        renderOverrides();
+      });
+      div.appendChild(span);
+      div.appendChild(btn);
+      list.appendChild(div);
+    });
+  }
+
+  async function renderDisabledSites() {
+    const data = await getStorage(["disabledSites"]);
+    const map = normalizeDisabledSites(data.disabledSites);
+    const list = $("disabledSitesList");
+    if (!list) return;
+    list.innerHTML = "";
+    const keys = Object.keys(map).filter((k) => map[k] === true).sort();
+    if (!keys.length) { list.textContent = "（電源 OFF のサイトはありません）"; return; }
+    keys.forEach((k) => {
+      const div = document.createElement("div");
+      const span = document.createElement("span");
+      span.textContent = k + " → 電源 OFF（このホストのみ）";
+      const btn = document.createElement("button");
+      btn.textContent = "解除";
+      btn.addEventListener("click", async () => {
+        const fresh = await getStorage(["disabledSites"]);
+        const next = Object.assign({}, normalizeDisabledSites(fresh.disabledSites));
+        delete next[k];
+        const ok = await setStorage({ disabledSites: next });
+        if (!ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
+        renderDisabledSites();
       });
       div.appendChild(span);
       div.appendChild(btn);
@@ -93,44 +236,22 @@
     });
   }
 
-  async function renderSiteCustomSettings() {
-    const data = await getStorage(["siteCustomSettings", "siteOverrideExpiry"]);
-    const expiry = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
-    const now = Date.now();
-    const raw = normalizeSiteCustomSettings ? normalizeSiteCustomSettings(data.siteCustomSettings) : (data.siteCustomSettings || {});
-    const map = {};
-    for (const k of Object.keys(raw)) { if (expiry[k] && now > expiry[k]) continue; map[k] = raw[k]; }
-    const list = $("siteCustomList");
-    if (!list) return;
-    list.innerHTML = "";
-    const keys = Object.keys(map).sort();
-    if (!keys.length) { list.textContent = "（サイト別カスタム設定はありません）"; return; }
-    keys.forEach((k) => {
-      const div = document.createElement("div");
-      const span = document.createElement("span");
-      span.textContent = k + " → " + JSON.stringify(map[k]);
-      const btn = document.createElement("button");
-      btn.textContent = "削除";
-      btn.addEventListener("click", async () => {
-        const fresh = await getStorage(["siteOverrides", "siteCustomSettings", "siteOverrideExpiry", "escapeOverrides"]);
-        const m = normalizeSiteCustomSettings ? normalizeSiteCustomSettings(fresh.siteCustomSettings) : (fresh.siteCustomSettings || {});
-        delete m[k];
-        const overrides = normalizeOverrides(fresh.siteOverrides);
-        const expiry = (fresh.siteOverrideExpiry && typeof fresh.siteOverrideExpiry === "object") ? fresh.siteOverrideExpiry : {};
-        const escapeOverrides = (fresh.escapeOverrides && typeof fresh.escapeOverrides === "object") ? fresh.escapeOverrides : {};
-        if (!overrides || overrides[k] === undefined) { delete expiry[k]; delete escapeOverrides[k]; }
-        const ok = await setStorage({ siteCustomSettings: m, siteOverrideExpiry: expiry, escapeOverrides: escapeOverrides });
-        if (!ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
-        renderSiteCustomSettings();
-      });
-      div.appendChild(span);
-      div.appendChild(btn);
-      list.appendChild(div);
-    });
+  async function refreshKeyWarnings() {
+    const data = await getStorage(["adaptionApiKey", "textFilterEnabled", "classifierMode", "textFilterInvalidKey"]);
+    const key = String(data.adaptionApiKey || "").trim();
+    const tfOn = data.textFilterEnabled === true || ($("textFilterEnabled") && $("textFilterEnabled").checked);
+    if ($("textFilterStatus") && !$("textFilterStatus").textContent) {
+      if (data.textFilterInvalidKey === true) $("textFilterStatus").textContent = "キーが無効です。Adaption API キーを確認してください。";
+      else if (tfOn && !key) $("textFilterStatus").textContent = "注意: Adaption API キーが空欄です。このままでは文章フィルターは動作しません。";
+    }
+    const modelOn = data.classifierMode === "model";
+    if ($("modelStatus") && !$("modelStatus").textContent && modelOn && !key) {
+      $("modelStatus").textContent = "注意: Adaption API キーが空欄です。このままではモデル判定は動かず、ルール判定になります。";
+    }
   }
 
   async function init() {
-    const data = await getStorage(["enabled","globalLevel","blockedDomains","classifierMode","adaptionApiKey","adaptionModel","adaptionStackId","model","stackId","customSettings","mode","siteBlockerEnabled","textFilterEnabled","textFilterPreset"]);
+    const data = await getStorage(["enabled", "globalLevel", "blockedDomains", "classifierMode", "adaptionApiKey", "adaptionModel", "adaptionStackId", "model", "stackId", "customSettings", "mode", "siteBlockerEnabled", "textFilterEnabled", "textFilterPreset"]);
     $("enabled").checked = data.enabled !== false;
     $("globalLevel").value = String(clampLevel(data.globalLevel, 0));
     const domains = data.blockedDomains || [];
@@ -143,10 +264,12 @@
     $("textFilterEnabled").checked = data.textFilterEnabled === true;
     updateCurrentState(data);
     refreshDnrError();
+    refreshKeyWarnings();
     const cs = normalizeCustomSettings(data.customSettings);
     document.querySelectorAll("[data-feat]").forEach((cb) => { cb.checked = !!cs[cb.getAttribute("data-feat")]; });
     renderOverrides();
     renderSiteCustomSettings();
+    renderDisabledSites();
     renderLogs();
   }
 
@@ -155,67 +278,69 @@
     const before = await getStorage(["globalLevel"]);
     const prev = String(clampLevel(before.globalLevel, 0));
     const ok = await setStorage({ globalLevel: clampLevel(parseInt(e.target.value, 10), 1) });
-    if (!ok) { e.target.value = prev; $("domainStatus").textContent = "保存できませんでした。"; }
+    if (!ok) { e.target.value = prev; setText("globalStatus", "保存できませんでした。"); return; }
+    setText("globalStatus", "保存しました");
+    clearUnsaved();
+    setTimeout(() => setText("globalStatus", ""), 3000);
   });
   $("enabled").addEventListener("change", async (e) => {
     const prev = !e.target.checked;
     const ok = await setStorage({ enabled: e.target.checked });
-    if (!ok) { e.target.checked = prev; $("domainStatus").textContent = "保存できませんでした。"; }
+    if (!ok) { e.target.checked = prev; setText("globalStatus", "保存できませんでした。"); return; }
+    setText("globalStatus", "保存しました");
+    clearUnsaved();
+    setTimeout(() => setText("globalStatus", ""), 3000);
   });
 
   $("saveDomains").addEventListener("click", async () => {
     const lines = $("domains").value.split("\n");
     const res = await normalizeDomains(lines);
-    if (!res.ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
+    if (!res.ok) { setText("domainStatus", "保存できませんでした。"); return; }
     const okDomains = await setStorage({ blockedDomains: res.valid });
-    if (!okDomains) { $("domainStatus").textContent = "保存できませんでした。"; return; }
+    if (!okDomains) { setText("domainStatus", "保存できませんでした。"); return; }
     $("domains").value = res.valid.join("\n");
     let msg = "保存しました";
     if (res.invalid.length) msg += "（無効な行を除外: " + res.invalid.join(", ") + "）";
-    $("domainStatus").textContent = msg;
-    setTimeout(() => { $("domainStatus").textContent = ""; }, 4000);
+    setText("domainStatus", msg);
+    clearUnsaved();
+    setTimeout(() => setText("domainStatus", ""), 4000);
   });
-
-  // 新形式の一時解除（maxLevel を持つエントリ）は siteOverrides / siteCustomSettings に依存しない
-  // 独立設定なので、どちらの一括削除でも旧形式のエントリだけを消して新形式は保持する。
-  const isLegacyEscapeOverride = (entry) => !!(entry && typeof entry.maxLevel !== "number");
 
   $("clearOverridesBtn").addEventListener("click", async () => {
     const fresh = await getStorage(["siteOverrides", "siteCustomSettings", "siteOverrideExpiry", "escapeOverrides"]);
-    const custom = normalizeSiteCustomSettings ? normalizeSiteCustomSettings(fresh.siteCustomSettings) : (fresh.siteCustomSettings || {});
+    const custom = normalizeSiteCustomSettings(fresh.siteCustomSettings);
     const expiry = (fresh.siteOverrideExpiry && typeof fresh.siteOverrideExpiry === "object") ? fresh.siteOverrideExpiry : {};
     const escapeOverrides = (fresh.escapeOverrides && typeof fresh.escapeOverrides === "object") ? fresh.escapeOverrides : {};
     const ov = normalizeOverrides(fresh.siteOverrides);
     for (const k of Object.keys(ov)) {
-      if (!custom || custom[k] === undefined) { delete expiry[k]; if (isLegacyEscapeOverride(escapeOverrides[k])) delete escapeOverrides[k]; }
+      if (!custom || custom[k] === undefined) { delete expiry[k]; delete escapeOverrides[k]; }
     }
-    // Clean orphan keys that belong to neither map.
     for (const k of Object.keys(expiry)) { if (!custom || custom[k] === undefined) delete expiry[k]; }
-    for (const k of Object.keys(escapeOverrides)) {
-      if ((!custom || custom[k] === undefined) && isLegacyEscapeOverride(escapeOverrides[k])) delete escapeOverrides[k];
-    }
+    for (const k of Object.keys(escapeOverrides)) { if (!custom || custom[k] === undefined) delete escapeOverrides[k]; }
     const ok = await setStorage({ siteOverrides: {}, siteOverrideExpiry: expiry, escapeOverrides: escapeOverrides });
-    if (!ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
+    if (!ok) { setText("domainStatus", "保存できませんでした。"); return; }
     renderOverrides();
   });
   const clearSiteCustomBtn = $("clearSiteCustomBtn");
   if (clearSiteCustomBtn) clearSiteCustomBtn.addEventListener("click", async () => {
-    const fresh = await getStorage(["siteOverrides", "siteCustomSettings", "siteOverrideExpiry", "escapeOverrides"]);
+    const fresh = await getStorage(["siteOverrides", "siteCustomSettings", "siteCustomModes", "siteOverrideExpiry", "escapeOverrides"]);
     const overrides = normalizeOverrides(fresh.siteOverrides);
     const expiry = (fresh.siteOverrideExpiry && typeof fresh.siteOverrideExpiry === "object") ? fresh.siteOverrideExpiry : {};
     const escapeOverrides = (fresh.escapeOverrides && typeof fresh.escapeOverrides === "object") ? fresh.escapeOverrides : {};
-    const m = normalizeSiteCustomSettings ? normalizeSiteCustomSettings(fresh.siteCustomSettings) : (fresh.siteCustomSettings || {});
+    const m = normalizeSiteCustomSettings(fresh.siteCustomSettings);
     for (const k of Object.keys(m)) {
-      if (!overrides || overrides[k] === undefined) { delete expiry[k]; if (isLegacyEscapeOverride(escapeOverrides[k])) delete escapeOverrides[k]; }
+      if (!overrides || overrides[k] === undefined) { delete expiry[k]; delete escapeOverrides[k]; }
     }
-    // Clean orphan keys that belong to neither map.
     for (const k of Object.keys(expiry)) { if (!overrides || overrides[k] === undefined) delete expiry[k]; }
-    for (const k of Object.keys(escapeOverrides)) {
-      if ((!overrides || overrides[k] === undefined) && isLegacyEscapeOverride(escapeOverrides[k])) delete escapeOverrides[k];
+    for (const k of Object.keys(escapeOverrides)) { if (!overrides || overrides[k] === undefined) delete escapeOverrides[k]; }
+    const modes = normalizeSiteCustomModes(fresh.siteCustomModes);
+    for (const k of Object.keys(modes)) {
+      if (!overrides || overrides[k] === undefined) { delete expiry[k]; delete escapeOverrides[k]; }
     }
-    const ok = await setStorage({ siteCustomSettings: {}, siteOverrideExpiry: expiry, escapeOverrides: escapeOverrides });
-    if (!ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
+    const ok = await setStorage({ siteCustomSettings: {}, siteCustomModes: {}, siteOverrideExpiry: expiry, escapeOverrides: escapeOverrides });
+    if (!ok) { setText("domainStatus", "保存できませんでした。"); return; }
     renderSiteCustomSettings();
+    renderOverrides();
   });
 
   const copyLogsBtn = $("copyLogsBtn");
@@ -224,11 +349,11 @@
     const text = JSON.stringify(Array.isArray(data.dbLogs) ? data.dbLogs : [], null, 2);
     try {
       await navigator.clipboard.writeText(text);
-      $("logStatus").textContent = "コピーしました";
+      setText("logStatus", "コピーしました");
     } catch (e) {
-      $("logStatus").textContent = "コピーできませんでした";
+      setText("logStatus", "コピーできませんでした");
     }
-    setTimeout(() => { const s = $("logStatus"); if (s) s.textContent = ""; }, 3000);
+    setTimeout(() => setText("logStatus", ""), 3000);
   });
   const clearLogsBtn = $("clearLogsBtn");
   if (clearLogsBtn) clearLogsBtn.addEventListener("click", async () => {
@@ -247,31 +372,37 @@
     try {
       chrome.downloads.download({ url: url, filename: filename, saveAs: false, conflictAction: "uniquify" }, (id) => {
         if (chrome.runtime.lastError || id === undefined) {
-          $("logStatus").textContent = "保存できませんでした";
+          setText("logStatus", "保存できませんでした");
           return;
         }
-        $("logStatus").textContent = "保存しました: ダウンロード/" + filename;
+        setText("logStatus", "保存しました: ダウンロード/" + filename);
       });
     } catch (e) {
-      $("logStatus").textContent = "保存できませんでした";
+      setText("logStatus", "保存できませんでした");
       return;
     }
-    setTimeout(() => { const s = $("logStatus"); if (s) s.textContent = ""; }, 4000);
+    setTimeout(() => setText("logStatus", ""), 4000);
   });
 
   $("saveCustom").addEventListener("click", async () => {
     const cs = {};
     document.querySelectorAll("[data-feat]").forEach((cb) => { cs[cb.getAttribute("data-feat")] = cb.checked; });
-    const ok = await setStorage({ customSettings: normalizeCustomSettings(cs), mode: "custom" });
-    $("customStatus").textContent = ok ? "保存しました（カスタムモードを有効にしました）" : "保存できませんでした";
-    if (!ok) return;
-    setTimeout(() => { $("customStatus").textContent = ""; }, 3000);
+    // imageRemove and imageFrame are exclusive; imageRemove wins.
+    if (cs.imageRemove && cs.imageFrame) cs.imageFrame = false;
+    const normalized = normalizeCustomSettings(cs);
+    const ok = await setStorage({ customSettings: normalized, mode: "custom" });
+    if (!ok) { setText("customStatus", "保存できませんでした"); return; }
+    document.querySelectorAll("[data-feat]").forEach((cb) => { cb.checked = !!normalized[cb.getAttribute("data-feat")]; });
+    setText("customStatus", "保存しました（カスタムモードを有効にしました）");
+    clearUnsaved();
+    setTimeout(() => setText("customStatus", ""), 3000);
   });
   $("disableCustom").addEventListener("click", async () => {
     const ok = await setStorage({ mode: "level" });
-    $("customStatus").textContent = ok ? "カスタムモードをオフにしました" : "保存できませんでした";
-    if (!ok) return;
-    setTimeout(() => { $("customStatus").textContent = ""; }, 3000);
+    if (!ok) { setText("customStatus", "保存できませんでした"); return; }
+    setText("customStatus", "カスタムモードをオフにしました");
+    clearUnsaved();
+    setTimeout(() => setText("customStatus", ""), 3000);
   });
 
   $("saveModel").addEventListener("click", async () => {
@@ -286,16 +417,18 @@
       adaptionModel: modelId,
       adaptionStackId: stackId,
     });
-    if (ok) {
-      try { chrome.storage.local.remove(["model", "stackId"], () => { void chrome.runtime.lastError; }); } catch (e) {}
+    if (!ok) { setText("modelStatus", "保存できませんでした"); return; }
+    try { chrome.storage.local.remove(["model", "stackId"], () => { void chrome.runtime.lastError; }); } catch (e) {}
+    if (mode === "model" && !apiKey) {
+      setText("modelStatus", "保存しました。ただし Adaption API キーが空欄のため、モデル判定は動かずルール判定になります。");
+    } else {
+      setText("modelStatus", "保存しました");
     }
-    $("modelStatus").textContent = ok ? "保存しました" : "保存できませんでした";
-    setTimeout(() => { $("modelStatus").textContent = ""; }, 3000);
+    clearUnsaved();
+    setTimeout(() => setText("modelStatus", ""), 6000);
   });
 
   $("saveTextFilter").addEventListener("click", async () => {
-    const wasChecked = $("textFilterEnabled").checked;
-    const wasApiKey = $("apiKey").value;
     const ok = await setStorage({
       textFilterEnabled: $("textFilterEnabled").checked,
       adaptionApiKey: $("apiKey").value.trim(),
@@ -304,29 +437,44 @@
       const d = await getStorage(["textFilterEnabled", "adaptionApiKey"]);
       $("textFilterEnabled").checked = d.textFilterEnabled === true;
       $("apiKey").value = d.adaptionApiKey || "";
-      $("textFilterStatus").textContent = "保存できませんでした";
+      setText("textFilterStatus", "保存できませんでした");
       return;
     }
-    $("textFilterStatus").textContent = "保存しました";
-    setTimeout(() => { const s = $("textFilterStatus"); if (s) s.textContent = ""; }, 3000);
+    if ($("textFilterEnabled").checked && !$("apiKey").value.trim()) {
+      setText("textFilterStatus", "保存しました。ただし Adaption API キーが空欄のため、文章フィルターは動作しません。");
+    } else {
+      setText("textFilterStatus", "保存しました");
+    }
+    clearUnsaved();
+    setTimeout(() => setText("textFilterStatus", ""), 6000);
   });
   $("clearTextFilterCache").addEventListener("click", () => {
     chrome.runtime.sendMessage({ type: "clearTextFilterCache" }, (res) => {
-      $("textFilterStatus").textContent = res && res.ok ? "キャッシュを消去しました" : "消去できませんでした";
-      setTimeout(() => { const s = $("textFilterStatus"); if (s) s.textContent = ""; }, 3000);
+      setText("textFilterStatus", res && res.ok ? "キャッシュを消去しました" : "消去できませんでした");
+      setTimeout(() => setText("textFilterStatus", ""), 3000);
     });
   });
+
+  // Any edit flags unsaved changes; a successful save clears the flag.
+  try {
+    document.querySelectorAll("input, textarea, select").forEach((el) => {
+      el.addEventListener("input", markUnsaved);
+      el.addEventListener("change", markUnsaved);
+    });
+  } catch (e) {}
 
   try {
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== "local") return;
       if (changes.dbLogs) renderLogs();
       if (changes.enabled || changes.globalLevel || changes.mode || changes.classifierMode || changes.siteBlockerEnabled) {
-        getStorage(["enabled","globalLevel","mode","classifierMode","siteBlockerEnabled"]).then((d) => updateCurrentState(d));
+        getStorage(["enabled", "globalLevel", "mode", "classifierMode", "siteBlockerEnabled"]).then((d) => updateCurrentState(d));
       }
-      if (changes.siteOverrides || changes.siteOverrideExpiry) renderOverrides();
+      if (changes.siteOverrides || changes.siteOverrideExpiry || changes.escapeOverrides) renderOverrides();
+      if (changes.disabledSites) renderDisabledSites();
       if (changes.dnrError) refreshDnrError();
-      if (changes.siteCustomSettings || changes.siteOverrideExpiry) renderSiteCustomSettings();
+      if (changes.siteCustomSettings || changes.siteOverrideExpiry || changes.siteCustomModes || changes.escapeOverrides) renderSiteCustomSettings();
+      if (changes.adaptionApiKey || changes.textFilterInvalidKey || changes.textFilterEnabled || changes.classifierMode) refreshKeyWarnings();
     });
   } catch (e) {}
 

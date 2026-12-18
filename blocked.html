@@ -8,6 +8,7 @@
     h1 { font-size: 22px; }
     p { color: #444; line-height: 1.6; }
     button { padding: 10px 16px; margin: 8px; cursor: pointer; }
+    button:disabled { opacity: 0.5; cursor: default; }
     a { display: inline-block; margin-top: 12px; }
     .muted { color: #888; font-size: 12px; }
   </style>
@@ -15,9 +16,15 @@
 <body>
   <h1>このサイトはブロックされました</h1>
   <p>MAXモードにより、刺激の強いサイトへのアクセスを制限しています。</p>
+  <p id="reason" class="muted"></p>
   <p id="orig" class="muted"></p>
+  <p id="expiry" class="muted"></p>
   <p id="dnrError" class="muted" style="display:none;color:#c00;"></p>
-  <button id="lower">このサイトのブロックを解除して戻る</button>
+  <button id="lower" type="button" disabled>このサイトのブロックを解除して戻る</button>
+  <p class="muted">
+    解除すると、このサイトだけ 24 時間、弱い設定に切り替わります。24 時間後に元の設定へ戻ります。
+    このサイトに既存のサイトカスタム設定がある場合は、解除中だけ退避し、期限後に元の内容へ戻します。
+  </p>
   <br />
   <a href="#" id="opts">設定を開く</a>
   <script src="shared.js"></script>

@@ -285,6 +285,7 @@ importScripts("shared.js", "llm-text-filter.js");
   const textInFlight = new Map();
   let apiKeyGeneration = 0;
   let textFilterCacheEpoch = 0;
+  let lastTextFilterInvalidKey = false;
   let textCacheWriteChain = Promise.resolve();
   let textUsageWriteChain = Promise.resolve();
   function runTextUsage(task) {
@@ -370,6 +371,54 @@ importScripts("shared.js", "llm-text-filter.js");
   }
   enableSessionAccess();
 
+  // Escape entries that carry a backup (prev) restore the site's own custom
+  // settings when the escape expires. Entries without a backup keep the old
+  // behaviour and are left to resolveEffective's expiry check.
+  async function restoreExpiredEscapes() {
+    try {
+      const data = await getStorage(["escapeOverrides", "siteCustomSettings", "siteCustomModes"]);
+      const escapes = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : {};
+      const now = Date.now();
+      const nextEscapes = Object.assign({}, escapes);
+      let nextCustom = null;
+      let nextModes = null;
+      let changed = false;
+      for (const k of Object.keys(escapes)) {
+        const e = escapes[k];
+        if (!e || typeof e.expiresAt !== "number" || now <= e.expiresAt) continue;
+        if (!(e.prev && e.prev.has)) continue;
+        if (!nextCustom) nextCustom = Object.assign({}, normalizeSiteCustomSettings(data.siteCustomSettings));
+        if (!nextModes) nextModes = Object.assign({}, normalizeSiteCustomModes(data.siteCustomModes));
+        if (e.prev.settings && typeof e.prev.settings === "object") nextCustom[k] = e.prev.settings; else delete nextCustom[k];
+        if (e.prev.mode) nextModes[k] = true; else delete nextModes[k];
+        delete nextEscapes[k];
+        changed = true;
+      }
+      if (!changed) return;
+      const patch = { escapeOverrides: nextEscapes };
+      if (nextCustom) patch.siteCustomSettings = nextCustom;
+      if (nextModes) patch.siteCustomModes = nextModes;
+      await new Promise((resolve) => { try { chrome.storage.local.set(patch, () => resolve()); } catch (e) { resolve(); } });
+    } catch (e) {}
+  }
+
+  // Expiry changes no storage key that content scripts watch, so tell open
+  // tabs to re-apply the settings right away.
+  function notifyTabsReapply() {
+    try {
+      chrome.tabs.query({}, (tabs) => {
+        for (const tab of tabs || []) {
+          if (!tab || typeof tab.id !== "number") continue;
+          const url = typeof tab.url === "string" ? tab.url : "";
+          if (!/^https?:\/\//i.test(url)) continue;
+          try {
+            chrome.tabs.sendMessage(tab.id, { type: "db-apply-settings" }, { frameId: 0 }, () => { void chrome.runtime.lastError; });
+          } catch (e) {}
+        }
+      });
+    } catch (e) {}
+  }
+
   function scheduleExpiryAlarm() {
     try {
       chrome.storage.local.get(["siteOverrideExpiry", "escapeOverrides"], (data) => {
@@ -393,16 +442,25 @@ importScripts("shared.js", "llm-text-filter.js");
       });
     } catch (e) {}
   }
-  try { chrome.alarms.onAlarm.addListener((alarm) => { if (alarm && alarm.name === "db-expiry") { queueRebuild(); queueBlockerTabs(); scheduleExpiryAlarm(); } }); } catch (e) {}
+  try {
+    chrome.alarms.onAlarm.addListener((alarm) => {
+      if (!alarm || alarm.name !== "db-expiry") return;
+      restoreExpiredEscapes().then(() => {
+        queueRebuild();
+        queueBlockerTabs();
+        scheduleExpiryAlarm();
+        notifyTabsReapply();
+      });
+    });
+  } catch (e) {}
 
   chrome.runtime.onInstalled.addListener(() => {
     enableSessionAccess();
-    setDefaults().then(() => { queueRebuild(); scheduleExpiryAlarm(); });
+    setDefaults().then(() => { restoreExpiredEscapes().then(() => { queueRebuild(); scheduleExpiryAlarm(); notifyTabsReapply(); }); });
   });
   chrome.runtime.onStartup.addListener(() => {
     enableSessionAccess();
-    queueRebuild();
-    scheduleExpiryAlarm();
+    restoreExpiredEscapes().then(() => { queueRebuild(); scheduleExpiryAlarm(); });
   });
 
   chrome.storage.onChanged.addListener((changes, area) => {
@@ -546,6 +604,7 @@ importScripts("shared.js", "llm-text-filter.js");
 
     if (msg.type === "classifyTexts") {
       (async () => {
+        let invalidKeyFlag = false;
         await textCacheReady;
         pruneTextCache();
         const senderHost = (function () { try { const u = (sender && (sender.url || (sender.tab && sender.tab.url))) || ""; return u ? normalizeHost(new URL(u).hostname) : ""; } catch (e) { return ""; } })();
@@ -607,6 +666,14 @@ importScripts("shared.js", "llm-text-filter.js");
             return await tryConsumeTextFilterCredit();
           } })
             .then(async (results) => {
+              if (LLM.consumeAuthError) {
+                const bad = !!LLM.consumeAuthError();
+                invalidKeyFlag = invalidKeyFlag || bad;
+                if (bad !== lastTextFilterInvalidKey) {
+                  lastTextFilterInvalidKey = bad;
+                  try { chrome.storage.local.set({ textFilterInvalidKey: bad }, () => { void chrome.runtime.lastError; }); } catch (e) {}
+                }
+              }
               if (requestEpoch !== textFilterCacheEpoch) {
                 results.forEach((result, index) => unique.get(created[index]).resolve(result));
                 return;
@@ -636,7 +703,7 @@ importScripts("shared.js", "llm-text-filter.js");
           }
           return { label: null, error: "request failed" };
         }));
-        sendResponse({ ok: true, preset, results });
+        sendResponse({ ok: true, preset, results, invalidKey: invalidKeyFlag });
       })().catch(() => sendResponse({ ok: false, reason: "request failed" }));
       return true;
     }

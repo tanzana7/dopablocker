@@ -22,6 +22,21 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
   let checkedCount = 0;
   let errorCount = 0;
   let lastError = "";
+  let invalidKey = false;
+  // Failed texts back off (5s, 10s, ... up to 5 min) so a failing candidate
+  // is not resent on every scan.
+  const failures = new Map();
+  function noteFailure(text) {
+    if (!text) return;
+    const prev = failures.get(text);
+    const count = prev ? Math.min(prev.count + 1, 7) : 1;
+    const delay = Math.min(300000, 5000 * Math.pow(2, count - 1));
+    failures.set(text, { count: count, until: Date.now() + delay });
+  }
+  function inBackoff(text) {
+    const f = failures.get(text);
+    return !!(f && Date.now() < f.until);
+  }
   let styleNode = null;
   let mutationObserver = null;
 
@@ -125,6 +140,7 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
   }
   function enqueue(el, text) {
     text = candidateText(text);
+    if (inBackoff(text)) return;
     const priorSourceText = sourceTexts.get(el);
     if (priorSourceText === text) return;
     const target = resolveHideTarget(el);
@@ -258,9 +274,10 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
       if (!response || !response.ok || !Array.isArray(response.results)) {
         errorCount += batch.length;
         lastError = response && response.reason ? response.reason : "request failed";
-        batch.forEach((item) => { processed.delete(item.target); if (item && item.source) sourceTexts.delete(item.source); });
+        batch.forEach((item) => { noteFailure(item.text); processed.delete(item.target); if (item && item.source) sourceTexts.delete(item.source); });
         return;
       }
+      if (response.invalidKey) invalidKey = true;
       response.results.forEach((result, index) => {
         const item = batch[index];
         const state = item && targetStates.get(item.target);
@@ -268,13 +285,16 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
         if (!result || result.label == null) {
           errorCount++;
           lastError = result && result.error ? result.error : "invalid model output";
+          noteFailure(item.text);
           processed.delete(item.target);
           if (item && item.source) sourceTexts.delete(item.source);
         } else if (result.label === 1) {
+          failures.delete(item.text);
           item.target.setAttribute("data-db-text-hidden", "1");
           state.status = "classified";
           state.hidden = true;
         } else {
+          failures.delete(item.text);
           state.status = "classified";
         }
       });
@@ -282,7 +302,7 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
       if (requestGen === gen) {
         errorCount += batch.length;
         lastError = String(error && error.message || error);
-        batch.forEach((item) => { processed.delete(item.target); if (item && item.source) sourceTexts.delete(item.source); });
+        batch.forEach((item) => { noteFailure(item.text); processed.delete(item.target); if (item && item.source) sourceTexts.delete(item.source); });
       }
     } finally {
       if (requestGen === gen) {
@@ -318,6 +338,8 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
       checkedCount = 0;
       errorCount = 0;
       lastError = "";
+      invalidKey = false;
+      failures.clear();
     }
     active = enabled && hasApiKey && !config.readingMode;
     if (active) {
@@ -367,6 +389,7 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
       pendingCount,
       errorCount,
       lastError,
+      invalidKey,
     };
   }
 

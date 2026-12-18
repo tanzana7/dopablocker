@@ -40,6 +40,13 @@
 
   const FEATURES = S.CUSTOM_FEATURES || ["mono","favicon","animStop","imageFrame","imageRemove","mediaMute","shortsBlock","videoCanvasBlock","webglDisable"];
   const LEVEL_NAMES = ["オフ", "軽い", "中", "MAX"];
+  const LEVEL_EFFECTS = [
+    "0: オフ（画面の抑制なし）",
+    "1: モノクロ",
+    "2: 画像をテキスト枠・自動再生停止",
+    "MAX: 画像削除・記事はリーディング",
+    "カスタム: 機能を個別に選択（MAXより弱くもできます）",
+  ];
   const MAX_LEVEL = LEVEL_NAMES.length - 1;
   const CUSTOM_INDEX = 4;
   // Site-override slider step -> stored override level; step 0 clears the
@@ -131,7 +138,8 @@
 
   function siteCustomLevel() {
     const found = siteCustomSettingsOf(findSiteCustomSettingsForHost(siteCustomSettings, host));
-    return syntheticLevel(normalizeCustomSettings(found));
+    const merged = S.mergeCustomSettings ? S.mergeCustomSettings(customSettings, found) : normalizeCustomSettings(found);
+    return syntheticLevel(merged);
   }
 
   function sliderIndex() {
@@ -179,6 +187,8 @@
     paintLabelGroup("levelLabels", "data-level", i);
     const nameEl = $("levelName");
     if (nameEl) nameEl.textContent = i === CUSTOM_INDEX ? "カスタム" : LEVEL_NAMES[i] || LEVEL_NAMES[0];
+    const effectsEl = $("levelEffects");
+    if (effectsEl) effectsEl.textContent = LEVEL_EFFECTS[i] || LEVEL_EFFECTS[0];
   }
 
   function paintOverride(idx) {
@@ -208,7 +218,7 @@
     if (eff.path === "override") { el.textContent = "上書き: レベル " + eff.level; return; }
     if (eff.path === "custom") { el.textContent = "全体カスタム 実効レベル " + eff.level; return; }
     const found = inheritedOverride();
-    el.textContent = found ? "継承: " + found.key : "全サイトに適用（このサイトの上書きなし）";
+    el.textContent = (found && found.key !== host) ? "継承中: " + found.key + "（ここでは解除できません）" : (found ? "上書き: レベル " + found.level : "全サイトに適用（このサイトの上書きなし）");
   }
 
   function sourceLabel() {
@@ -246,12 +256,42 @@
     if (sourceEl) sourceEl.textContent = sourceLabel();
   }
 
+  // One line under the slider that says why the global slider does not apply
+  // to this site, and how to release it.
+  function paintLevelLockReason() {
+    const el = $("levelLockReason");
+    if (!el) return;
+    let msg = "";
+    const eff = effectiveNow();
+    if (!isEnabled) {
+      msg = "拡張全体がオフです。上の「拡張全体を有効にする」で戻せます。";
+    } else if (!isHttpPage) {
+      msg = "このページは対象外です（http(s) ページでのみ動作します）。";
+    } else if (siteDisabled) {
+      msg = "このサイトは電源 OFF です。上の電源ボタンで ON にすると全体レベルが使えます。";
+    } else if (eff.path === "siteCustom") {
+      msg = "サイトカスタムが優先され、このサイトには全体レベルが効きません。「詳細を表示」のサイト上書きで解除できます。";
+    } else if (eff.path === "override") {
+      const found = inheritedOverride();
+      if (found && found.key !== host) {
+        msg = "継承中: 親ドメイン " + found.key + " の上書きが優先され、ここでは解除できません（親ドメイン側を変更してください）。";
+      } else {
+        msg = "このサイトの上書きが優先され、このサイトには全体レベルが効きません。「詳細を表示」→サイト上書き「自動」で解除できます。";
+      }
+    } else if (currentClassifierMode === "model") {
+      msg = "モデル判定が上限として適用されます。全体レベルはその上限まで使われます（設定で判定モードを変更できます）。";
+    }
+    el.textContent = msg;
+    el.hidden = !msg;
+  }
+
   function paintAll() {
     // A site that is switched off keeps its slider where it was set: the
     // .is-off dimming and the status line carry the off state instead.
     const idx = sliderIndex();
     paintSlider(idx);
     paintLevelSub(idx);
+    paintLevelLockReason();
     paintOverride(overrideIndex());
     paintStatus();
   }
@@ -262,7 +302,7 @@
 
   function paintSiteFeats() {
     const found = siteCustomSettingsOf(findSiteCustomSettingsForHost(siteCustomSettings, host));
-    const settings = normalizeCustomSettings(found);
+    const settings = S.mergeCustomSettings ? S.mergeCustomSettings(customSettings, found) : normalizeCustomSettings(found);
     document.querySelectorAll("[data-site-feat]").forEach((cb) => { cb.checked = !!settings[cb.getAttribute("data-site-feat")]; });
   }
 
@@ -351,6 +391,8 @@
       else scope.textContent = "このスライダーは全サイト共通の設定です。このサイトだけを変えるには、電源ボタンか「詳細を表示」のサイト上書きを使います。";
       scope.hidden = !scope.textContent;
     }
+    const enableAll = $("enableAllBtn");
+    if (enableAll) enableAll.hidden = isEnabled;
   }
 
   async function init() {
@@ -419,6 +461,9 @@
       const h = $("overrideHint");
       if (h) h.textContent = "http(s) ページでのみ上書きできます。";
     }
+
+    const reloadTabBtnInit = $("reloadTabBtn");
+    if (reloadTabBtnInit) reloadTabBtnInit.disabled = !isHttpPage;
 
     // Block target badge
     const badge = $("blockBadge");
@@ -512,6 +557,12 @@
   async function refreshDebug() {
     const tab = await activeTab();
     const info = await liveDebug(tab && tab.id);
+    const reloadNote = $("reloadNeeded");
+    if (reloadNote) {
+      if (!info && isHttpPage) reloadNote.textContent = "このタブはリロードが必要です（拡張のインストール・更新後に開いていたタブ）。「詳細を表示」の「このタブをリロード」を使ってください。";
+      else reloadNote.textContent = "";
+      reloadNote.hidden = !reloadNote.textContent;
+    }
     if (!info) {
       const stateEl = $("siteState");
       if (stateEl) stateEl.textContent = "状態: 取得できません（リロードが必要な場合があります）";
@@ -521,6 +572,7 @@
       if (lc) lc.textContent = "";
       lastEffectiveLevel = null;
       paintStatus();
+      paintLevelLockReason();
       await renderMonoDiagnosis(null);
       await refreshDnrError();
       return;
@@ -532,6 +584,7 @@
     if (cls) cls.textContent = "判定理由: " + ((info.reasons && info.reasons.join(", ")) || "-") + " " + suffix;
     if (typeof info.effectiveLevel === "number") lastEffectiveLevel = info.effectiveLevel;
     paintStatus();
+    paintLevelLockReason();
     if (info.textFilter) renderTextFilterStatus(info.textFilter.hasApiKey, info.textFilter);
     try {
       const ldata = await getStorage(["dbLogs"]);
@@ -559,10 +612,20 @@
     const on = !!(toggle && toggle.checked);
     const hasKey = typeof apiKey === "string" ? !!apiKey.trim() : !!apiKey;
     el.classList.toggle("warn", on && !hasKey);
+    const optionsLink = $("textFilterOptionsLink");
     if (on && !hasKey) {
       el.textContent = "設定で Adaption API キーを入力してください。";
+      if (optionsLink) optionsLink.hidden = false;
       return;
     }
+    if (on && stats && stats.invalidKey) {
+      el.classList.add("warn");
+      el.textContent = "キーが無効です。設定で Adaption API キーを確認してください。";
+      if (optionsLink) optionsLink.hidden = false;
+      return;
+    }
+    if (optionsLink) optionsLink.hidden = true;
+    el.classList.remove("warn");
     if (stats && stats.active) {
       el.textContent = "非表示 " + stats.hiddenCount + " / 判定済 " + stats.checkedCount + (stats.pendingCount > 0 ? "（判定中 " + stats.pendingCount + "）" : "") + (stats.errorCount > 0 ? " / エラー " + stats.errorCount : "");
     } else el.textContent = "";
@@ -573,7 +636,7 @@
     const el = $("dnrError");
     if (!el) return;
     if (data && data.dnrError) {
-      el.textContent = "DNRエラー: " + data.dnrError;
+      el.textContent = "サイトブロックのルール更新に失敗しました。拡張を再読み込みしてください。";
       el.hidden = false;
     } else {
       el.textContent = "";
@@ -586,9 +649,15 @@
     if (levelLocked()) { paintAll(); return; }
     if (idx === CUSTOM_INDEX) {
       if (currentMode !== "custom") {
-        if (!(await save({ mode: "custom" }))) { paintAll(); return; }
+        // Seed the custom set from the current level so switching does not
+        // drop to zero features. imageRemove wins over imageFrame.
+        const seeded = normalizeCustomSettings(S.levelFeatures ? S.levelFeatures(currentLevel) : {});
+        if (seeded.imageRemove) seeded.imageFrame = false;
+        if (!(await save({ mode: "custom", customSettings: seeded }))) { paintAll(); return; }
+        customSettings = seeded;
         currentMode = "custom";
       }
+      paintGlobalFeats();
       syncCustomPanel();
       paintAll();
     } else {
@@ -757,18 +826,28 @@
     document.querySelectorAll(".track.is-dragging").forEach((t) => t.classList.remove("is-dragging"));
   }
 
+  // Dragging the slider must never enter the custom step by accident: custom
+  // is only entered by its label button. When custom mode is already on, the
+  // slider stays on the custom step.
+  function clampLevelStep(i) {
+    if (i === CUSTOM_INDEX && currentMode !== "custom") return MAX_LEVEL;
+    return i;
+  }
   const levelSlider = $("levelSlider");
   if (levelSlider) {
     // Preview while dragging, persist on release / keyboard change.
     levelSlider.addEventListener("input", () => {
       if (levelLocked()) { paintAll(); return; }
-      const i = parseInt(levelSlider.value, 10);
+      let i = clampLevelStep(parseInt(levelSlider.value, 10));
+      if (String(i) !== levelSlider.value) levelSlider.value = String(i);
       paintSlider(i);
       paintLevelSub(i);
     });
     levelSlider.addEventListener("change", () => {
       if (levelLocked()) { paintAll(); return; }
-      commitLevel(parseInt(levelSlider.value, 10));
+      const i = clampLevelStep(parseInt(levelSlider.value, 10));
+      if (String(i) !== levelSlider.value) levelSlider.value = String(i);
+      commitLevel(i);
     });
   }
 
@@ -779,15 +858,23 @@
     });
   });
 
+  function clampOverrideStep(i) {
+    if (i === SITE_CUSTOM_INDEX && !siteCustomMode) return SITE_CUSTOM_INDEX - 1;
+    return i;
+  }
   const overrideSlider = $("siteOverrideSlider");
   if (overrideSlider) {
     overrideSlider.addEventListener("input", () => {
       if (overrideLocked()) { paintAll(); return; }
-      paintOverride(parseInt(overrideSlider.value, 10));
+      let i = clampOverrideStep(parseInt(overrideSlider.value, 10));
+      if (String(i) !== overrideSlider.value) overrideSlider.value = String(i);
+      paintOverride(i);
     });
     overrideSlider.addEventListener("change", () => {
       if (overrideLocked()) { paintAll(); return; }
-      commitOverride(parseInt(overrideSlider.value, 10));
+      const i = clampOverrideStep(parseInt(overrideSlider.value, 10));
+      if (String(i) !== overrideSlider.value) overrideSlider.value = String(i);
+      commitOverride(i);
     });
   }
 
@@ -851,6 +938,9 @@
       if (levelLocked()) { paintGlobalFeats(); return; }
       const cs = {};
       document.querySelectorAll("[data-feat]").forEach((el) => { cs[el.getAttribute("data-feat")] = el.checked; });
+      const justChanged = cb.getAttribute("data-feat");
+      if (justChanged === "imageFrame" && cs.imageRemove) cs.imageFrame = false;
+      if (justChanged === "imageRemove" && cs.imageFrame) cs.imageRemove = false;
       const normalized = normalizeCustomSettings(cs);
       if (!(await save({ customSettings: normalized }))) { paintGlobalFeats(); return; }
       customSettings = normalized;
@@ -866,6 +956,9 @@
       if (levelLocked() || !siteCustomMode) { paintSiteFeats(); return; }
       const cs = {};
       document.querySelectorAll("[data-site-feat]").forEach((el) => { cs[el.getAttribute("data-site-feat")] = el.checked; });
+      const justSiteChanged = cb.getAttribute("data-site-feat");
+      if (justSiteChanged === "imageFrame" && cs.imageRemove) cs.imageFrame = false;
+      if (justSiteChanged === "imageRemove" && cs.imageFrame) cs.imageRemove = false;
       const normalized = normalizeCustomSettings(cs);
       const data = await getStorage(["siteCustomSettings", "siteOverrideExpiry", "escapeOverrides"]);
       const nowTs = Date.now();
@@ -939,14 +1032,34 @@
     });
   }
 
-  const reloadTabBtn = $("reloadTabBtn");
+      const reloadTabBtn = $("reloadTabBtn");
   if (reloadTabBtn) {
     reloadTabBtn.addEventListener("click", () => {
+      if (!isHttpPage) return;
       chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
         const tab = tabs && tabs[0];
         if (tab && tab.id) chrome.tabs.reload(tab.id);
       });
     });
+  }
+
+  const enableAllBtn = $("enableAllBtn");
+  if (enableAllBtn) {
+    enableAllBtn.addEventListener("click", async () => {
+      if (!(await save({ enabled: true }))) return;
+      isEnabled = true;
+      syncPower();
+      syncDisabled();
+      renderOverrideHint(currentLevel);
+      paintAll();
+      await applyToActiveTab();
+      setTimeout(refreshDebug, 300);
+    });
+  }
+
+  const textFilterOptionsLink = $("textFilterOptionsLink");
+  if (textFilterOptionsLink) {
+    textFilterOptionsLink.addEventListener("click", () => { chrome.runtime.openOptionsPage(); });
   }
 
   const optionsBtn = $("optionsBtn");

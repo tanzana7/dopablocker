@@ -405,7 +405,7 @@
     /* labeled toolbar */
     .toolbar {
       display: grid;
-      grid-template-columns: repeat(2, 1fr);
+      grid-template-columns: 1fr;
       margin-top: 10px;
       border-top: 1px solid var(--line);
       border-bottom: 1px solid var(--line);
@@ -498,16 +498,18 @@
         <path d="M7.5 6.4a7.5 7.5 0 1 0 9 0" />
       </svg>
     </button>
-    <div class="power-label" id="powerLabel">このサイト: ON</div>
-    <div class="power-help">押すと、このサイトだけをオン／オフします（全サイトには影響しません）</div>
+    <div class="power-label" id="powerLabel">このサイト: 確認中…</div>
+    <div class="power-help">押すと、このホストだけをオン／オフします（全サイト・サブドメインには影響しません）</div>
+    <button type="button" class="link-btn" id="enableAllBtn" hidden>拡張全体を有効にする</button>
   </div>
 
   <div class="main-controls" id="mainControls">
     <section class="card">
       <div class="level-caption">全サイト共通のレベル（全体設定）</div>
       <div class="card-head">
-        <div class="level-name" id="levelName">オフ</div>
-        <div class="level-sub" id="levelSub">全サイトに適用（上書きなし）</div>
+        <div class="level-name" id="levelName">読み込み中…</div>
+        <div class="level-sub" id="levelSub"></div>
+        <div class="level-sub" id="levelEffects"></div>
       </div>
       <div class="hint" id="scopeHint"></div>
 
@@ -525,6 +527,7 @@
         <button type="button" data-level="3">MAX</button>
         <button type="button" data-level="4">カスタム</button>
       </div>
+      <div class="hint" id="levelLockReason" hidden></div>
 
       <div class="collapsible" id="customPanel" inert aria-hidden="true">
         <div class="collapsible-inner">
@@ -538,6 +541,7 @@
             <label class="switch"><span class="switch-label">Shorts遷移阻止</span><input type="checkbox" data-feat="shortsBlock" /><span class="switch-track" aria-hidden="true"></span></label>
             <label class="switch"><span class="switch-label">動画・Canvasブロック</span><input type="checkbox" data-feat="videoCanvasBlock" /><span class="switch-track" aria-hidden="true"></span></label>
             <label class="switch"><span class="switch-label">WebGL無効化</span><input type="checkbox" data-feat="webglDisable" /><span class="switch-track" aria-hidden="true"></span></label>
+            <div class="hint">画像削除がオンのときは、画像テキスト枠より画像削除が優先されます（同時には使いません）。</div>
           </div>
         </div>
       </div>
@@ -546,29 +550,24 @@
     <section class="card text-filter">
       <label class="switch"><span class="switch-label">文章フィルター</span><input type="checkbox" id="textFilterEnabled" /><span class="switch-track" aria-hidden="true"></span></label>
       <div class="hint" id="textFilterStatus"></div>
-      <div class="hint">本文は送信先 Adaption API に送信します。Level 0 またはこのサイトがオフのときは送信しません。</div>
+      <button type="button" class="link-btn" id="textFilterOptionsLink" hidden>設定を開く（APIキーを入力）</button>
+      <div class="hint">見出し・リンクの表示テキスト・キャプション・投稿本文をAdaption APIへ送信します。Level 0 またはこのサイトがオフのときは送信しません。</div>
     </section>
 
     <div class="status">
       <div class="status-line">
-        <span class="status-strong" id="statusLevel">有効レベル 0</span>
+        <span class="status-strong" id="statusLevel">読み込み中…</span>
         <span id="statusSource"></span>
       </div>
+      <div class="warn" id="reloadNeeded" hidden></div>
       <div class="hint" id="levelHint" hidden></div>
       <div class="warn" id="overrideResidual" hidden></div>
-      <button type="button" class="link-btn" id="clearOverrideResidualBtn" hidden>脱出設定を解除</button>
+      <button type="button" class="link-btn" id="clearOverrideResidualBtn" hidden>脱出設定を解除（サイトカスタム設定も消えます）</button>
       <div class="error" id="dnrError" hidden></div>
     </div>
   </div>
 
   <nav class="toolbar">
-    <button type="button" id="reloadTabBtn" aria-label="このタブをリロード" title="このタブをリロード">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M20.5 12a8.5 8.5 0 1 1-2.5-6" />
-        <path d="M20.5 3.5V8h-4.5" />
-      </svg>
-      <span>このタブをリロード</span>
-    </button>
     <button type="button" id="optionsBtn" aria-label="設定を開く" title="設定を開く">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <circle cx="12" cy="12" r="3.1" />
@@ -588,6 +587,7 @@
   <div class="more-panel collapsible" id="morePanel" inert aria-hidden="true">
     <div class="collapsible-inner">
       <div class="more-panel-body">
+        <button type="button" class="link-btn" id="reloadTabBtn" aria-label="このタブをリロード" title="このタブをリロード">このタブをリロード（http(s) ページのみ）</button>
         <div class="field" id="siteOverrideField">
           <div class="field-head">
             <label class="field-label" for="siteOverrideSlider">このサイトの上書き</label>
@@ -620,6 +620,7 @@
                 <label class="switch"><span class="switch-label">Shorts遷移阻止</span><input type="checkbox" data-site-feat="shortsBlock" /><span class="switch-track" aria-hidden="true"></span></label>
                 <label class="switch"><span class="switch-label">動画・Canvasブロック</span><input type="checkbox" data-site-feat="videoCanvasBlock" /><span class="switch-track" aria-hidden="true"></span></label>
                 <label class="switch"><span class="switch-label">WebGL無効化</span><input type="checkbox" data-site-feat="webglDisable" /><span class="switch-track" aria-hidden="true"></span></label>
+                <div class="hint">画像削除がオンのときは、画像テキスト枠より画像削除が優先されます（同時には使いません）。</div>
               </div>
             </div>
           </div>

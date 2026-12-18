@@ -20,6 +20,7 @@
 <body>
   <h1>設定</h1>
   <div id="currentState" class="hint" style="margin-bottom:12px;"></div>
+  <div id="unsavedBar" class="hint" style="display:none;position:sticky;top:0;background:#fff7d6;border:1px solid #e0c060;padding:6px 10px;margin-bottom:10px;">未保存の変更があります。各項目の保存ボタンを押してください。</div>
   <div id="dnrError" class="hint" style="display:none;color:#c00;margin-bottom:12px;"></div>
 
   <h2>全体設定</h2>
@@ -35,6 +36,7 @@
   </div>
   <div class="row">
     <label><input type="checkbox" id="enabled" /> 拡張を有効にする</label>
+    <span id="globalStatus" class="hint"></span>
   </div>
 
   <h2>サイト別</h2>
@@ -42,6 +44,8 @@
     <div class="hint">親ドメインの設定はサブドメインに継承されます。wwwの有無で食い違いません。</div>
     <div id="overrideList" class="list"></div>
     <button id="clearOverridesBtn" style="margin-top:6px;">すべてのサイト別設定を削除</button>
+    <div class="hint" style="margin-top:8px;">サイト電源 OFF のサイト（このホストのみ。解除は下のボタン）</div>
+    <div id="disabledSitesList" class="list"></div>
     <div class="hint" style="margin-top:8px;">サイト別カスタム設定（blocked脱出で作成されたものを含む）</div>
     <div id="siteCustomList" class="list"></div>
     <button id="clearSiteCustomBtn" style="margin-top:6px;">すべてのサイト別カスタム設定を削除</button>
@@ -51,6 +55,7 @@
   <div class="row">
     <label>ブロック対象ドメイン（1行1ドメイン、サブドメインも含む）</label>
     <textarea id="domains"></textarea>
+    <div class="hint">初期状態では空です。ブロックしたいサイトのドメインをここに登録してください。</div>
     <div class="hint">例: youtube.com, twitter.com。https:// や www. やパスは保存時に正規化されます。サブドメイン（music.youtube.com 等）もブロックされます。</div>
     <div class="hint">ブロックは、そのサイトの有効レベルが MAX（3）のときだけ発動します。</div>
     <button id="saveDomains" style="margin-top:6px;">保存</button>
@@ -81,7 +86,12 @@
     <label for="apiKey">Adaption API キー</label>
     <input id="apiKey" type="password" />
     <div class="hint">キーは端末内の chrome.storage.local に保存されます。モデルとプロンプトは設定済みで、キーだけで動作します。未設定時は外部通信しません。</div>
-    <div class="hint">有効にすると、表示中のページから見出し・リンクタイトル・キャプション・投稿本文を Adaption API に送信して判定します。Level 0 またはサイト別 0 のページでは送信しません。同意してから有効にしてください。</div>
+    <div class="hint">有効にすると、見出し・リンクの表示テキスト全般・キャプション・投稿本文を Adaption API に送信して判定します。Level 0 またはサイト別 0 のページでは送信しません。同意してから有効にしてください。</div>
+    <div class="hint">送信範囲: 見出し、リンクの表示テキスト全般、キャプション、投稿本文。画面外の候補も送信します。</div>
+    <div class="hint">送信上限: 1日 1000 リクエストまで（日本時間 午前 0 時、UTC 15:00 にリセット）。</div>
+    <div class="hint">コスト: 2 つのプロンプトを並行して送るため、1 回の判定でコストは 2 倍です。</div>
+    <div class="hint">判定結果のキャッシュ: 30 分間保持します。</div>
+    <div class="hint">API キーは Adaption（https://adaptionlabs.ai）のダッシュボードで発行します。</div>
     <button id="saveTextFilter" style="margin-top:8px;">保存</button>
     <button id="clearTextFilterCache" style="margin-top:8px;">キャッシュを消去</button>
     <span id="textFilterStatus"></span>
