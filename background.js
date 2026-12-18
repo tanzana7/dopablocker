@@ -52,7 +52,8 @@ importScripts("shared.js", "llm-text-filter.js");
     classifierMode: "rule",
     mode: "level",
     customSettings: {},
-    readingImages: true,
+    readingImages: false,
+    readingImagesDefaultOffV1: true,
     siteBlockerEnabled: true,
     disabledSites: {},
     powerDefaultOnV2: true,
@@ -152,6 +153,14 @@ importScripts("shared.js", "llm-text-filter.js");
     // never deliberately switched off showed OFF on first open. Clear those
     // stale OFF entries once; explicit OFF choices made after this flag is
     // set are respected as before.
+    // One-time migration (2026-12-18): reading images default OFF.
+    // Earlier builds stored readingImages:true by default, so MAX reading
+    // view showed images while Level 2 hid them -- the stronger level was
+    // weaker. Reset once; an explicit opt-in after this flag is respected.
+    if (data.readingImagesDefaultOffV1 !== true) {
+      patch.readingImages = false;
+      patch.readingImagesDefaultOffV1 = true;
+    }
     if (data.powerDefaultOnV2 !== true) {
       patch.disabledSites = {};
       patch.enabled = true;
@@ -468,26 +477,25 @@ importScripts("shared.js", "llm-text-filter.js");
     } catch (e) {}
   }
 
-  // --- Re-injection fallback for orphaned tabs ---
-  // Same fallback as popup.js (the two contexts cannot share code without
-  // touching shared.js); the page-world claim flag keeps popup and
-  // background from injecting the same tab twice.
-  // After an extension reload/update, content scripts in already-open tabs
-  // are orphaned: sendMessage fails with "Receiving end does not exist" and
-  // nothing applies until the tab is reloaded. Instead of telling the user
-  // to reload, re-inject the content-script set into the top frame and
-  // resend. Injection happens only on that no-receiver error: a reply (even
-  // ok:false) or a timeout means a live copy is there, and injecting again
-  // would duplicate its listeners/observers (content.js has no
-  // double-injection guard of its own).
-  // early.js is not re-injected: its job is setting the WebGL/level
-  // attributes before document_start, which cannot be recovered after the
-  // fact, and content.js maintains both attributes itself. inject.js
-  // (MAIN world) is re-injected once: a tab that predates the install has
-  // no WebGL hook, while an orphaned tab keeps its old hook (the page
-  // world is not orphaned), so a permanent page-world flag caps re-wrapping
-  // at one extra layer.
-  const CONTENT_FILES = ["shared.js", "readability.js", "classifier.js", "text-filter.js", "content.js"];
+  // --- Re-injection / takeover for orphaned or stale tabs ---
+  // A tab can be unapplied three ways: its content script was orphaned by
+  // an extension reload/update (sendMessage: no receiver), it still runs
+  // older code than this popup/background (files replaced on disk; the
+  // old instance still answers, so nothing ever replaced it), or its main
+  // thread is too busy to answer in time. The old fallback only handled
+  // the first, treated a timeout as final, and -- because content.js had
+  // no single-instance guard -- every retry stacked another full instance
+  // (observers, capture listeners, apply chains) until the page stopped
+  // responding to clicks and only closing the tab recovered.
+  // Now: content.js/text-filter.js/early.js each take over from the
+  // previous instance, replies carry a build id so stale code is
+  // detected and replaced, timeouts retry before recovering, the
+  // injection claim window stops retry loops, and if recovery still
+  // fails an emergency DOM cleanup strips everything of ours that could
+  // cover the page, so the tab stays clickable without being closed.
+  // Bump DB_BUILD together with content.js on every content-side fix.
+  const DB_BUILD = "2026-12-18-readingimg1";
+  const CONTENT_FILES = ["shared.js", "early.js", "readability.js", "classifier.js", "text-filter.js", "content.js"];
 
   function sendToTab(tabId, msg, timeoutMs) {
     return new Promise((resolve) => {
@@ -501,6 +509,13 @@ importScripts("shared.js", "llm-text-filter.js");
         });
       } catch (e) { finish({ status: "no-receiver" }); }
     });
+  }
+
+  function replyBuild(res) {
+    if (!res || typeof res !== "object") return null;
+    if (typeof res.build === "string") return res.build;
+    if (res.info && typeof res.info.build === "string") return res.info.build;
+    return null;
   }
 
   // Synchronous check-and-set inside the page. Popup and background both run
@@ -537,26 +552,87 @@ importScripts("shared.js", "llm-text-filter.js");
     } catch (e) {}
   }
 
+  // Last-resort, content-script-independent cleanup: tear down any
+  // registered instance, then strip every node/class of ours that could
+  // cover the page or intercept clicks. Fail-open on purpose -- a page
+  // that is merely unfiltered beats a page that cannot be clicked.
+  async function emergencyCleanup(tabId) {
+    if (!chrome.scripting || !chrome.scripting.executeScript) return false;
+    try {
+      await chrome.scripting.executeScript({
+        target: { tabId: tabId, frameIds: [0] },
+        func: () => {
+          try { const p = self.__dbContentInstance; if (p && p.teardown) p.teardown(); } catch (e) {}
+          try { const t = self.__dbTextFilterInstance; if (t && t.teardown) t.teardown(); } catch (e) {}
+          try { const a = self.__dbEarlyInstance; if (a && a.teardown) a.teardown(); } catch (e) {}
+          const q = (sel) => { try { return Array.from(document.querySelectorAll(sel)); } catch (e) { return []; } };
+          q(".db-mono-overlay, .db-placeholder, #db-style, #db-text-filter-style, #db-reading-style").forEach((n) => { try { n.remove(); } catch (e) {} });
+          q('[data-db-text-hidden="1"]').forEach((n) => { try { n.removeAttribute("data-db-text-hidden"); } catch (e) {} });
+          q("img, video, canvas, svg").forEach((n) => {
+            try { if (n.style && n.style.display === "none") n.style.display = ""; } catch (e) {}
+          });
+          try {
+            const html = document.documentElement;
+            if (html && html.classList) html.classList.remove("db-mono", "db-mono-root", "db-max", "db-no-anim");
+            if (html) { html.setAttribute("data-dopamine-level", "0"); html.setAttribute("data-dopamine-webgl", "0"); }
+            // A reading container only goes if the real page is still
+            // there underneath; otherwise it is the only content left.
+            const reading = document.getElementById("db-reading");
+            if (reading && document.body &&
+                Array.from(document.body.children).some((n) => n !== reading && !(n.getAttribute && n.getAttribute("data-db-internal") === "1"))) {
+              reading.remove();
+              if (html && html.classList) html.classList.remove("db-reading-mode");
+            }
+          } catch (e) {}
+        },
+      });
+      return true;
+    } catch (e) { return false; }
+  }
+
+  // What is already in the tab's isolated world: the registered content
+  // build (null for pre-takeover code / no instance) and which heavy
+  // globals can be skipped on re-injection.
+  async function probeTab(tabId) {
+    if (!chrome.scripting || !chrome.scripting.executeScript) return null;
+    try {
+      const r = await chrome.scripting.executeScript({
+        target: { tabId: tabId, frameIds: [0] },
+        func: () => ({
+          build: (self.__dbContentInstance && self.__dbContentInstance.build) || null,
+          readability: typeof Readability !== "undefined",
+          classifier: !!self.DopamineClassifier,
+        }),
+      });
+      return (r && r[0] && r[0].result) || null;
+    } catch (e) { return null; }
+  }
+
   // Returns "injected", "denied" (another context is injecting this tab), or
-  // "failed". Concurrent calls for the same tab share one injection.
+  // "failed". Concurrent calls for the same tab share one injection. The
+  // 15s claim window is the anti-death-spiral: a tab that keeps failing
+  // is retried at most once per window, not on every popup poll.
   const reinjectInFlight = new Map();
-  function reinjectContent(tab) {
+  function reinjectContent(tab, probe) {
     const existing = reinjectInFlight.get(tab.id);
     if (existing) return existing;
     const p = (async () => {
-      const claimed = await claimInjection(tab.id, "ISOLATED", "__dbReinjectAt", 5000);
+      const claimed = await claimInjection(tab.id, "ISOLATED", "__dbReinjectAt", 15000);
       if (claimed === false) return "denied";
       if (claimed === null) return "failed";
-      // One file at a time: classifier.js has top-level const declarations,
-      // so re-injecting it into a world where the orphaned copy already
-      // declared them throws. That copy's globals are still usable, so a
-      // per-file failure must not stop content.js from loading.
+      // Skip globals that are already there: re-parsing readability.js
+      // (90KB) on every recovery is main-thread time the page feels, and
+      // classifier.js has top-level const declarations that throw on a
+      // second load. The rest take over from their previous instance.
+      const files = CONTENT_FILES.filter((f) =>
+        !(f === "readability.js" && probe && probe.readability) &&
+        !(f === "classifier.js" && probe && probe.classifier));
       let contentOk = false;
-      for (const file of CONTENT_FILES) {
+      for (const file of files) {
         try {
           await chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [0] }, files: [file] });
           if (file === "content.js") contentOk = true;
-        } catch (e) { /* keep going: see above */ }
+        } catch (e) { /* keep going: one file must not stop content.js */ }
       }
       const hookClaimed = await claimInjection(tab.id, "MAIN", "__dbWebglHookAt", 0);
       if (hookClaimed) {
@@ -573,29 +649,52 @@ importScripts("shared.js", "llm-text-filter.js");
     return p;
   }
 
-  // Send to the tab's top frame, re-injecting the content scripts first if
-  // the tab has no live receiver. Non-http(s) tabs are never injected into.
-  // Resolves to the reply, or null when there is no usable receiver.
+  // Send to the tab's top frame, recovering the tab first when it has no
+  // live receiver, runs stale code, or does not answer. Non-http(s) tabs
+  // are never injected into. Resolves to the reply, or null when there is
+  // no usable receiver (the page has still been left clickable).
   async function sendToTabWithReinject(tab, msg) {
     if (!tab || typeof tab.id !== "number") return null;
-    const first = await sendToTab(tab.id, msg, 800);
-    if (first.status === "reply") return first.res;
-    if (first.status !== "no-receiver") return null;
+    let first = await sendToTab(tab.id, msg, 1200);
+    if (first.status === "reply" && replyBuild(first.res) === DB_BUILD) return first.res;
+    if (first.status === "timeout") {
+      // Busy main thread is not a dead tab: give it one longer chance
+      // before taking over.
+      first = await sendToTab(tab.id, msg, 2500);
+      if (first.status === "reply" && replyBuild(first.res) === DB_BUILD) return first.res;
+    }
     if (!/^https?:\/\//i.test(tab.url || "")) return null;
-    const outcome = await reinjectContent(tab);
+    const probe = await probeTab(tab.id);
+    // Pre-takeover code has no registered instance to tear itself down,
+    // so strip its DOM blockers directly before the new instance lands.
+    if (!probe || !probe.build) await emergencyCleanup(tab.id);
+    const outcome = await reinjectContent(tab, probe);
     if (outcome === "denied") {
-      // Another context (background) is mid-injection: wait for its copy
-      // to start answering instead of reporting failure.
-      for (let i = 0; i < 4; i++) {
+      // Another context (background/popup) is mid-injection: wait for its
+      // copy to start answering instead of reporting failure.
+      for (let i = 0; i < 6; i++) {
         await new Promise((r) => setTimeout(r, 500));
-        const retry = await sendToTab(tab.id, msg, 800);
-        if (retry.status === "reply") return retry.res;
-        if (retry.status !== "no-receiver") return null;
+        const retry = await sendToTab(tab.id, msg, 1000);
+        if (retry.status === "reply" && replyBuild(retry.res) === DB_BUILD) return retry.res;
       }
+      await emergencyCleanup(tab.id);
       return null;
     }
-    const second = await sendToTab(tab.id, msg, 1500);
-    return second.status === "reply" ? second.res : null;
+    if (outcome !== "injected") {
+      await emergencyCleanup(tab.id);
+      return null;
+    }
+    const second = await sendToTab(tab.id, msg, 3000);
+    if (second.status === "reply" && replyBuild(second.res) === DB_BUILD) {
+      // Verified live: free the claim so a later orphaning recovers at
+      // once. The build check above prevents reinjection loops.
+      releaseInjection(tab.id, "ISOLATED", "__dbReinjectAt");
+      return second.res;
+    }
+    // Injected but still not answering: strip our blockers so the page
+    // is clickable even though applying failed.
+    await emergencyCleanup(tab.id);
+    return null;
   }
 
   // Expiry changes no storage key that content scripts watch, so tell open

@@ -370,6 +370,35 @@
     #logList > div { display: block; word-break: break-all; }
     #logList > div + div { border-top: 0; }
 
+    /* advanced sections: folded by default so the page opens on the
+       settings a first-time user actually needs */
+    .page-intro { margin: 0 2px 4px; font-size: 12.5px; color: var(--muted); }
+    details.advanced > summary {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      margin: -4px -6px 0; padding: 4px 6px; border-radius: 8px;
+      font-size: 15px; font-weight: 700; color: var(--strong);
+      cursor: pointer; list-style: none; -webkit-user-select: none; user-select: none;
+    }
+    details.advanced > summary::-webkit-details-marker { display: none; }
+    details.advanced > summary:hover { background: var(--hover); }
+    details.advanced > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    details.advanced > summary .summary-note {
+      font-size: 11.5px; font-weight: 400; color: var(--muted); text-align: right;
+    }
+    details.advanced > summary::after {
+      content: ""; flex: none; width: 8px; height: 8px;
+      border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted);
+      transform: rotate(45deg); transition: transform 0.16s ease;
+    }
+    details.advanced[open] > summary { margin-bottom: 12px; }
+    details.advanced[open] > summary::after { transform: rotate(225deg); }
+    details.more-hints { margin-top: 8px; }
+    details.more-hints > summary {
+      font-size: 11.5px; color: var(--muted); cursor: pointer;
+      -webkit-user-select: none; user-select: none;
+    }
+    details.more-hints > summary:hover { color: var(--text); }
+
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { transition: none !important; }
       button:active { transform: none; }
@@ -381,80 +410,101 @@
     <header class="page-head">
       <h1>設定</h1>
       <div id="currentState" class="current-state"></div>
+      <p class="page-intro">普段は下の3つだけで足ります。サイト別の整理・カスタム・モデル判定・ログは、各カードを開いたときだけ表示します。</p>
     </header>
     <div id="unsavedBar" class="unsaved-bar" style="display:none;">未保存の変更があります。各項目の保存ボタンを押してください。</div>
     <div id="dnrError" class="dnr-error" style="display:none;"></div>
 
     <section class="card">
-      <h2>全体設定</h2>
+      <h2>基本</h2>
       <div class="row">
-        <label class="field-label" for="globalLevel">グローバルレベル</label>
+        <label class="field-label" for="globalLevel">すべてのサイトに使う強さ</label>
         <select disabled id="globalLevel">
-          <option value="0">0 オフ</option>
-          <option value="1">1 軽い</option>
-          <option value="2">2 中</option>
-          <option value="3">MAX</option>
+          <option value="0">0 なし</option>
+          <option value="1">1 弱め</option>
+          <option value="2">2 強め（画像は文字の枠）</option>
+          <option value="3">MAX（画像を消す・記事は読みやすい表示）</option>
         </select>
-        <div class="hint">すべてのサイトに適用される基本レベルです。カスタムモード中は選べません（下のスイッチをオフにすると戻ります）。</div>
+        <div class="hint">ポップアップのスライダーと同じ設定です。カスタムモード中は選べません（詳細設定のカスタムをオフにすると戻ります）。</div>
       </div>
       <div class="row">
-        <label class="switch"><span class="switch-label">拡張を有効にする</span><input disabled type="checkbox" id="enabled" /><span class="switch-track" aria-hidden="true"></span></label>
+        <label class="switch"><span class="switch-label">抑制を有効にする</span><input disabled type="checkbox" id="enabled" /><span class="switch-track" aria-hidden="true"></span></label>
         <span id="globalStatus" class="status"></span>
       </div>
-      <div class="row">
-        <label class="switch"><span class="switch-label">サイトブロッカーを有効にする</span><input disabled type="checkbox" id="siteBlockerEnabled" /><span class="switch-track" aria-hidden="true"></span></label>
-        <div class="hint">ブロック対象ドメインの自動リダイレクトを有効にします。</div>
-      </div>
     </section>
 
     <section class="card">
-      <h2>サイト別</h2>
+      <h2>開けなくするサイト</h2>
       <div class="row">
-        <div class="hint">親ドメインの設定はサブドメインに継承されます。wwwの有無で食い違いません。</div>
-        <div id="overrideList" class="list"></div>
-        <div class="actions">
-          <button disabled id="clearOverridesBtn">すべてのサイト別レベル上書きを削除</button>
-        </div>
-        <div class="list-label">サイト電源 OFF のサイト（このホストのみ。解除は下のボタン）</div>
-        <div id="disabledSitesList" class="list"></div>
-        <div class="list-label">サイト別カスタム設定（blocked脱出で作成されたものを含む）</div>
-        <div id="siteCustomList" class="list"></div>
-        <div class="actions">
-          <button disabled id="clearSiteCustomBtn">すべてのサイト別カスタム設定を削除</button>
-        </div>
+        <label class="switch"><span class="switch-label">指定したサイトを開けなくする</span><input disabled type="checkbox" id="siteBlockerEnabled" /><span class="switch-track" aria-hidden="true"></span></label>
+        <div class="hint">下に登録したサイトは、そのサイトの強さがMAXのときだけブロック画面へ移ります。初期状態では何も登録されていません。</div>
       </div>
-    </section>
-
-    <section class="card">
-      <h2>ブロック対象</h2>
       <div class="row">
-        <label class="field-label" for="domains">ブロック対象ドメイン（1行1ドメイン、サブドメインも含む）</label>
+        <label class="field-label" for="domains">ドメイン（1行に1つ。サブドメインも含みます）</label>
         <textarea disabled id="domains"></textarea>
-        <div class="hint">初期状態では空です。ブロックしたいサイトのドメインをここに登録してください。</div>
-        <div class="hint">例: youtube.com, twitter.com。https:// や www. やパスは保存時に正規化されます。サブドメイン（music.youtube.com 等）もブロックされます。</div>
-        <div class="hint">ブロックは、そのサイトの有効レベルが MAX（3）のときだけ発動します。</div>
+        <div class="hint">例: youtube.com（music.youtube.com も対象）。https:// や www. は保存時に取り除かれます。</div>
         <div class="actions">
           <button disabled id="saveDomains" class="btn-primary">保存</button>
           <span id="domainStatus" class="status"></span>
         </div>
       </div>
     </section>
-
     <section class="card">
-      <h2>カスタムモード</h2>
+      <h2>文章フィルター</h2>
       <div class="row">
-        <label class="switch"><span class="switch-label">カスタムモードを使う（オンの間、上のレベルは選べません）</span><input disabled type="checkbox" id="customModeToggle" /><span class="switch-track" aria-hidden="true"></span></label>
+        <label class="switch"><span class="switch-label">刺激的な見出し・投稿を隠す</span><input disabled type="checkbox" id="textFilterEnabled" /><span class="switch-track" aria-hidden="true"></span></label>
+        <label class="field-label" for="apiKey">Adaption API キー</label>
+        <input disabled id="apiKey" type="password" />
+        <div class="hint">キーだけで動作します（モデルとプロンプトは設定済み）。キーはこの端末内にだけ保存され、未設定の間は外部へ送信しません。キーは Adaption（https://adaptionlabs.ai）のダッシュボードで発行します。</div>
+        <div class="hint">オンにすると、見出し・リンクの表示テキスト・キャプション・投稿本文（画面外の候補も含む）を Adaption API へ送って判定します。強さ0のページでは送信しません。同意してからオンにしてください。</div>
+        <details class="more-hints">
+          <summary>送信の上限・コストなど</summary>
+          <div class="hint">上限は1日1000リクエストまで（日本時間 午前9時にリセット）。モデル判定も同じ枠を共有します。</div>
+          <div class="hint">2つのプロンプトを並行して送るため、1回の判定でコストは2倍です。リトライや分割で十数リクエストになることもあります。</div>
+          <div class="hint">判定結果は30分間キャッシュします。誤って隠れたものは、キャッシュ消去で戻せます。</div>
+        </details>
+        <div class="actions">
+          <button disabled id="saveTextFilter" class="btn-primary">保存</button>
+          <button disabled id="clearTextFilterCache">キャッシュを消去</button>
+          <span id="textFilterStatus" class="status"></span>
+        </div>
+      </div>
+    </section>
+    <section class="card">
+      <details class="advanced">
+        <summary>サイト別の設定の整理<span class="summary-note">上書き・OFF・カスタムの一覧</span></summary>
+      <div class="row">
+        <div class="hint">ポップアップの「このサイトだけの強さ」で付けた設定の一覧です。親ドメインの設定はサブドメインにも効きます。</div>
+        <div id="overrideList" class="list"></div>
+        <div class="actions">
+          <button disabled id="clearOverridesBtn">サイト別の強さをすべて削除</button>
+        </div>
+        <div class="list-label">抑制を止めているサイト（このホストのみ）</div>
+        <div id="disabledSitesList" class="list"></div>
+        <div class="list-label">サイト別カスタム（一時解除で作られたものを含む）</div>
+        <div id="siteCustomList" class="list"></div>
+        <div class="actions">
+          <button disabled id="clearSiteCustomBtn">サイト別カスタムをすべて削除</button>
+        </div>
+      </div>
+      </details>
+    </section>
+    <section class="card">
+      <details class="advanced">
+        <summary>カスタムモード<span class="summary-note">機能ごとにオン／オフ</span></summary>
+      <div class="row">
+        <label class="switch"><span class="switch-label">カスタムモードを使う（オンの間、強さのスライダーは使えません）</span><input disabled type="checkbox" id="customModeToggle" /><span class="switch-track" aria-hidden="true"></span></label>
         <div class="hint">レベルとは別に、機能単位でON/OFFを選べます。カスタム設定は保存され、レベルモードと切り替えても保持されます。</div>
         <div class="feat-grid">
           <label class="switch toggle"><span class="switch-label">モノクロ</span><input disabled type="checkbox" data-feat="mono" /><span class="switch-track" aria-hidden="true"></span></label>
-          <label class="switch toggle"><span class="switch-label">ファビコン排除</span><input disabled type="checkbox" data-feat="favicon" /><span class="switch-track" aria-hidden="true"></span></label>
-          <label class="switch toggle"><span class="switch-label">アニメーション停止</span><input disabled type="checkbox" data-feat="animStop" /><span class="switch-track" aria-hidden="true"></span></label>
-          <label class="switch toggle"><span class="switch-label">画像テキスト枠</span><input disabled type="checkbox" data-feat="imageFrame" /><span class="switch-track" aria-hidden="true"></span></label>
-          <label class="switch toggle"><span class="switch-label">画像削除</span><input disabled type="checkbox" data-feat="imageRemove" /><span class="switch-track" aria-hidden="true"></span></label>
-          <label class="switch toggle"><span class="switch-label">自動再生停止＋ミュート</span><input disabled type="checkbox" data-feat="mediaMute" /><span class="switch-track" aria-hidden="true"></span></label>
-          <label class="switch toggle"><span class="switch-label">Shorts遷移阻止</span><input disabled type="checkbox" data-feat="shortsBlock" /><span class="switch-track" aria-hidden="true"></span></label>
-          <label class="switch toggle"><span class="switch-label">動画・Canvasブロック</span><input disabled type="checkbox" data-feat="videoCanvasBlock" /><span class="switch-track" aria-hidden="true"></span></label>
-          <label class="switch toggle"><span class="switch-label">WebGL無効化</span><input disabled type="checkbox" data-feat="webglDisable" /><span class="switch-track" aria-hidden="true"></span></label>
+          <label class="switch toggle"><span class="switch-label">サイトアイコンを消す</span><input disabled type="checkbox" data-feat="favicon" /><span class="switch-track" aria-hidden="true"></span></label>
+          <label class="switch toggle"><span class="switch-label">アニメーションを止める</span><input disabled type="checkbox" data-feat="animStop" /><span class="switch-track" aria-hidden="true"></span></label>
+          <label class="switch toggle"><span class="switch-label">画像を文字だけの枠にする</span><input disabled type="checkbox" data-feat="imageFrame" /><span class="switch-track" aria-hidden="true"></span></label>
+          <label class="switch toggle"><span class="switch-label">画像を消す</span><input disabled type="checkbox" data-feat="imageRemove" /><span class="switch-track" aria-hidden="true"></span></label>
+          <label class="switch toggle"><span class="switch-label">動画の自動再生と音を止める</span><input disabled type="checkbox" data-feat="mediaMute" /><span class="switch-track" aria-hidden="true"></span></label>
+          <label class="switch toggle"><span class="switch-label">Shortsを開けなくする</span><input disabled type="checkbox" data-feat="shortsBlock" /><span class="switch-track" aria-hidden="true"></span></label>
+          <label class="switch toggle"><span class="switch-label">動画とCanvasを止める</span><input disabled type="checkbox" data-feat="videoCanvasBlock" /><span class="switch-track" aria-hidden="true"></span></label>
+          <label class="switch toggle"><span class="switch-label">WebGLを止める</span><input disabled type="checkbox" data-feat="webglDisable" /><span class="switch-track" aria-hidden="true"></span></label>
         </div>
         <div class="hint">保存ボタンを押すまでチェックは反映されません。</div>
         <div class="actions">
@@ -463,39 +513,18 @@
           <span id="customStatus" class="status"></span>
         </div>
       </div>
+      </details>
     </section>
-
     <section class="card">
-      <h2>文章フィルター（LLM）</h2>
-      <div class="row">
-        <label class="switch"><span class="switch-label">刺激的な文章を非表示</span><input disabled type="checkbox" id="textFilterEnabled" /><span class="switch-track" aria-hidden="true"></span></label>
-        <label class="field-label" for="apiKey">Adaption API キー</label>
-        <input disabled id="apiKey" type="password" />
-        <div class="hint">キーは端末内の chrome.storage.local に保存されます。モデルとプロンプトは設定済みで、キーだけで動作します。未設定時は外部通信しません。</div>
-        <div class="hint">有効にすると、見出し・リンクの表示テキスト全般・キャプション・投稿本文を Adaption API に送信して判定します。Level 0 またはサイト別 0 のページでは送信しません。同意してから有効にしてください。</div>
-        <div class="hint">送信範囲: 見出し、リンクの表示テキスト全般、キャプション、投稿本文。画面外の候補も送信します。</div>
-        <div class="hint">送信上限: 1日 1000 リクエストまで（日本時間 午前 9 時、UTC 0:00 にリセット）。</div>
-        <div class="hint">コスト: 2 つのプロンプトを並行して送るため、1 回の判定でコストは 2 倍です。（リトライや分割で十数リクエストになり得ます。モデル判定も同じ 1 日 1000 リクエスト枠を共有します。）</div>
-        <div class="hint">判定結果のキャッシュ: 30 分間保持します。</div>
-        <div class="hint">API キーは Adaption（https://adaptionlabs.ai）のダッシュボードで発行します。</div>
-        <div class="actions">
-          <button disabled id="saveTextFilter" class="btn-primary">保存</button>
-          <button disabled id="clearTextFilterCache">キャッシュを消去</button>
-          <span id="textFilterStatus" class="status"></span>
-        </div>
-      </div>
-    </section>
-
-    <section class="card">
-      <h2>モデル判定</h2>
+      <details class="advanced">
+        <summary>モデル判定<span class="summary-note">Adaption APIで強さを自動調整</span></summary>
       <div class="row">
         <label class="field-label">判定モード</label>
         <div class="radio-group">
           <label class="radio-option"><input disabled type="radio" name="mode" value="rule" checked /><span>ルール</span></label>
           <label class="radio-option"><input disabled type="radio" name="mode" value="model" /><span>モデル（Adaption API）</span></label>
         </div>
-        <div class="hint" id="modelNote">モデル判定は Adaption API を使います。失敗時はルール判定にフォールバックします。</div>
-        <div class="hint">モデル判定モードでは、現在のページのホスト名・タイトル・画像/動画/Canvasの要素数を Adaption API に送信します。API キー未設定時は送信しません。</div>
+        <div class="hint" id="modelNote">ページごとに強さの上限を自動で決めます。判定に失敗したときはルール判定に戻ります。モデル判定ではホスト名・タイトル・画像／動画／Canvasの要素数を Adaption API へ送ります（キー未設定時は送信しません）。上の文章フィルターと同じキーを使い、1日1000リクエストの枠も共有します。</div>
       </div>
       <div class="row">
         <label class="field-label" for="model">モデル ID</label>
@@ -507,18 +536,17 @@
         <input disabled id="stackId" type="text" />
         <div class="hint">スタック ID がある場合はモデル ID より優先されます。</div>
       </div>
-      <div class="hint">上の Adaption API キーを使用します。</div>
-      <div class="hint">モデル判定も同じ 1 日 1000 リクエスト枠を共有します。</div>
       <div class="row">
         <div class="actions">
           <button disabled id="saveModel" class="btn-primary">保存</button>
           <span id="modelStatus" class="status"></span>
         </div>
       </div>
+      </details>
     </section>
-
     <section class="card">
-      <h2>ログ</h2>
+      <details class="advanced">
+        <summary>ログ<span class="summary-note">不具合の確認用</span></summary>
       <div class="row">
         <div class="hint">端末内のみ保存（最大500件）。直近100件を新しい順に表示します。APIキーやページ本文は記録しません。</div>
         <div id="logList" class="list"></div>
@@ -529,6 +557,7 @@
         </div>
         <span id="logStatus" class="status"></span>
       </div>
+      </details>
     </section>
   </div>
 

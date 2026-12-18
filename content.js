@@ -5,6 +5,26 @@
 
   function isTopFrame(){ try { return window.top === window.self; } catch(e){ return false; } }
 
+  // Build handshake: popup/background compare this against their own copy
+  // and re-inject (take over) when a tab still runs older code, instead of
+  // leaving the stale instance in charge. Bump on every content-side fix.
+  const DB_BUILD = "2026-12-18-readingimg1";
+  // Single-instance takeover: re-injecting content.js into a tab that
+  // already has a copy (orphaned or merely stale) used to stack a second
+  // full instance -- duplicate MutationObservers, capture listeners and
+  // apply chains fighting over the same DOM, saturating the main thread
+  // until clicks died and only closing the tab recovered. The previous
+  // instance registered its teardown on the isolated-world global; call
+  // it before this instance does anything, then register our own.
+  // teardownOrphan is a hoisted function declaration and is only invoked
+  // later, after this instance's state exists.
+  let instanceDead = false;
+  try {
+    const prev = self.__dbContentInstance;
+    if (prev && typeof prev.teardown === "function") { try { prev.teardown(); } catch (e) {} }
+    self.__dbContentInstance = { build: DB_BUILD, teardown: function () { teardownOrphan(); } };
+  } catch (e) {}
+
   const S = self.DBShared || {};
   const clampLevel = (v, fb) => (S.clampLevel ? S.clampLevel(v, fb) : (typeof v === "number" ? v : fb));
   const normalizeHost = (h) => (S.normalizeHost ? S.normalizeHost(h) : String(h || "").toLowerCase());
@@ -83,8 +103,8 @@
   let resolvedPathFeatures = null;
   let currentBaseUserLevel = 0;
   let readingMode = false;
-  let readingImages = true;
-  let readingImagesApplied = true;
+  let readingImages = false;
+  let readingImagesApplied = false;
   let readingUrl = "";
   let readingAttemptKey = "";
   // User closed the reading view for this URL; do not reopen it automatically.
@@ -189,16 +209,21 @@
   let storageLastError = null;
   function storageGet(keys) {
     return new Promise((resolve) => {
+      let done = false;
+      const finish = (v) => { if (!done) { done = true; resolve(v); } };
+      // Never let a lost callback stall the apply chain (and with it the
+      // popup's apply response) forever.
+      setTimeout(() => finish({}), 2000);
       try {
         chrome.storage.local.get(keys, (res) => {
-          if (chrome.runtime.lastError) { storageLastError = chrome.runtime.lastError.message || String(chrome.runtime.lastError); logEvent("error", hostname(), { where: "storage.get", message: storageLastError }); resolve({}); return; }
+          if (chrome.runtime.lastError) { storageLastError = chrome.runtime.lastError.message || String(chrome.runtime.lastError); logEvent("error", hostname(), { where: "storage.get", message: storageLastError }); finish({}); return; }
           storageLastError = null;
-          resolve(res || {});
+          finish(res || {});
         });
       } catch (e) {
         storageLastError = String(e && e.message ? e.message : e);
         logEvent("error", hostname(), { where: "storage.get", message: storageLastError });
-        resolve({});
+        finish({});
       }
     });
   }
@@ -301,8 +326,17 @@
       html.db-max iframe, html.db-max object, html.db-max embed {
         display: none !important;
       }
-      /* Reading view built inside MAX keeps its images visible. */
-      html.db-max #db-reading img, html.db-max #db-reading svg {
+      /* MAX reading view must not be weaker than Level 2: images are
+         replaced by alt-text placeholders when the view is built, and any
+         media that slips through stays hidden. Only an explicit opt-in
+         (popup detail toggle, default OFF) shows reading images. */
+      html.db-max #db-reading img, html.db-max #db-reading svg,
+      html.db-max #db-reading video, html.db-max #db-reading iframe,
+      html.db-max #db-reading canvas, html.db-max #db-reading picture {
+        display: none !important;
+      }
+      html.db-max.db-reading-images-on #db-reading img,
+      html.db-max.db-reading-images-on #db-reading svg {
         display: inline-block !important;
       }
     `;
@@ -436,6 +470,7 @@
   let hrefPollTimer = null;
   let orphanPollTimer = null;
   function guardAlive() {
+    if (instanceDead) return false;
     if (extensionAlive()) return true;
     teardownOrphan();
     return false;
@@ -443,6 +478,11 @@
   function teardownOrphan() {
     if (orphanTeardownDone) return;
     orphanTeardownDone = true;
+    // A taken-over (still-live) instance must go fully inert: its
+    // onMessage/storage/capture listeners stay registered, so every
+    // entry point checks instanceDead via guardAlive and no-ops,
+    // leaving the new instance as the only responder.
+    instanceDead = true;
     // Freeze every feature off first, so any callback already queued behind
     // this one no-ops instead of re-applying effects during teardown.
     try {
@@ -472,11 +512,12 @@
       document.querySelectorAll("#db-reading").forEach((n) => { try { n.remove(); } catch (e) {} });
       readingContainer = null;
       if (readingSavedNodes && document.body) {
-        const hasReal = Array.from(document.body.children).some((n) => !isInternal(n));
-        if (!hasReal) {
-          const nodes = readingSavedNodes;
-          for (const n of nodes) { try { document.body.appendChild(n); } catch (e) {} }
-        }
+        // Always put the detached originals back, even if the site added
+        // nodes to body meanwhile: discarding them deletes the app root
+        // for good, which is exactly "clicks do nothing, close the tab".
+        const nodes = readingSavedNodes;
+        const ref = document.body.firstChild || null;
+        for (const n of nodes) { try { if (!n.isConnected) document.body.insertBefore(n, ref); } catch (e) {} }
       }
       readingSavedNodes = null;
       readingMode = false;
@@ -509,7 +550,7 @@
     try { const st = document.getElementById("db-style"); if (st) st.remove(); } catch (e) {}
     try {
       const html = document.documentElement;
-      if (html && html.classList) html.classList.remove("db-mono", "db-mono-root", "db-max", "db-no-anim", "db-reading-mode");
+      if (html && html.classList) html.classList.remove("db-mono", "db-mono-root", "db-max", "db-no-anim", "db-reading-mode", "db-reading-images-on");
       if (html) { html.setAttribute("data-dopamine-level", "0"); html.setAttribute("data-dopamine-webgl", "0"); }
     } catch (e) {}
     // Restore every element we hid (modifiedElements is the superset of the
@@ -1813,7 +1854,7 @@
   let observer = null;
   // Best-effort shadow DOM coverage: observe open shadow roots when attached.
   function observeShadowRoot(root) {
-    if (!extensionAlive()) return;
+    if (instanceDead || !extensionAlive()) return;
     if (!root || root.__dbObserved) return;
     root.__dbObserved = true;
     try {
@@ -1936,20 +1977,22 @@
   function cacheKey() {
     try { return location.href + "\u0000" + hostname() + "\u0000" + (document.title || ""); } catch (e) { return hostname(); }
   }
-  async function sessionGet(keys) {
+  function sessionCall(run, fallback) {
     return new Promise((resolve) => {
-      try { chrome.storage.session.get(keys, (r) => resolve(r || {})); } catch (e) { resolve({}); }
+      let done = false;
+      const finish = (v) => { if (!done) { done = true; resolve(v); } };
+      setTimeout(() => finish(fallback), 1500);
+      try { run(finish); } catch (e) { finish(fallback); }
     });
+  }
+  async function sessionGet(keys) {
+    return sessionCall((finish) => chrome.storage.session.get(keys, (r) => finish(r || {})), {});
   }
   async function sessionSet(obj) {
-    return new Promise((resolve) => {
-      try { chrome.storage.session.set(obj, () => resolve()); } catch (e) { resolve(); }
-    });
+    return sessionCall((finish) => chrome.storage.session.set(obj, () => finish()), undefined);
   }
   async function sessionRemove(keys) {
-    return new Promise((resolve) => {
-      try { chrome.storage.session.remove(keys, () => resolve()); } catch (e) { resolve(); }
-    });
+    return sessionCall((finish) => chrome.storage.session.remove(keys, () => finish()), undefined);
   }
   async function readModelCapsObject() {
     try {
@@ -2085,6 +2128,7 @@
       }
     } catch (e) {}
     return {
+      build: DB_BUILD,
       hostname: hostname(),
       userLevel: userLevel,
       classifierLevel: classifierResult.level,
@@ -2493,12 +2537,12 @@
     try {
       if (!readingMode) {
         document.querySelectorAll("#db-reading").forEach((n) => { try { n.remove(); } catch (e) {} });
-        if (document.documentElement && document.documentElement.classList) document.documentElement.classList.remove("db-reading-mode");
-        if (readingSavedNodes && document.body &&
-            !Array.from(document.body.children).some((n) => !isInternal(n))) {
+        if (document.documentElement && document.documentElement.classList) document.documentElement.classList.remove("db-reading-mode", "db-reading-images-on");
+        if (readingSavedNodes && document.body) {
           const nodes = readingSavedNodes;
           readingSavedNodes = null;
-          for (const n of nodes) { try { document.body.appendChild(n); } catch (e) {} }
+          const ref = document.body.firstChild || null;
+          for (const n of nodes) { try { if (!n.isConnected) document.body.insertBefore(n, ref); } catch (e) {} }
         }
       }
     } catch (e) {}
@@ -2577,7 +2621,7 @@
       for (const k of Object.keys(f)) f[k] = !!cs[k];
     } else {
       const lvl = clampLevel(effectiveLevel, 0);
-      if (lvl >= 1) { f.mono = true; f.favicon = true; f.animStop = true; }
+      if (lvl >= 1) { f.mono = true; f.animStop = true; } // favicon: default OFF (custom only)
       if (lvl >= 2) { f.imageFrame = true; f.mediaMute = true; f.shortsBlock = true; }
       if (lvl >= 3) { f.imageRemove = true; f.videoCanvasBlock = true; f.webglDisable = true; }
     }
@@ -2714,14 +2758,14 @@
     if (!isTopFrame()) return;
     const fromUser = !!(opts && (opts.fromUser || opts.invalidateClassifier));
     const immediate = !!(opts && (opts.immediate || opts.fromUser));
-    const data = await storageGet(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "siteCustomSettings", "disabledSites", "siteCustomModes", "escapeOverrides", "classifierMode", "blockedDomains", "mode", "customSettings", "readingImages", "adaptionApiKey", "adaptionModel", "adaptionStackId", "model", "stackId", "textFilterEnabled", "textFilterPreset", "powerDefaultOnV2"]);
+    const data = await storageGet(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "siteCustomSettings", "disabledSites", "siteCustomModes", "escapeOverrides", "classifierMode", "blockedDomains", "mode", "customSettings", "readingImages", "adaptionApiKey", "adaptionModel", "adaptionStackId", "model", "stackId", "textFilterEnabled", "textFilterPreset", "powerDefaultOnV2", "readingImagesDefaultOffV1"]);
     // Orphaned while the storage read was in flight: applying now would
     // resurrect the membrane/placeholders teardown just removed.
     if (!guardAlive()) return;
     // Dedupe identical consecutive applies (e.g. storage event + direct message).
     // Judge before advancing the generation counter. Include URL/title/API key so
     // SPA navigations, title changes and API key changes re-run the classifier.
-    const sig = JSON.stringify([data.enabled, data.globalLevel, data.siteOverrides, data.siteOverrideExpiry, data.siteCustomSettings, data.disabledSites, data.siteCustomModes, data.escapeOverrides, data.classifierMode, data.blockedDomains, data.mode, data.customSettings, data.readingImages, data.adaptionApiKey, data.adaptionModel, data.adaptionStackId, data.model, data.stackId, data.textFilterEnabled, data.textFilterPreset, location.href, document.title]);
+    const sig = JSON.stringify([data.enabled, data.globalLevel, data.siteOverrides, data.siteOverrideExpiry, data.siteCustomSettings, data.disabledSites, data.siteCustomModes, data.escapeOverrides, data.classifierMode, data.blockedDomains, data.mode, data.customSettings, data.readingImages, data.adaptionApiKey, data.adaptionModel, data.adaptionStackId, data.model, data.stackId, data.textFilterEnabled, data.textFilterPreset, data.readingImagesDefaultOffV1, location.href, document.title]);
     const bypassDedupe = !!(opts && (opts.fromUser || opts.immediate || opts.invalidateClassifier));
     if (!bypassDedupe && sig === lastSettingsSignature) return;
     const gen = ++activeApplyGen;
@@ -2767,7 +2811,11 @@
       filteredSiteCustomModes[k] = rawSiteCustomModes[k];
     }
     siteCustomModes = filteredSiteCustomModes;
-    readingImages = data.readingImages !== false;
+    // Default OFF: earlier builds stored readingImages:true by default, which
+    // made MAX (reading view, images visible) weaker than Level 2 (image
+    // frames). Until the one-time migration flag is set, a stored true is
+    // that stale default, not an opt-in, so treat it as OFF.
+    readingImages = data.readingImagesDefaultOffV1 === true && data.readingImages === true;
 
     // Priority: site power switch -> site custom mode -> per-site level
     // override -> global custom mode -> global level. All of it comes from
@@ -2950,6 +2998,12 @@
       html.db-reading-mode, html.db-reading-mode body { background: #f5f5f5 !important; }
       #db-reading { filter: grayscale(100%); }
       #db-reading img { max-width: 100%; height: auto; }
+      #db-reading .db-reading-media-frame {
+        display: block; box-sizing: border-box; margin: 12px 0; padding: 8px 12px;
+        border: 1px dashed #999; border-radius: 6px; background: #f2f2f2;
+        color: #555; font-size: 13px; line-height: 1.5; font-family: system-ui, sans-serif;
+        word-break: break-word;
+      }
     `;
     (document.head || document.documentElement).appendChild(s);
     readingStyleEl = s;
@@ -3049,7 +3103,43 @@
       }
       const content = document.createElement("div");
       content.innerHTML = article.content;
-      if (readingImages === false) content.querySelectorAll("img").forEach((img) => { try { img.remove(); } catch (e) {} });
+      if (readingImages === false) {
+        // MAX must suppress at least as much as Level 2, where images become
+        // text frames. Replace each medium with a small alt-text frame so
+        // the article keeps its context (captions stay) without the image.
+        const frameFor = (label) => {
+          const span = document.createElement("span");
+          span.className = "db-reading-media-frame";
+          span.setAttribute("data-db-internal", "1");
+          span.textContent = label;
+          return span;
+        };
+        const altOf = (el) => {
+          try {
+            const img = el.tagName === "IMG" ? el : el.querySelector && el.querySelector("img");
+            const raw = (img && (img.getAttribute("alt") || img.getAttribute("title"))) ||
+              el.getAttribute("aria-label") || el.getAttribute("title") || "";
+            return String(raw).replace(/\s+/g, " ").trim().slice(0, 120);
+          } catch (e) { return ""; }
+        };
+        // picture first: replacing its inner img would leave sources behind.
+        content.querySelectorAll("picture").forEach((el) => {
+          try { const alt = altOf(el); el.replaceWith(frameFor(alt ? "[画像: " + alt + "]" : "[画像]")); } catch (e) { try { el.remove(); } catch (e2) {} }
+        });
+        content.querySelectorAll("img").forEach((el) => {
+          try { const alt = altOf(el); el.replaceWith(frameFor(alt ? "[画像: " + alt + "]" : "[画像]")); } catch (e) { try { el.remove(); } catch (e2) {} }
+        });
+        content.querySelectorAll("svg").forEach((el) => {
+          try { const alt = altOf(el); el.replaceWith(frameFor(alt ? "[図: " + alt + "]" : "[図]")); } catch (e) { try { el.remove(); } catch (e2) {} }
+        });
+        content.querySelectorAll("video, iframe, canvas, object, embed").forEach((el) => {
+          try { el.replaceWith(frameFor(el.tagName === "VIDEO" ? "[動画]" : "[埋め込み]")); } catch (e) { try { el.remove(); } catch (e2) {} }
+        });
+        // Inline background images would otherwise survive inside the article.
+        content.querySelectorAll('[style*="background"]').forEach((el) => {
+          try { el.style.backgroundImage = "none"; } catch (e) {}
+        });
+      }
       container.appendChild(content);
 
       // Detach the original children and keep them as live nodes.
@@ -3061,6 +3151,7 @@
       readingContainer = container;
       pendingReadingContainer = null;
       document.documentElement.classList.add("db-reading-mode");
+      document.documentElement.classList.toggle("db-reading-images-on", readingImages === true);
       readingMode = true;
       syncTextFilter(null, true);
       readingImagesApplied = readingImages;
@@ -3076,7 +3167,7 @@
       restoreReadingNodes();
       readingMode = false;
       readingUrl = "";
-      try { document.documentElement.classList.remove("db-reading-mode"); } catch (e2) {}
+      try { document.documentElement.classList.remove("db-reading-mode", "db-reading-images-on"); } catch (e2) {}
       if (!silent) showReadingToast("記事が見つかりません");
       logReading("fail", "exception: " + (e && e.message ? e.message : e));
       return false;
@@ -3102,12 +3193,12 @@
       // a leftover #db-reading would keep covering the page after MAX.
       try {
         document.querySelectorAll("#db-reading").forEach((n) => { try { n.remove(); } catch (e) {} });
-        if (document.documentElement && document.documentElement.classList) document.documentElement.classList.remove("db-reading-mode");
-        if (readingSavedNodes && document.body &&
-            !Array.from(document.body.children).some((n) => !isInternal(n))) {
+        if (document.documentElement && document.documentElement.classList) document.documentElement.classList.remove("db-reading-mode", "db-reading-images-on");
+        if (readingSavedNodes && document.body) {
           const nodes = readingSavedNodes;
           readingSavedNodes = null;
-          for (const n of nodes) { try { document.body.appendChild(n); } catch (e) {} }
+          const ref = document.body.firstChild || null;
+          for (const n of nodes) { try { if (!n.isConnected) document.body.insertBefore(n, ref); } catch (e) {} }
         }
       } catch (e) {}
       return;
@@ -3115,27 +3206,23 @@
     try {
       if (readingContainer && readingContainer.parentNode) readingContainer.parentNode.removeChild(readingContainer);
       readingContainer = null;
-      if (!discard && readingSavedNodes) {
+      if (readingSavedNodes) {
+        // Always restore the detached originals, discard or not. The old
+        // discard path dropped them whenever body had any element child
+        // (a modal/toast the SPA appended while reading), permanently
+        // deleting the app root. Restoring next to newer nodes can at
+        // worst duplicate a fragment; discarding kills the page.
         const nodes = readingSavedNodes;
         readingSavedNodes = null;
-        const ref = document.body && document.body.firstChild ? document.body.firstChild : null; for (const n of nodes) { try { document.body.insertBefore(n, ref); } catch (e) { try { document.body.appendChild(n); } catch (e2) {} } }
-      } else if (discard && readingSavedNodes) {
-        // Prefer the current body when an SPA navigation happened; fall back to
-        // the saved nodes only when the body would otherwise stay empty.
-        const nodes = readingSavedNodes;
-        readingSavedNodes = null;
-        try {
-          if (!document.body || document.body.childElementCount === 0) {
-            const ref2 = document.body && document.body.firstChild ? document.body.firstChild : null; for (const n of nodes) { try { document.body.insertBefore(n, ref2); } catch (e) { try { document.body.appendChild(n); } catch (e2) {} } }
-          }
-        } catch (e) {}
+        const ref = document.body && document.body.firstChild ? document.body.firstChild : null;
+        for (const n of nodes) { try { if (!n.isConnected) document.body.insertBefore(n, ref); } catch (e) { try { document.body.appendChild(n); } catch (e2) {} } }
       } else {
         readingSavedNodes = null;
       }
     } catch (e) {}
     // Drop duplicate/stray reading containers, not just the tracked one.
     try { document.querySelectorAll("#db-reading").forEach((n) => { try { n.remove(); } catch (e) {} }); } catch (e) {}
-    document.documentElement.classList.remove("db-reading-mode");
+    document.documentElement.classList.remove("db-reading-mode", "db-reading-images-on");
     readingMode = false;
     syncTextFilter(null, false);
     readingUrl = "";
@@ -3153,9 +3240,7 @@
     try {
       if (readingMode) {
         if (!readingContainer || !readingContainer.isConnected) exitReadingMode(false);
-      } else if (document.getElementById("db-reading") ||
-          (readingSavedNodes && document.body &&
-            !Array.from(document.body.children).some((n) => !isInternal(n)))) {
+      } else if (document.getElementById("db-reading") || readingSavedNodes) {
         cleanupResidualBlockers();
       }
     } catch (e) {}
@@ -3238,18 +3323,21 @@
       // popup's frameId 0 message and answer with their own state.
       if (!isTopFrame()) return;
       if (msg.type === "db-get-debug") {
-        try { sendResponse({ ok: true, info: getDebugInfo(), url: location.href, readingMode: readingMode }); } catch (e) { sendResponse({ ok: false, error: String(e && e.message ? e.message : e) }); }
+        try { sendResponse({ ok: true, build: DB_BUILD, info: getDebugInfo(), url: location.href, readingMode: readingMode }); } catch (e) { sendResponse({ ok: false, build: DB_BUILD, error: String(e && e.message ? e.message : e) }); }
         return;
       }
       if (msg.type === "db-apply-settings") {
-        applySettings({ invalidateClassifier: true, fromUser: true, immediate: true }).then(
-          () => { try { sendResponse({ ok: true, info: getDebugInfo(), readingMode: readingMode }); } catch (e) { sendResponse({ ok: true }); } },
-          (e) => sendResponse({ ok: false, error: String(e && e.message ? e.message : e) })
-        );
-        return true;
+        // Ack at once, apply behind it. Waiting for the whole apply chain
+        // (storage read + classifier invalidation + DOM pass, possibly
+        // queued behind storage-event applies) regularly exceeded the
+        // popup's timeout, which then reported "not applied" for a tab
+        // that was merely busy. The popup re-reads debug state after.
+        try { sendResponse({ ok: true, build: DB_BUILD, queued: true, readingMode: readingMode }); } catch (e) {}
+        try { applySettings({ invalidateClassifier: true, fromUser: true, immediate: true }).catch(() => {}); } catch (e) {}
+        return;
       }
       if (msg.type === "db-reading-state") {
-        sendResponse({ ok: true, readingMode: readingMode });
+        sendResponse({ ok: true, build: DB_BUILD, readingMode: readingMode });
         return;
       }
     });
@@ -3259,7 +3347,7 @@
     chrome.storage.onChanged.addListener((changes, area) => {
       if (!guardAlive()) return;
       if (area !== "local") return;
-      if (changes.enabled || changes.globalLevel || changes.siteOverrides || changes.siteOverrideExpiry || changes.siteCustomSettings || changes.disabledSites || changes.siteCustomModes || changes.escapeOverrides || changes.blockedDomains || changes.classifierMode || changes.mode || changes.customSettings || changes.readingImages || changes.textFilterEnabled || changes.textFilterPreset ||
+      if (changes.enabled || changes.globalLevel || changes.siteOverrides || changes.siteOverrideExpiry || changes.siteCustomSettings || changes.disabledSites || changes.siteCustomModes || changes.escapeOverrides || changes.blockedDomains || changes.classifierMode || changes.mode || changes.customSettings || changes.readingImages || changes.readingImagesDefaultOffV1 || changes.textFilterEnabled || changes.textFilterPreset ||
           changes.adaptionApiKey || changes.adaptionModel || changes.adaptionStackId || changes.model || changes.stackId) {
         applySettings({ invalidateClassifier: true, fromUser: true, immediate: true });
       }
