@@ -51,7 +51,10 @@
 
   function load() {
     try {
-      chrome.storage.local.get(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "siteCustomSettings", "disabledSites", "siteCustomModes", "mode", "customSettings", "escapeOverrides"], (data) => {
+      chrome.storage.local.get(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "siteCustomSettings", "disabledSites", "siteCustomModes", "mode", "customSettings", "escapeOverrides", "powerDefaultOnV2"], (data) => {
+        // Before the one-time default-ON migration runs, stale saved OFF
+        // entries must not switch a never-configured site off.
+        if (data && data.powerDefaultOnV2 !== true) { data = Object.assign({}, data, { enabled: true, disabledSites: {} }); }
         apply(data);
       });
     } catch (e) {}

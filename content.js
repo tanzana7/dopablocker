@@ -266,6 +266,7 @@
         filter: grayscale(100%) !important;
       }
       .db-placeholder {
+        pointer-events: none;
         display: inline-block; box-sizing: border-box; vertical-align: top;
         border: 1px dashed #888; padding: 2px 4px; margin: 0;
         color: #555; font-size: 12px; line-height: 1.3; background: #f2f2f2;
@@ -358,12 +359,12 @@
       }
     }
     const wasBlank = (function () { try { return link.getAttribute("href") === BLANK_FAVICON; } catch (e) { return false; } })();
-    try {
-      if (!wasBlank) {
-        try { link.setAttribute("href", BLANK_FAVICON); } catch (e) {}
-        try { link.href = BLANK_FAVICON; } catch (e) {}
-      }
-    } catch (e) {}
+    // Chrome often keeps showing the old tab icon when only the href of an
+    // existing <link rel=icon> is rewritten (Level 2 favicon stayed visible
+    // in real use). Removing the site's icon links from the DOM and leaving
+    // only our blank link forces the tab icon to update; the snapshots above
+    // are what scheduleFaviconRestore re-attaches at Level 0.
+    try { if (link.parentNode) link.remove(); } catch (e) {}
     if (!wasBlank) logEvent("favicon", hostname(), { action: "blank" });
   }
 
@@ -375,7 +376,7 @@
     try {
       document.querySelectorAll('link[rel*="icon" i]').forEach((link) => { blankFavicon(link); });
       if (insertedFaviconLink && !insertedFaviconLink.isConnected) insertedFaviconLink = null;
-      if (!document.querySelector('link[rel~="icon" i]') && !insertedFaviconLink) {
+      if (!insertedFaviconLink) {
         const l = document.createElement("link");
         try { l.setAttribute("rel", "icon"); } catch (e) { l.rel = "icon"; }
         l.setAttribute("data-db-internal", "1");
@@ -677,13 +678,24 @@
     try { ensureStyle(); } catch (e) {}
     let el = document.getElementById(id);
     if (level < 1) {
-      if (el) el.remove();
-      // A deliberate removal is not a self-heal attempt.
+      // Remove every membrane, not just the first: duplicates left by an
+      // earlier content-script instance would keep covering the page.
+      try { document.querySelectorAll(".db-mono-overlay").forEach((n) => { try { n.remove(); } catch (e) {} }); } catch (e) {}
+      if (el) { try { el.remove(); } catch (e) {} }
       monoReAdds = 0;
       lastMonoReAddAt = 0;
       return;
     }
-    if (el) return;
+    if (el) {
+      // The membrane must never eat clicks, even if our stylesheet was
+      // removed or blocked: pin pointer-events inline on the live element
+      // and drop any duplicate membranes.
+      try { el.style.pointerEvents = "none"; } catch (e) {}
+      try {
+        document.querySelectorAll(".db-mono-overlay").forEach((n) => { if (n !== el) { try { n.remove(); } catch (e) {} } });
+      } catch (e) {}
+      return;
+    }
 
     // Limited self-heal: at most MAX_MONO_READDS attempts, 1 per second.
     // Reset the counter after a quiet period so a site that deletes the
@@ -701,6 +713,11 @@
     el.id = id;
     el.className = "db-mono-overlay";
     el.setAttribute("data-db-internal", "1");
+    // Inline, not only in the stylesheet: if db-style is removed/blocked an
+    // unstyled fixed overlay would swallow every click on the page.
+    try {
+      el.style.cssText = "position:fixed;inset:0;z-index:2147483647;pointer-events:none;background:transparent;backdrop-filter:grayscale(100%);-webkit-backdrop-filter:grayscale(100%);";
+    } catch (e) {}
     // Append under <html>, not <body>: X's React root re-renders body children,
     // but the root element's own children stay.
     const root = document.documentElement || document.body;
@@ -1370,6 +1387,18 @@
         isProcessing = false;
         return;
       }
+      // No element-scanning feature (Level 0/1): favicon/mono are handled
+      // above/below without a DOM scan. Drop any MAX-era backlog instead of
+      // re-scanning the whole page on every mutation.
+      if (!features.imageFrame && !features.imageRemove && !features.mediaMute && !features.videoCanvasBlock) {
+        if (features.favicon) replaceFavicons();
+        pendingRoots.clear();
+        pendingCandidates.length = 0;
+        dirtyPlaceholders.clear();
+        processQueued = false;
+        isProcessing = false;
+        return;
+      }
 
       if (features.favicon) {
         replaceFavicons();
@@ -1699,6 +1728,20 @@
         return;
       }
 
+      // Level 0/1 has no element-scanning feature: mono/favicon do not need
+      // per-mutation DOM work. Only watch for our overlay/style being
+      // removed, so a busy SPA (YouTube) cannot keep the main thread busy
+      // with queueing/scanning after returning from MAX.
+      const scanFeatureNow = features.imageFrame || features.imageRemove || features.mediaMute || features.videoCanvasBlock || (window.DBTextFilter && window.DBTextFilter.getStats().active);
+      if (!scanFeatureNow) {
+        for (const m of mutations) {
+          if (m.type !== "childList") continue;
+          for (const n of m.removedNodes) {
+            if (n.nodeType === 1 && (n.id === "db-mono-overlay" || n.id === "db-style")) { scheduleProcess(); return; }
+          }
+        }
+        return;
+      }
       const curLevel = currentLevelSynthetic();
       let hasRelevant = false;
       let selfHealNeeded = false;
@@ -2034,7 +2077,11 @@
           }
         } catch (e) {}
       };
-      appendAll(pendingFaviconRestoreDescriptors || descriptors);
+      const restoreList = pendingFaviconRestoreDescriptors || descriptors;
+      // The site had no icon link of its own (we inserted the blank one):
+      // re-attach the conventional /favicon.ico so the tab does not keep
+      // showing the blank icon from cache.
+      appendAll(restoreList && restoreList.length ? restoreList : [{ rel: "icon", href: "/favicon.ico", attrs: {} }]);
       try {
         if (hasBlankFaviconLink() && faviconRestoreAttempts < 3) {
           faviconRestoreAttempts++;
@@ -2274,6 +2321,61 @@
     } catch (e) {}
   }
 
+  // After MAX, anything of ours that can cover the page must be gone once
+  // the level drops: duplicate mono membranes, a stray reading container,
+  // leftover placeholders. Also drop the heavy scan queues so a backlog
+  // built at MAX cannot keep the main thread busy (clicks feel dead) after
+  // returning to a lower level.
+  function cleanupResidualBlockers() {
+    try {
+      if (!features.mono) {
+        document.querySelectorAll(".db-mono-overlay").forEach((n) => { try { n.remove(); } catch (e) {} });
+        const html = document.documentElement;
+        if (html && html.classList) html.classList.remove("db-mono", "db-mono-root");
+      } else {
+        const keep = document.getElementById("db-mono-overlay");
+        document.querySelectorAll(".db-mono-overlay").forEach((n) => {
+          if (n !== keep) { try { n.remove(); } catch (e) {} }
+          else { try { n.style.pointerEvents = "none"; } catch (e) {} }
+        });
+      }
+    } catch (e) {}
+    try {
+      if (!readingMode) {
+        document.querySelectorAll("#db-reading").forEach((n) => { try { n.remove(); } catch (e) {} });
+        if (document.documentElement && document.documentElement.classList) document.documentElement.classList.remove("db-reading-mode");
+        if (readingSavedNodes && document.body && document.body.childElementCount === 0) {
+          const nodes = readingSavedNodes;
+          readingSavedNodes = null;
+          for (const n of nodes) { try { document.body.appendChild(n); } catch (e) {} }
+        }
+      }
+    } catch (e) {}
+    try {
+      const anyScanFeature = features.imageFrame || features.imageRemove || features.mediaMute || features.videoCanvasBlock;
+      if (!anyScanFeature) {
+        for (const ph of Array.from(createdPlaceholders)) {
+          const owner = placeholderOwner.get(ph);
+          if (owner) removePlaceholder(owner);
+          else { try { ph.remove(); } catch (e) {} createdPlaceholders.delete(ph); }
+        }
+        document.querySelectorAll(".db-placeholder").forEach((n) => { try { n.remove(); } catch (e) {} });
+        createdPlaceholders.clear();
+        // Anything still hidden by a now-off feature gets its style back.
+        for (const bucket of [hiddenByLevel2, hiddenByLevel3, hiddenByLevel4]) {
+          for (const el of Array.from(bucket)) {
+            if (el && el.isConnected) { restoreStyle(el); bucket.delete(el); }
+          }
+        }
+        if (hiddenByLevel4 && typeof hiddenByLevel4.clear === "function" && hiddenByLevel4.size === 0) { /* keep set */ }
+        pendingRoots.clear();
+        pendingCandidates.length = 0;
+        dirtyPlaceholders.clear();
+        processQueued = false;
+      }
+    } catch (e) {}
+  }
+
   function applyBaseline(level, immediate) {
     if (level < currentLevel) restoreTo(level);
     currentLevel = level;
@@ -2285,8 +2387,14 @@
     if (features.favicon) {
       replaceFavicons();
     }
-    pendingRoots.add(document.documentElement);
-    if (document.body) pendingRoots.add(document.body);
+    cleanupResidualBlockers();
+    // Only queue a full-DOM scan when a feature actually scans elements.
+    // At Level 0/1 the selector is empty, and queueing the whole document
+    // after MAX kept re-scanning a huge SPA for nothing.
+    if (features.imageFrame || features.imageRemove || features.mediaMute || features.videoCanvasBlock) {
+      pendingRoots.add(document.documentElement);
+      if (document.body) pendingRoots.add(document.body);
+    }
     if (immediate) forceProcessNow = true;
     if (isProcessing) {
       processQueued = true;
@@ -2348,6 +2456,8 @@
       if (!maxActive || discard || readingImagesApplied !== readingImages) {
         exitReadingMode(discard);
       }
+    } else if (!maxActive) {
+      exitReadingMode(false);
     }
     if (!maxActive) readingAttemptKey = "";
 
@@ -2447,7 +2557,7 @@
     if (!isTopFrame()) return;
     const fromUser = !!(opts && (opts.fromUser || opts.invalidateClassifier));
     const immediate = !!(opts && (opts.immediate || opts.fromUser));
-    const data = await storageGet(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "siteCustomSettings", "disabledSites", "siteCustomModes", "escapeOverrides", "classifierMode", "blockedDomains", "mode", "customSettings", "readingImages", "adaptionApiKey", "adaptionModel", "adaptionStackId", "model", "stackId", "textFilterEnabled", "textFilterPreset"]);
+    const data = await storageGet(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "siteCustomSettings", "disabledSites", "siteCustomModes", "escapeOverrides", "classifierMode", "blockedDomains", "mode", "customSettings", "readingImages", "adaptionApiKey", "adaptionModel", "adaptionStackId", "model", "stackId", "textFilterEnabled", "textFilterPreset", "powerDefaultOnV2"]);
     // Dedupe identical consecutive applies (e.g. storage event + direct message).
     // Judge before advancing the generation counter. Include URL/title/API key so
     // SPA navigations, title changes and API key changes re-run the classifier.
@@ -2455,6 +2565,9 @@
     const bypassDedupe = !!(opts && (opts.fromUser || opts.immediate || opts.invalidateClassifier));
     if (!bypassDedupe && sig === lastSettingsSignature) return;
     const gen = ++activeApplyGen;
+    // One-time default-ON migration: until background/popup writes the flag,
+    // ignore stale saved OFF entries so unset sites are ON from the start.
+    if (data.powerDefaultOnV2 !== true) { data.enabled = true; data.disabledSites = {}; }
     enabled = data.enabled !== false;
     globalLevel = clampLevel(data.globalLevel, 0);
     const expiryMap = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
@@ -2682,7 +2795,7 @@
       const t = document.createElement("div");
       t.setAttribute("data-db-internal", "1");
       t.textContent = msg;
-      t.style.cssText = "position:fixed;top:16px;left:50%;transform:translateX(-50%);background:#333;color:#fff;padding:8px 14px;border-radius:6px;z-index:2147483647;font-size:13px;";
+      t.style.cssText = "position:fixed;top:16px;left:50%;transform:translateX(-50%);background:#333;color:#fff;padding:8px 14px;border-radius:6px;z-index:2147483647;font-size:13px;pointer-events:none;";
       document.documentElement.appendChild(t);
       setTimeout(() => { try { t.remove(); } catch (e) {} }, 2500);
     } catch (e) {}
@@ -2805,7 +2918,20 @@
   }
 
   function exitReadingMode(discard) {
-    if (!readingMode) return;
+    if (!readingMode) {
+      // Flag/DOM desync (e.g. an earlier instance entered reading view):
+      // a leftover #db-reading would keep covering the page after MAX.
+      try {
+        document.querySelectorAll("#db-reading").forEach((n) => { try { n.remove(); } catch (e) {} });
+        if (document.documentElement && document.documentElement.classList) document.documentElement.classList.remove("db-reading-mode");
+        if (readingSavedNodes && document.body && document.body.childElementCount === 0) {
+          const nodes = readingSavedNodes;
+          readingSavedNodes = null;
+          for (const n of nodes) { try { document.body.appendChild(n); } catch (e) {} }
+        }
+      } catch (e) {}
+      return;
+    }
     try {
       if (readingContainer && readingContainer.parentNode) readingContainer.parentNode.removeChild(readingContainer);
       readingContainer = null;

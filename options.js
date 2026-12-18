@@ -374,6 +374,7 @@
     $("stackId").value = data.adaptionStackId || data.stackId || "";
     $("textFilterEnabled").checked = data.textFilterEnabled === true;
     updateCurrentState(data);
+    syncCustomModeToggle(data.mode);
     refreshDnrError();
     refreshKeyWarnings();
     const cs = normalizeCustomSettings(data.customSettings);
@@ -382,8 +383,25 @@
     renderSiteCustomSettings();
     renderDisabledSites();
     renderLogs();
-    } finally { try { setControlsEnabled(true); } catch (e) {} }
+    } finally { try { setControlsEnabled(true); const t = $("customModeToggle"); syncCustomModeToggle(t && t.checked ? "custom" : "level"); } catch (e) {} }
   }
+
+  function syncCustomModeToggle(modeValue) {
+    const customOn = modeValue === "custom";
+    const toggle = $("customModeToggle");
+    if (toggle) toggle.checked = customOn;
+    const sel = $("globalLevel");
+    if (sel) { sel.disabled = customOn; sel.style.opacity = customOn ? "0.45" : ""; }
+  }
+  const customModeToggleEl = $("customModeToggle");
+  if (customModeToggleEl) customModeToggleEl.addEventListener("change", async (e) => {
+    const on = e.target.checked;
+    const ok = await setStorageSerialized({ mode: on ? "custom" : "level" });
+    if (!ok) { e.target.checked = !on; syncCustomModeToggle(on ? "level" : "custom"); setText("customStatus", "保存できませんでした"); return; }
+    syncCustomModeToggle(on ? "custom" : "level");
+    setText("customStatus", on ? "カスタムモードをオンにしました" : "カスタムモードをオフにしました");
+    setTimeout(() => setText("customStatus", ""), 3000);
+  });
 
   // global level / enabled save on change
   $("globalLevel").addEventListener("change", async (e) => {
@@ -520,6 +538,7 @@
     // the save; otherwise the newer edits stay and remain unsaved.
     const editedDuringSave = boxes.some((cb) => cb.checked !== !!submitted[cb.getAttribute("data-feat")]);
     if (!editedDuringSave) boxes.forEach((cb) => { cb.checked = !!normalized[cb.getAttribute("data-feat")]; });
+    syncCustomModeToggle("custom");
     setText("customStatus", editedDuringSave
       ? "保存しました（カスタムモードを有効にしました。保存中に編集した変更は未保存です）"
       : "保存しました（カスタムモードを有効にしました）");
@@ -529,6 +548,7 @@
   $("disableCustom").addEventListener("click", async () => {
     const ok = await setStorageSerialized({ mode: "level" });
     if (!ok) { setText("customStatus", "保存できませんでした"); return; }
+    syncCustomModeToggle("level");
     setText("customStatus", "カスタムモードをオフにしました");
     clearUnsaved("custom");
     setTimeout(() => setText("customStatus", ""), 3000);
@@ -620,7 +640,7 @@
       if (area !== "local") return;
       if (changes.dbLogs) renderLogs();
       if (changes.enabled || changes.globalLevel || changes.mode || changes.classifierMode || changes.siteBlockerEnabled) {
-        getStorage(["enabled", "globalLevel", "mode", "classifierMode", "siteBlockerEnabled"]).then((d) => updateCurrentState(d));
+        getStorage(["enabled", "globalLevel", "mode", "classifierMode", "siteBlockerEnabled"]).then((d) => { updateCurrentState(d); syncCustomModeToggle(d.mode); if (d.globalLevel !== undefined) $("globalLevel").value = String(clampLevel(d.globalLevel, 0)); });
       }
       if (changes.siteOverrides || changes.siteOverrideExpiry || changes.escapeOverrides) renderOverrides();
       if (changes.disabledSites) renderDisabledSites();

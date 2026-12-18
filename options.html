@@ -32,7 +32,7 @@
       <option value="2">2 中</option>
       <option value="3">MAX</option>
     </select>
-    <div class="hint">すべてのサイトに適用される基本レベルです。</div>
+    <div class="hint">すべてのサイトに適用される基本レベルです。カスタムモード中は選べません（下のスイッチをオフにすると戻ります）。</div>
   </div>
   <div class="row">
     <label><input disabled type="checkbox" id="enabled" /> 拡張を有効にする</label>
@@ -68,6 +68,7 @@
 
   <h2>カスタムモード</h2>
   <div class="row">
+    <label><input disabled type="checkbox" id="customModeToggle" /> カスタムモードを使う（オンの間、上のレベルは選べません）</label>
     <div class="hint">レベルとは別に、機能単位でON/OFFを選べます。カスタム設定は保存され、レベルモードと切り替えても保持されます。</div>
     <label class="toggle"><input disabled type="checkbox" data-feat="mono" /> モノクロ</label>
     <label class="toggle"><input disabled type="checkbox" data-feat="favicon" /> ファビコン排除</label>

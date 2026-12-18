@@ -55,6 +55,7 @@ importScripts("shared.js", "llm-text-filter.js");
     readingImages: true,
     siteBlockerEnabled: true,
     disabledSites: {},
+    powerDefaultOnV2: true,
     siteCustomModes: {},
     textFilterEnabled: false,
     textFilterPreset: LLM.DEFAULT_PRESET,
@@ -144,6 +145,17 @@ importScripts("shared.js", "llm-text-filter.js");
     const patch = {};
     for (const k of Object.keys(DEFAULTS)) {
       if (data[k] === undefined) patch[k] = DEFAULTS[k];
+    }
+    // One-time migration (2026-12-18): site power must default to ON.
+    // Earlier builds could leave a saved OFF behind (the power button was
+    // pressed while debugging / its state was misread), so a site the user
+    // never deliberately switched off showed OFF on first open. Clear those
+    // stale OFF entries once; explicit OFF choices made after this flag is
+    // set are respected as before.
+    if (data.powerDefaultOnV2 !== true) {
+      patch.disabledSites = {};
+      patch.enabled = true;
+      patch.powerDefaultOnV2 = true;
     }
     if (Object.keys(patch).length) {
       try {
@@ -514,7 +526,7 @@ importScripts("shared.js", "llm-text-filter.js");
   });
   chrome.runtime.onStartup.addListener(() => {
     enableSessionAccess();
-    restoreExpiredEscapes().then(() => { queueRebuild(); scheduleExpiryAlarm(); });
+    setDefaults().then(() => { restoreExpiredEscapes().then(() => { queueRebuild(); scheduleExpiryAlarm(); notifyTabsReapply(); }); });
   });
 
   chrome.storage.onChanged.addListener((changes, area) => {
