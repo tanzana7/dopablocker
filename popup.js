@@ -93,17 +93,27 @@
   }
 
   // Every write goes through here so a failed save is reported once.
+  let saveChain = Promise.resolve();
   async function save(patch) {
-    const ok = await setStorage(patch);
-    if (!ok) { setHint("保存できませんでした。"); return false; }
-    setHint("");
-    return true;
+    const run = async () => {
+      const ok = await setStorage(patch);
+      if (!ok) { setHint("保存できませんでした。"); return false; }
+      setHint("");
+      return true;
+    };
+    const p = saveChain.then(run, run);
+    saveChain = p.then(() => {}, () => {});
+    return p;
   }
 
   // The site power switch and the whole extension being off both freeze the
   // per-site controls; the level slider additionally needs no usable host.
-  function levelLocked() { return !isEnabled || siteDisabled; }
-  function overrideLocked() { return levelLocked() || !isHttpPage || !host; }
+  function levelLocked() { return !isEnabled; }
+  function overrideLocked() {
+    const inh = inheritedOverride();
+    const inherited = !!(inh && inh.key && inh.key !== host && typeof overrides[host] !== "number");
+    return levelLocked() || !isHttpPage || !host || inherited;
+  }
 
   function syntheticLevel(settings) {
     const s = settings || customSettings;
@@ -156,8 +166,10 @@
   function overrideIndex() {
     if (siteCustomMode) return SITE_CUSTOM_INDEX;
     const v = overrides[host];
-    if (typeof v !== "number") return 0;
-    return Math.min(MAX_LEVEL, clampLevel(v, 0)) + 1;
+    if (typeof v === "number") return Math.min(MAX_LEVEL, clampLevel(v, 0)) + 1;
+    const inh = inheritedOverride();
+    if (inh && inh.key && inh.key !== host) return Math.min(MAX_LEVEL, clampLevel(inh.level, 0)) + 1;
+    return 0;
   }
 
   // Shared geometry of the stepped sliders: a single --p (0..1) drives the fill
@@ -197,11 +209,16 @@
     paintTrack($("siteOverrideTrack"), $("siteOverrideSlider"), i, SITE_CUSTOM_INDEX);
     paintLabelGroup("siteOverrideLabels", "data-override", i);
     const valueEl = $("siteOverrideValue");
+    const inh = inheritedOverride();
+    const inherited = !!(inh && inh.key && inh.key !== host && typeof overrides[host] !== "number" && !siteCustomMode);
     if (valueEl) {
-      valueEl.textContent = i === SITE_CUSTOM_INDEX
+      if (inherited) valueEl.textContent = "継承中：" + inh.key;
+      else valueEl.textContent = i === SITE_CUSTOM_INDEX
         ? "カスタム（実効レベル " + siteCustomLevel() + "）"
         : (OVERRIDE_VALUES[i] || OVERRIDE_VALUES[0]);
     }
+    const slider = $("siteOverrideSlider");
+    if (slider) slider.disabled = inherited || overrideLocked();
   }
 
   // Sub line under the level name: where the current level comes from.
@@ -396,7 +413,11 @@
     if (enableAll) enableAll.hidden = isEnabled;
   }
 
+  function setControlsEnabled(enabled) {
+    try { document.querySelectorAll("button, input, select, textarea").forEach((el) => { el.disabled = !enabled; }); } catch (e) {}
+  }
   async function init() {
+    setControlsEnabled(false);
     const data = await getStorage(["enabled","globalLevel","siteOverrides","siteOverrideExpiry","escapeOverrides","classifierMode","mode","customSettings","disabledSites","siteCustomModes","siteCustomSettings","readingImages","siteBlockerEnabled","blockedDomains","textFilterEnabled","textFilterPreset","adaptionApiKey"]);
     isEnabled = data.enabled !== false;
     currentMode = data.mode === "custom" ? "custom" : "level";
@@ -413,6 +434,7 @@
     const nowTs = Date.now();
     siteOverrideExpiry = Object.assign({}, expiryMap);
     escapeOverrides = Object.assign({}, escMap);
+    try { updateOverrideResidual({ escapeOverrides: escapeOverrides }, host); } catch (e) {}
     disabledSites = normalizeDisabledSites(data.disabledSites);
     const rawModes = normalizeSiteCustomModes(data.siteCustomModes);
     siteCustomModes = {};
@@ -436,6 +458,10 @@
     const textFilter = $("textFilterEnabled");
     if (textFilter) textFilter.checked = data.textFilterEnabled === true;
     renderTextFilterStatus(data.adaptionApiKey, null);
+    if (data.textFilterInvalidKey === true) {
+      const el = $("textFilterStatus");
+      if (el) { el.textContent = "キーが無効です。設定で Adaption API キーを確認してください。"; el.classList.add("warn"); }
+    }
 
     const tab = await activeTab();
     let tabUrl = "";
@@ -488,6 +514,7 @@
     setTimeout(refreshDebug, 1500);
     if (debugPollId) clearInterval(debugPollId);
     debugPollId = setInterval(() => { if (document.hidden) return; try { refreshDebug(); } catch (e) {} }, 5000);
+    setControlsEnabled(true);
   }
 
   // Show the direct override, the inherited parent-domain override, or global.
@@ -561,7 +588,7 @@
     const info = await liveDebug(tab && tab.id);
     const reloadNote = $("reloadNeeded");
     if (reloadNote) {
-      if (!info && isHttpPage) reloadNote.textContent = "このタブはリロードが必要です（拡張のインストール・更新後に開いていたタブ）。「詳細を表示」の「このタブをリロード」を使ってください。";
+      if (!info && isHttpPage) reloadNote.textContent = "応答がありません。リロードで直る場合があります";
       else reloadNote.textContent = "";
       reloadNote.hidden = !reloadNote.textContent;
     }
@@ -628,7 +655,10 @@
     }
     if (optionsLink) optionsLink.hidden = true;
     el.classList.remove("warn");
-    if (stats && stats.active) {
+    if (stats && (stats.lastError === "credit limit" || (stats.errorCount > 0 && stats.lastError && String(stats.lastError).includes("credit")))) {
+      el.textContent = "1日の上限に達しました";
+      el.classList.add("warn");
+    } else if (stats && stats.active) {
       el.textContent = "非表示 " + stats.hiddenCount + " / 判定済 " + stats.checkedCount + (stats.pendingCount > 0 ? "（判定中 " + stats.pendingCount + "）" : "") + (stats.errorCount > 0 ? " / エラー " + stats.errorCount : "");
     } else el.textContent = "";
   }
@@ -653,7 +683,9 @@
       if (currentMode !== "custom") {
         // Seed the custom set from the current level so switching does not
         // drop to zero features. imageRemove wins over imageFrame.
-        const seeded = normalizeCustomSettings(S.levelFeatures ? S.levelFeatures(currentLevel) : {});
+        const seeded = (customSettings && Object.keys(customSettings).length && currentMode === "custom")
+          ? normalizeCustomSettings(customSettings)
+          : normalizeCustomSettings(S.levelFeatures ? S.levelFeatures(currentLevel) : {});
         if (seeded.imageRemove) seeded.imageFrame = false;
         if (!(await save({ mode: "custom", customSettings: seeded }))) { paintAll(); return; }
         customSettings = seeded;
@@ -726,7 +758,9 @@
       delete overrides[host];
       siteCustomModes[host] = true;
       if (!siteCustomSettingsOf(findSiteCustomSettingsForHost(siteCustomSettings, host))) {
-        siteCustomSettings[host] = Object.assign({}, normalizeCustomSettings(data.customSettings));
+        const seedLevel = (typeof storedOverrides[host] === "number") ? storedOverrides[host] : clampLevel(data.globalLevel, 0);
+        const seeded = (S.levelFeatures ? S.levelFeatures(seedLevel) : normalizeCustomSettings({}));
+        siteCustomSettings[host] = Object.assign({}, normalizeCustomSettings(seeded));
       }
       patch = { siteOverrides: overrides, siteCustomModes: siteCustomModes, siteCustomSettings: siteCustomSettings };
     } else {
@@ -743,6 +777,7 @@
     delete nextEscape[host];
     patch.siteOverrideExpiry = nextExpiry;
     patch.escapeOverrides = nextEscape;
+    try { updateOverrideResidual({ escapeOverrides: escapeOverrides }, host); } catch (e) {}
 
     if (!(await save(patch))) {
       overrides = storedOverrides;
@@ -754,6 +789,7 @@
 
     siteOverrideExpiry = nextExpiry;
     escapeOverrides = nextEscape;
+    try { updateOverrideResidual({ escapeOverrides: escapeOverrides }, host); } catch (e) {}
     siteCustomMode = toCustom;
     // This slider owns the per-site settings only; currentMode tracks the
     // global mode, which stays whichever the settings page last stored.
@@ -789,6 +825,7 @@
       delete nextEscape[host];
       patch.siteOverrideExpiry = nextExpiry;
       patch.escapeOverrides = nextEscape;
+    try { updateOverrideResidual({ escapeOverrides: escapeOverrides }, host); } catch (e) {}
     } else {
       map[host] = true;
     }
@@ -916,6 +953,7 @@
       const ok = await save({ siteCustomSettings: siteCustom, siteCustomModes: modes, escapeOverrides: nextEscape, siteOverrideExpiry: expiry });
       if (!ok) return;
       escapeOverrides = nextEscape;
+    try { updateOverrideResidual({ escapeOverrides: escapeOverrides }, host); } catch (e) {}
       siteOverrideExpiry = expiry;
       siteCustomSettings = siteCustom;
       siteCustomModes = modes;
@@ -928,6 +966,7 @@
       syncSiteCustomPanel();
       syncCustomPanel();
       syncDisabled();
+      paintSiteFeats();
       paintAll();
       await applyToActiveTab();
       setTimeout(refreshDebug, 300);
@@ -941,11 +980,12 @@
       const cs = {};
       document.querySelectorAll("[data-feat]").forEach((el) => { cs[el.getAttribute("data-feat")] = el.checked; });
       const justChanged = cb.getAttribute("data-feat");
-      if (justChanged === "imageFrame" && cs.imageRemove) cs.imageFrame = false;
-      if (justChanged === "imageRemove" && cs.imageFrame) cs.imageRemove = false;
+      if (justChanged === "imageFrame" && cb.checked) cs.imageRemove = false;
+      if (justChanged === "imageRemove" && cb.checked) cs.imageFrame = false;
       const normalized = normalizeCustomSettings(cs);
       if (!(await save({ customSettings: normalized }))) { paintGlobalFeats(); return; }
       customSettings = normalized;
+      paintGlobalFeats();
       paintAll();
       await applyToActiveTab();
       setTimeout(refreshDebug, 300);
@@ -959,8 +999,8 @@
       const cs = {};
       document.querySelectorAll("[data-site-feat]").forEach((el) => { cs[el.getAttribute("data-site-feat")] = el.checked; });
       const justSiteChanged = cb.getAttribute("data-site-feat");
-      if (justSiteChanged === "imageFrame" && cs.imageRemove) cs.imageFrame = false;
-      if (justSiteChanged === "imageRemove" && cs.imageFrame) cs.imageRemove = false;
+      if (justSiteChanged === "imageFrame" && cb.checked) cs.imageRemove = false;
+      if (justSiteChanged === "imageRemove" && cb.checked) cs.imageFrame = false;
       const normalized = normalizeCustomSettings(cs);
       const data = await getStorage(["siteCustomSettings", "siteOverrideExpiry", "escapeOverrides"]);
       const nowTs = Date.now();
@@ -983,6 +1023,7 @@
       siteCustomSettings = next;
       siteOverrideExpiry = nextExpiry;
       escapeOverrides = nextEscape;
+    try { updateOverrideResidual({ escapeOverrides: escapeOverrides }, host); } catch (e) {}
       paintAll();
       await applyToActiveTab();
       setTimeout(refreshDebug, 300);

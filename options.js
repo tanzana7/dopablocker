@@ -250,9 +250,14 @@
     }
   }
 
+  function setControlsEnabled(enabled) {
+    try { document.querySelectorAll("button, input, select, textarea").forEach((el) => { el.disabled = !enabled; }); } catch (e) {}
+  }
   async function init() {
+    setControlsEnabled(false);
     const data = await getStorage(["enabled", "globalLevel", "blockedDomains", "classifierMode", "adaptionApiKey", "adaptionModel", "adaptionStackId", "model", "stackId", "customSettings", "mode", "siteBlockerEnabled", "textFilterEnabled", "textFilterPreset"]);
     $("enabled").checked = data.enabled !== false;
+    if ($("siteBlockerEnabled")) $("siteBlockerEnabled").checked = data.siteBlockerEnabled !== false;
     $("globalLevel").value = String(clampLevel(data.globalLevel, 0));
     const domains = data.blockedDomains || [];
     $("domains").value = domains.join("\n");
@@ -271,13 +276,14 @@
     renderSiteCustomSettings();
     renderDisabledSites();
     renderLogs();
+    setControlsEnabled(true);
   }
 
   // global level / enabled save on change
   $("globalLevel").addEventListener("change", async (e) => {
     const before = await getStorage(["globalLevel"]);
     const prev = String(clampLevel(before.globalLevel, 0));
-    const ok = await setStorage({ globalLevel: clampLevel(parseInt(e.target.value, 10), 1) });
+    const ok = await setStorage({ globalLevel: clampLevel(parseInt(e.target.value, 10), 1), mode: "level" });
     if (!ok) { e.target.value = prev; setText("globalStatus", "保存できませんでした。"); return; }
     setText("globalStatus", "保存しました");
     clearUnsaved();
@@ -286,6 +292,15 @@
   $("enabled").addEventListener("change", async (e) => {
     const prev = !e.target.checked;
     const ok = await setStorage({ enabled: e.target.checked });
+    if (!ok) { e.target.checked = prev; setText("globalStatus", "保存できませんでした。"); return; }
+    setText("globalStatus", "保存しました");
+    clearUnsaved();
+    setTimeout(() => setText("globalStatus", ""), 3000);
+  });
+  const sb = $("siteBlockerEnabled");
+  if (sb) sb.addEventListener("change", async (e) => {
+    const prev = !e.target.checked;
+    const ok = await setStorage({ siteBlockerEnabled: e.target.checked });
     if (!ok) { e.target.checked = prev; setText("globalStatus", "保存できませんでした。"); return; }
     setText("globalStatus", "保存しました");
     clearUnsaved();
@@ -307,6 +322,7 @@
   });
 
   $("clearOverridesBtn").addEventListener("click", async () => {
+    if (!confirm("すべてのサイト別レベル上書きを削除します。よろしいですか？")) return;
     const fresh = await getStorage(["siteOverrides", "siteCustomSettings", "siteOverrideExpiry", "escapeOverrides"]);
     const custom = normalizeSiteCustomSettings(fresh.siteCustomSettings);
     const expiry = (fresh.siteOverrideExpiry && typeof fresh.siteOverrideExpiry === "object") ? fresh.siteOverrideExpiry : {};
@@ -323,6 +339,7 @@
   });
   const clearSiteCustomBtn = $("clearSiteCustomBtn");
   if (clearSiteCustomBtn) clearSiteCustomBtn.addEventListener("click", async () => {
+    if (!confirm("すべてのサイト別カスタム設定を削除します。よろしいですか？")) return;
     const fresh = await getStorage(["siteOverrides", "siteCustomSettings", "siteCustomModes", "siteOverrideExpiry", "escapeOverrides"]);
     const overrides = normalizeOverrides(fresh.siteOverrides);
     const expiry = (fresh.siteOverrideExpiry && typeof fresh.siteOverrideExpiry === "object") ? fresh.siteOverrideExpiry : {};

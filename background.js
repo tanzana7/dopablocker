@@ -383,6 +383,7 @@ importScripts("shared.js", "llm-text-filter.js");
       let nextCustom = null;
       let nextModes = null;
       let changed = false;
+      const expiredHosts = [];
       for (const k of Object.keys(escapes)) {
         const e = escapes[k];
         if (!e || typeof e.expiresAt !== "number" || now <= e.expiresAt) continue;
@@ -392,12 +393,20 @@ importScripts("shared.js", "llm-text-filter.js");
         if (e.prev.settings && typeof e.prev.settings === "object") nextCustom[k] = e.prev.settings; else delete nextCustom[k];
         if (e.prev.mode) nextModes[k] = true; else delete nextModes[k];
         delete nextEscapes[k];
+        expiredHosts.push({ host: k, expiresAt: e.expiresAt });
         changed = true;
       }
       if (!changed) return;
       const patch = { escapeOverrides: nextEscapes };
       if (nextCustom) patch.siteCustomSettings = nextCustom;
       if (nextModes) patch.siteCustomModes = nextModes;
+      // Stash the expired fact so blocked page can still show the reason.
+      try {
+        const prev = await new Promise((resolve) => { try { chrome.storage.local.get(["expiredEscapeNotices"], (r) => resolve(r || {})); } catch (e) { resolve({}); } });
+        const notices = (prev.expiredEscapeNotices && typeof prev.expiredEscapeNotices === "object") ? Object.assign({}, prev.expiredEscapeNotices) : {};
+        for (const x of expiredHosts) notices[x.host] = { expiresAt: x.expiresAt, at: now };
+        patch.expiredEscapeNotices = notices;
+      } catch (e) {}
       await new Promise((resolve) => { try { chrome.storage.local.set(patch, () => resolve()); } catch (e) { resolve(); } });
     } catch (e) {}
   }

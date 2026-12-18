@@ -38,12 +38,16 @@
     <label><input type="checkbox" id="enabled" /> 拡張を有効にする</label>
     <span id="globalStatus" class="hint"></span>
   </div>
+  <div class="row">
+    <label><input type="checkbox" id="siteBlockerEnabled" /> サイトブロッカーを有効にする</label>
+    <div class="hint">ブロック対象ドメインの自動リダイレクトを有効にします。</div>
+  </div>
 
   <h2>サイト別</h2>
   <div class="row">
     <div class="hint">親ドメインの設定はサブドメインに継承されます。wwwの有無で食い違いません。</div>
     <div id="overrideList" class="list"></div>
-    <button id="clearOverridesBtn" style="margin-top:6px;">すべてのサイト別設定を削除</button>
+    <button id="clearOverridesBtn" style="margin-top:6px;">すべてのサイト別レベル上書きを削除</button>
     <div class="hint" style="margin-top:8px;">サイト電源 OFF のサイト（このホストのみ。解除は下のボタン）</div>
     <div id="disabledSitesList" class="list"></div>
     <div class="hint" style="margin-top:8px;">サイト別カスタム設定（blocked脱出で作成されたものを含む）</div>
@@ -88,8 +92,8 @@
     <div class="hint">キーは端末内の chrome.storage.local に保存されます。モデルとプロンプトは設定済みで、キーだけで動作します。未設定時は外部通信しません。</div>
     <div class="hint">有効にすると、見出し・リンクの表示テキスト全般・キャプション・投稿本文を Adaption API に送信して判定します。Level 0 またはサイト別 0 のページでは送信しません。同意してから有効にしてください。</div>
     <div class="hint">送信範囲: 見出し、リンクの表示テキスト全般、キャプション、投稿本文。画面外の候補も送信します。</div>
-    <div class="hint">送信上限: 1日 1000 リクエストまで（日本時間 午前 0 時、UTC 15:00 にリセット）。</div>
-    <div class="hint">コスト: 2 つのプロンプトを並行して送るため、1 回の判定でコストは 2 倍です。</div>
+    <div class="hint">送信上限: 1日 1000 リクエストまで（日本時間 午前 9 時、UTC 0:00 にリセット）。</div>
+    <div class="hint">コスト: 2 つのプロンプトを並行して送るため、1 回の判定でコストは 2 倍です。（リトライや分割で十数リクエストになり得ます。文章フィルターも同じ 1 日 1000 リクエスト枠を共有します。）</div>
     <div class="hint">判定結果のキャッシュ: 30 分間保持します。</div>
     <div class="hint">API キーは Adaption（https://adaptionlabs.ai）のダッシュボードで発行します。</div>
     <button id="saveTextFilter" style="margin-top:8px;">保存</button>

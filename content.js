@@ -799,6 +799,7 @@
         try { if (!mediaOriginalMuted.has(t)) mediaOriginalMuted.set(t, !!t.muted); } catch (err) {}
         try { t.pause(); } catch (err) {}
         try { t.muted = true; } catch (err) {}
+        try { mutedElements.add(t); } catch (err) {}
         return;
       }
       if (isUserPlayback(t)) {
@@ -1093,6 +1094,7 @@
       if (!features.mediaMute && !features.videoCanvasBlock) {
         for (const el of Array.from(mutedElements)) {
           if (!el || !el.isConnected) continue;
+          if (features.videoCanvasBlock && hiddenByLevel3 && hiddenByLevel3.has && hiddenByLevel3.has(el)) { remaining.add(el); continue; }
           const origMuted = mediaOriginalMuted.get(el);
           try { el.muted = (origMuted === undefined ? false : origMuted); } catch (e) {}
           const origAutoplay = mediaOriginalAutoplay.get(el);
@@ -1485,14 +1487,14 @@
         processQueued = true;
         return;
       }
-      lastProcessTime = Date.now();
+      // Do not touch lastProcessTime here; it is updated only when a pass runs.
       processPending();
     }, delay);
   }
 
   function trimPendingRoots() {
-    // Never drop a subtree silently: when a root is discarded, queue its
-    // element children so its descendants still get processed.
+    // Never drop a subtree silently. Leaves and candidate roots go to
+    // pendingCandidates; when children do not fit, keep the parent root.
     let guard = 0;
     while (pendingRoots.size > MAX_PENDING_ROOTS && guard < MAX_PENDING_ROOTS * 4) {
       guard++;
@@ -1500,13 +1502,25 @@
       if (first.done) break;
       const root = first.value;
       pendingRoots.delete(root);
+      let children = [];
       try {
         if (root && root.isConnected && root.children && root.children.length) {
-          for (const ch of Array.from(root.children)) {
-            if (ch && ch.nodeType === 1 && !isInternal(ch) && pendingRoots.size < MAX_PENDING_ROOTS * 2) pendingRoots.add(ch);
-          }
+          children = Array.from(root.children).filter((ch) => ch && ch.nodeType === 1 && !isInternal(ch));
         }
       } catch (e) {}
+      if (children.length === 0) {
+        // Leaf root (e.g. a single img): keep as a candidate.
+        try { if (root && root.nodeType === 1 && !isInternal(root)) pendingCandidates.push(root); } catch (e) {}
+        continue;
+      }
+      // If all children do not fit, keep the parent instead of dropping.
+      if (pendingRoots.size + children.length > MAX_PENDING_ROOTS * 2) {
+        pendingRoots.add(root);
+        break;
+      }
+      for (const ch of children) pendingRoots.add(ch);
+      // The trimmed root itself is still a candidate for its own subtree.
+      try { pendingCandidates.push(root); } catch (e) {}
     }
   }
 
@@ -1804,9 +1818,19 @@
         if (entry && entry.snapshot) {
           try { href = entry.snapshot.getAttribute("href"); } catch (e) {}
           try { rel = entry.snapshot.getAttribute("rel") || rel; } catch (e) {}
-          ["type", "sizes", "media", "crossorigin", "color"].forEach((a) => {
-            try { const v = entry.snapshot.getAttribute(a); if (v !== null) attrs[a] = v; } catch (e) {}
-          });
+          try {
+            const snapAttrs = entry.snapshot.attributes || [];
+            for (let i = 0; i < snapAttrs.length; i++) {
+              const a = snapAttrs[i];
+              if (!a || !a.name) continue;
+              if (a.name === "href" || a.name === "rel") continue;
+              attrs[a.name] = a.value;
+            }
+          } catch (e) {
+            ["type", "sizes", "media", "crossorigin", "color"].forEach((a) => {
+              try { const v = entry.snapshot.getAttribute(a); if (v !== null) attrs[a] = v; } catch (e2) {}
+            });
+          }
         }
         if ((href === null || href === undefined || href === BLANK_FAVICON) && entry && entry.originalHref && entry.originalHref !== BLANK_FAVICON) href = entry.originalHref;
         if (href && href !== BLANK_FAVICON) collected.push({ rel: rel, href: href, attrs: attrs });
@@ -2193,6 +2217,8 @@
 
     // A navigation starts a fresh page: allow reading view again.
     if (readingDismissedUrl && readingDismissedUrl !== location.href) readingDismissedUrl = "";
+    // Level dropped below MAX: allow reading view again.
+    if (appliedEffectiveLevel < 3) readingDismissedUrl = "";
 
     // MAX on an article page: try reading view only after Readability succeeds.
     // Do not restoreTo(0) before trying; on failure keep MAX effects and retry later.
@@ -2209,11 +2235,12 @@
             if (attempt >= retryDelays.length) return;
             setTimeout(() => {
               try {
-                if (gen !== activeApplyGen || !enabled || !levelDrivenPath() || appliedEffectiveLevel < 3 || location.href !== retryUrl || readingMode) return;
+                if (gen !== activeApplyGen || !enabled || !levelDrivenPath() || appliedEffectiveLevel < 3 || location.href !== retryUrl || readingMode || readingDismissedUrl === location.href) return;
                 // Do not switch to reading view while the user is interacting.
                 if (Date.now() - lastUserInteractionAt < 2500) {
                   readingAttemptKey = "";
-                  setTimeout(() => { try { scheduleRetry(attempt); } catch (e) {} }, 2500);
+                  // Retry with no delay instead of waiting another 2.5s.
+                  setTimeout(() => { try { scheduleRetry(attempt); } catch (e) {} }, 0);
                   return;
                 }
                 const k2 = retryUrl + "\n" + (readingImages ? "1" : "0");
@@ -2550,7 +2577,7 @@
         closeBtn.type = "button";
         closeBtn.setAttribute("data-db-internal", "1");
         closeBtn.textContent = "リーディング表示を閉じる";
-        closeBtn.style.cssText = "float:right;margin:0 0 12px 12px;padding:6px 12px;border:1px solid #999;border-radius:6px;background:#f4f4f4;color:#222;font-size:13px;font-family:system-ui,sans-serif;cursor:pointer;";
+        closeBtn.style.cssText = "position:sticky;top:8px;float:right;margin:0 0 12px 12px;padding:6px 12px;border:1px solid #999;border-radius:6px;background:#f4f4f4;color:#222;font-size:13px;font-family:system-ui,sans-serif;cursor:pointer;z-index:1;";
         closeBtn.addEventListener("click", (e) => {
           try { e.preventDefault(); readingDismissedUrl = location.href; exitReadingMode(false); } catch (err) {}
         });

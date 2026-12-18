@@ -19,13 +19,19 @@
   const expiryEl = document.getElementById("expiry");
 
   function show(url) {
-    el.textContent = "対象: " + url;
+    let display = url;
+    try {
+      const u = new URL(url);
+      display = u.hostname + (u.pathname && u.pathname !== "/" ? u.pathname : "");
+    } catch (e) {}
+    el.textContent = "対象: " + display;
     if (lowerBtn) lowerBtn.disabled = false;
     renderInfo(url);
   }
 
   function showUnknown() {
     el.textContent = "元のURLを取得できませんでした。ブラウザの戻るボタンで戻ってください。";
+    if (reasonEl) reasonEl.textContent = "原因: URL取得中…";
   }
 
   function hostOf(url) {
@@ -54,12 +60,19 @@
       if (esc && typeof esc.expiresAt === "number" && now > esc.expiresAt) {
         reasons.push("24時間の脱出期限（" + formatTime(esc.expiresAt) + "）が切れたため、元のブロック設定に戻りました。");
       }
+      const notices = (data.expiredEscapeNotices && typeof data.expiredEscapeNotices === "object") ? data.expiredEscapeNotices : {};
+      const notice = notices[host];
+      if (notice && typeof notice.expiresAt === "number") {
+        reasons.push("期限切れで戻った（" + formatTime(notice.expiresAt) + "）。");
+      }
       const domains = (S.normalizeDomains ? S.normalizeDomains(data.blockedDomains || []) : (data.blockedDomains || []));
       const matched = domains.find((d) => (S.hostMatchesDomain ? S.hostMatchesDomain(host, d) : host === d));
       if (matched) reasons.push("ブロック対象ドメイン「" + matched + "」が登録されていて、");
       const eff = S.resolveEffective ? S.resolveEffective(data, host, now) : null;
       if (reasonEl) {
-        let text = reasons.length ? reasons.join("") + "有効レベルが MAX のためブロックしています。" : "有効レベルが MAX のためブロックしています。";
+        const lvl = eff ? eff.level : null;
+        const cause = (lvl !== null && lvl >= 3) ? "有効レベルが MAX のためブロックしています。" : ("有効レベルが " + lvl + " のためブロックしています。");
+        let text = reasons.length ? reasons.join("") + cause : cause;
         if (eff) text += "（現在の有効レベル: " + eff.level + "）";
         reasonEl.textContent = "原因: " + text;
       }
@@ -97,6 +110,7 @@
     setTimeout(() => ask(triesLeft - 1), 300);
   }
 
+  if (reasonEl) reasonEl.textContent = "原因: URL取得中…";
   ask(8);
   try {
     chrome.storage.local.get(["dnrError"], (data) => {
@@ -114,6 +128,7 @@
   // The existing site custom set is backed up and restored at expiry.
   if (lowerBtn) lowerBtn.addEventListener("click", function () {
     if (lowerBtn.disabled) return;
+    lowerBtn.disabled = true;
     const host = hostOf(orig);
     if (!host) {
       el.textContent = "元のURLが分からないため、このサイトだけの設定を変更できません。ブラウザの戻るボタンで戻ってください。";
@@ -122,6 +137,7 @@
     chrome.storage.local.get(["enabled", "globalLevel", "siteOverrides", "mode", "customSettings", "siteCustomSettings", "siteCustomModes", "disabledSites", "escapeOverrides"], function (data) {
       if (chrome.runtime.lastError) {
         el.textContent = "保存できませんでした。拡張を再読み込みしてからやり直してください。";
+        lowerBtn.disabled = false;
         return;
       }
       const now = Date.now();
@@ -149,6 +165,7 @@
       chrome.storage.local.set({ siteCustomModes: modes, siteCustomSettings: siteCustom, escapeOverrides: escapeOverrides }, function () {
         if (chrome.runtime.lastError) {
           el.textContent = "保存できませんでした。拡張を再読み込みしてからやり直してください。";
+          lowerBtn.disabled = false;
           return;
         }
         finishEscape();

@@ -61,4 +61,10 @@
   try {
     document.addEventListener("DOMContentLoaded", load, { once: true });
   } catch (e) {}
+  try {
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== "local") return;
+      try { load(); } catch (e) {}
+    });
+  } catch (e) {}
 })();
