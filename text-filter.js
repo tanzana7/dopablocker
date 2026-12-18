@@ -23,6 +23,7 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
   let errorCount = 0;
   let lastError = "";
   let invalidKey = false;
+  let creditLimitUntil = 0;
   // Failed texts back off (5s, 10s, ... up to 5 min) so a failing candidate
   // is not resent on every scan.
   const failures = new Map();
@@ -46,7 +47,8 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
   function pruneFailures() {
     const now = Date.now();
     for (const [text, f] of Array.from(failures.entries())) {
-      if (!f || typeof f.until !== "number" || f.until <= now) failures.delete(text);
+      if (!f || typeof f.count !== "number") failures.delete(text);
+      else if (f.until > 0 && f.until <= now) f.until = 0;
     }
   }
   let styleNode = null;
@@ -272,6 +274,10 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
 
   async function flush() {
     timer = null;
+    if (Date.now() < creditLimitUntil) {
+      timer = setTimeout(flush, Math.max(100, creditLimitUntil - Date.now()));
+      return;
+    }
     if (!active || !root.chrome || !root.chrome.runtime) return;
     const batch = Array.from(queued).sort((a, b) => priority(a) - priority(b)).slice(0, 10);
     batch.forEach((item) => queued.delete(item));
@@ -284,6 +290,7 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
       });
       if (requestGen !== gen || !active) return;
       const creditLimit = !!(response && response.reason === "credit limit");
+      if (creditLimit) creditLimitUntil = Date.now() + 60000;
       if (!response || !response.ok || !Array.isArray(response.results)) {
         errorCount += batch.length;
         lastError = response && response.reason ? response.reason : "request failed";
@@ -291,7 +298,9 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
         batch.forEach((item) => { processed.delete(item.target); if (item && item.source) sourceTexts.delete(item.source); });
         return;
       }
-      if (response.invalidKey) invalidKey = true;
+      errorCount = 0;
+      lastError = "";
+      invalidKey = response.invalidKey === true;
       response.results.forEach((result, index) => {
         const item = batch[index];
         const state = item && targetStates.get(item.target);

@@ -1095,7 +1095,7 @@
       if (!features.mediaMute) {
         for (const el of Array.from(mutedElements)) {
           if (!el || !el.isConnected) continue;
-          if (features.videoCanvasBlock && hiddenByLevel3 && hiddenByLevel3.has && hiddenByLevel3.has(el)) continue;
+          if (features.videoCanvasBlock && hiddenByLevel3 && hiddenByLevel3.has(el)) continue;
           const origMuted = mediaOriginalMuted.get(el);
           try { el.muted = (origMuted === undefined ? false : origMuted); } catch (e) {}
           const origAutoplay = mediaOriginalAutoplay.get(el);
@@ -1494,14 +1494,28 @@
   }
 
   function trimPendingRoots() {
-    // Never drop a subtree silently. Leaves and candidate roots go to
-    // pendingCandidates; when children do not fit, keep the parent root.
+    // Keep pendingRoots at or below MAX_PENDING_ROOTS. Expanding a root is only
+    // done when it still fits; otherwise the root is dropped on the next pass
+    // and its parent is re-queued so the subtree is not lost.
+    const seen = new Set();
     let guard = 0;
     while (pendingRoots.size > MAX_PENDING_ROOTS && guard < MAX_PENDING_ROOTS * 4) {
       guard++;
       const first = pendingRoots.values().next();
       if (first.done) break;
       const root = first.value;
+      if (seen.has(root)) {
+        // Could not trim this root by expansion; drop it and re-queue parent.
+        pendingRoots.delete(root);
+        try {
+          const parent = root && root.parentNode;
+          if (parent && parent.nodeType === 1 && !isInternal(parent) && !pendingRoots.has(parent) && pendingRoots.size < MAX_PENDING_ROOTS) {
+            pendingRoots.add(parent);
+          }
+        } catch (e) {}
+        continue;
+      }
+      seen.add(root);
       pendingRoots.delete(root);
       let children = [];
       try {
@@ -1510,17 +1524,15 @@
         }
       } catch (e) {}
       if (children.length === 0) {
-        // Leaf root (e.g. a single img): keep as a candidate.
         try { if (root && root.nodeType === 1 && !isInternal(root) && pendingCandidates.length < MAX_PENDING_CANDIDATES) pendingCandidates.push(root); } catch (e) {}
         continue;
       }
-      // If all children do not fit, keep the parent instead of dropping.
       if (pendingRoots.size + children.length > MAX_PENDING_ROOTS) {
+        // Does not fit now; restore and mark seen so it is dropped next pass.
         pendingRoots.add(root);
-        break;
+        continue;
       }
       for (const ch of children) pendingRoots.add(ch);
-      // The trimmed root itself is still a candidate for its own subtree.
       try { if (pendingCandidates.length < MAX_PENDING_CANDIDATES) pendingCandidates.push(root); } catch (e) {}
     }
   }
@@ -1910,7 +1922,7 @@
             try {
               if (features.favicon) { pendingFaviconRestoreDescriptors = null; return; }
               appendAll(pendingFaviconRestoreDescriptors || descriptors);
-              if (!hasBlankFaviconLink() || faviconRestoreAttempts >= 3) pendingFaviconRestoreDescriptors = null;
+              pendingFaviconRestoreDescriptors = null;
             } catch (e) { pendingFaviconRestoreDescriptors = null; }
           }, retryDelay);
         } else {
@@ -1980,6 +1992,8 @@
         for (const el of Array.from(mutedElements)) {
           if (!el) continue;
           if (!el.isConnected) { remaining.add(el); continue; }
+          // videoCanvasBlock で隠れている動画は unmute しない（元の muted 情報を保持）。
+          if (n.videoCanvasBlock === true && hiddenByLevel3 && hiddenByLevel3.has(el)) { remaining.add(el); continue; }
           const origMuted = mediaOriginalMuted.get(el);
           try { el.muted = (origMuted === undefined ? false : origMuted); } catch (e) {}
           const origAutoplay = mediaOriginalAutoplay.get(el);
@@ -2243,7 +2257,6 @@
                   readingAttemptKey = "";
                   const wait = Math.max(0, 2500 - (Date.now() - lastUserInteractionAt)) + 50;
                   setTimeout(() => { try { scheduleRetry(attempt, 0); } catch (e) {} }, wait);
-                  return;
                   return;
                 }
                 const k2 = retryUrl + "\n" + (readingImages ? "1" : "0");

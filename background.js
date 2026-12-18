@@ -798,6 +798,10 @@ importScripts("shared.js", "llm-text-filter.js");
             return;
           }
           if (!res.ok) {
+            if (res.status === 401 || res.status === 403) {
+              lastTextFilterInvalidKey = true;
+              try { chrome.storage.local.set({ textFilterInvalidKey: true }, () => { void chrome.runtime.lastError; }); } catch (e) {}
+            }
             try { DBLog.log("model_classify", host, { ok: false, reason: "http " + res.status, durationMs: Date.now() - classifyStartedAt }); } catch (e) {}
             sendResponse({ ok: false, reason: "http " + res.status });
             return;

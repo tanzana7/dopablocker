@@ -14,6 +14,12 @@
 
   function getStorage(keys) { return new Promise((resolve) => chrome.storage.local.get(keys, (r) => resolve(r || {}))); }
   function setStorage(obj) { return new Promise((resolve) => { try { chrome.storage.local.set(obj, () => { if (chrome.runtime.lastError) { resolve(false); return; } resolve(true); }); } catch (e) { resolve(false); } }); }
+  let saveQueue = Promise.resolve();
+  function setStorageSerialized(obj) {
+    const run = () => setStorage(obj);
+    saveQueue = saveQueue.then(run, run);
+    return saveQueue;
+  }
 
   function normalizeDomains(lines) {
     return new Promise((resolve) => {
@@ -44,6 +50,7 @@
     if (el.id === "domains") return "domains";
     if (el.id === "apiKey" || el.id === "textFilterEnabled") return "textfilter";
     if (el.id === "model" || el.id === "stackId" || el.name === "mode") return "model";
+    if (el.getAttribute && el.getAttribute("data-feat")) return "custom";
     return "global";
   }
   function setText(id, msg) {
@@ -112,7 +119,7 @@
         const expiry2 = (fresh.siteOverrideExpiry && typeof fresh.siteOverrideExpiry === "object") ? fresh.siteOverrideExpiry : {};
         const escapeOverrides = (fresh.escapeOverrides && typeof fresh.escapeOverrides === "object") ? fresh.escapeOverrides : {};
         if (!custom || custom[k] === undefined) { delete expiry2[k]; delete escapeOverrides[k]; }
-        const ok = await setStorage({ siteOverrides: ov, siteOverrideExpiry: expiry2, escapeOverrides: escapeOverrides });
+        const ok = await setStorageSerialized({ siteOverrides: ov, siteOverrideExpiry: expiry2, escapeOverrides: escapeOverrides });
         if (!ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
         renderOverrides();
       });
@@ -137,7 +144,7 @@
         const modes = normalizeSiteCustomModes(fresh.siteCustomModes);
         delete custom[k];
         delete modes[k];
-        const ok = await setStorage({ escapeOverrides: escapeOverrides, siteCustomSettings: custom, siteCustomModes: modes });
+        const ok = await setStorageSerialized({ escapeOverrides: escapeOverrides, siteCustomSettings: custom, siteCustomModes: modes });
         if (!ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
         renderOverrides();
         renderSiteCustomSettings();
@@ -191,7 +198,7 @@
         const expiry2 = (fresh.siteOverrideExpiry && typeof fresh.siteOverrideExpiry === "object") ? fresh.siteOverrideExpiry : {};
         const escapeOverrides = (fresh.escapeOverrides && typeof fresh.escapeOverrides === "object") ? fresh.escapeOverrides : {};
         if (!overrides || overrides[k] === undefined) { delete expiry2[k]; delete escapeOverrides[k]; }
-        const ok = await setStorage({ siteCustomSettings: m, siteCustomModes: modes, siteOverrideExpiry: expiry2, escapeOverrides: escapeOverrides });
+        const ok = await setStorageSerialized({ siteCustomSettings: m, siteCustomModes: modes, siteOverrideExpiry: expiry2, escapeOverrides: escapeOverrides });
         if (!ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
         renderSiteCustomSettings();
         renderOverrides();
@@ -220,7 +227,7 @@
         const fresh = await getStorage(["disabledSites"]);
         const next = Object.assign({}, normalizeDisabledSites(fresh.disabledSites));
         delete next[k];
-        const ok = await setStorage({ disabledSites: next });
+        const ok = await setStorageSerialized({ disabledSites: next });
         if (!ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
         renderDisabledSites();
       });
@@ -252,13 +259,21 @@
     const data = await getStorage(["adaptionApiKey", "textFilterEnabled", "classifierMode", "textFilterInvalidKey"]);
     const key = String(data.adaptionApiKey || "").trim();
     const tfOn = data.textFilterEnabled === true || ($("textFilterEnabled") && $("textFilterEnabled").checked);
-    if ($("textFilterStatus") && !$("textFilterStatus").textContent) {
-      if (data.textFilterInvalidKey === true) $("textFilterStatus").textContent = "キーが無効です。Adaption API キーを確認してください。";
-      else if (tfOn && !key) $("textFilterStatus").textContent = "注意: Adaption API キーが空欄です。このままでは文章フィルターは動作しません。";
+    const tfEl = $("textFilterStatus");
+    if (tfEl) {
+      const current = tfEl.textContent || "";
+      const isWarn = current.indexOf("無効") >= 0 || current.indexOf("空欄") >= 0;
+      if (data.textFilterInvalidKey === true) tfEl.textContent = "キーが無効です。Adaption API キーを確認してください。";
+      else if (tfOn && !key) tfEl.textContent = "注意: Adaption API キーが空欄です。このままでは文章フィルターは動作しません。";
+      else if (isWarn) tfEl.textContent = "";
     }
     const modelOn = data.classifierMode === "model";
-    if ($("modelStatus") && !$("modelStatus").textContent && modelOn && !key) {
-      $("modelStatus").textContent = "注意: Adaption API キーが空欄です。このままではモデル判定は動かず、ルール判定になります。";
+    const modelEl = $("modelStatus");
+    if (modelEl) {
+      const current = modelEl.textContent || "";
+      const isWarn = current.indexOf("空欄") >= 0;
+      if (modelOn && !key) modelEl.textContent = "注意: Adaption API キーが空欄です。このままではモデル判定は動かず、ルール判定になります。";
+      else if (isWarn) modelEl.textContent = "";
     }
   }
 
@@ -296,7 +311,7 @@
   $("globalLevel").addEventListener("change", async (e) => {
     const before = await getStorage(["globalLevel"]);
     const prev = String(clampLevel(before.globalLevel, 0));
-    const ok = await setStorage({ globalLevel: clampLevel(parseInt(e.target.value, 10), 1), mode: "level" });
+    const ok = await setStorageSerialized({ globalLevel: clampLevel(parseInt(e.target.value, 10), 1), mode: "level" });
     if (!ok) { e.target.value = prev; setText("globalStatus", "保存できませんでした。"); return; }
     setText("globalStatus", "保存しました");
     clearUnsaved("global");
@@ -304,7 +319,7 @@
   });
   $("enabled").addEventListener("change", async (e) => {
     const prev = !e.target.checked;
-    const ok = await setStorage({ enabled: e.target.checked });
+    const ok = await setStorageSerialized({ enabled: e.target.checked });
     if (!ok) { e.target.checked = prev; setText("globalStatus", "保存できませんでした。"); return; }
     setText("globalStatus", "保存しました");
     clearUnsaved("global");
@@ -313,7 +328,7 @@
   const sb = $("siteBlockerEnabled");
   if (sb) sb.addEventListener("change", async (e) => {
     const prev = !e.target.checked;
-    const ok = await setStorage({ siteBlockerEnabled: e.target.checked });
+    const ok = await setStorageSerialized({ siteBlockerEnabled: e.target.checked });
     if (!ok) { e.target.checked = prev; setText("globalStatus", "保存できませんでした。"); return; }
     setText("globalStatus", "保存しました");
     clearUnsaved("global");
@@ -324,7 +339,7 @@
     const lines = $("domains").value.split("\n");
     const res = await normalizeDomains(lines);
     if (!res.ok) { setText("domainStatus", "保存できませんでした。"); return; }
-    const okDomains = await setStorage({ blockedDomains: res.valid });
+    const okDomains = await setStorageSerialized({ blockedDomains: res.valid });
     if (!okDomains) { setText("domainStatus", "保存できませんでした。"); return; }
     $("domains").value = res.valid.join("\n");
     let msg = "保存しました";
@@ -346,7 +361,7 @@
     }
     for (const k of Object.keys(expiry)) { if (!custom || custom[k] === undefined) delete expiry[k]; }
     for (const k of Object.keys(escapeOverrides)) { if (!custom || custom[k] === undefined) delete escapeOverrides[k]; }
-    const ok = await setStorage({ siteOverrides: {}, siteOverrideExpiry: expiry, escapeOverrides: escapeOverrides });
+    const ok = await setStorageSerialized({ siteOverrides: {}, siteOverrideExpiry: expiry, escapeOverrides: escapeOverrides });
     if (!ok) { setText("domainStatus", "保存できませんでした。"); return; }
     renderOverrides();
   });
@@ -367,7 +382,7 @@
     for (const k of Object.keys(modes)) {
       if (!overrides || overrides[k] === undefined) { delete expiry[k]; delete escapeOverrides[k]; }
     }
-    const ok = await setStorage({ siteCustomSettings: {}, siteCustomModes: {}, siteOverrideExpiry: expiry, escapeOverrides: escapeOverrides });
+    const ok = await setStorageSerialized({ siteCustomSettings: {}, siteCustomModes: {}, siteOverrideExpiry: expiry, escapeOverrides: escapeOverrides });
     if (!ok) { setText("domainStatus", "保存できませんでした。"); return; }
     renderSiteCustomSettings();
     renderOverrides();
@@ -387,7 +402,7 @@
   });
   const clearLogsBtn = $("clearLogsBtn");
   if (clearLogsBtn) clearLogsBtn.addEventListener("click", async () => {
-    await setStorage({ dbLogs: [] });
+    await setStorageSerialized({ dbLogs: [] });
     renderLogs();
   });
   const downloadLogsBtn = $("downloadLogsBtn");
@@ -420,7 +435,7 @@
     // imageRemove and imageFrame are exclusive; imageRemove wins.
     if (cs.imageRemove && cs.imageFrame) cs.imageFrame = false;
     const normalized = normalizeCustomSettings(cs);
-    const ok = await setStorage({ customSettings: normalized, mode: "custom" });
+    const ok = await setStorageSerialized({ customSettings: normalized, mode: "custom" });
     if (!ok) { setText("customStatus", "保存できませんでした"); return; }
     document.querySelectorAll("[data-feat]").forEach((cb) => { cb.checked = !!normalized[cb.getAttribute("data-feat")]; });
     setText("customStatus", "保存しました（カスタムモードを有効にしました）");
@@ -428,7 +443,7 @@
     setTimeout(() => setText("customStatus", ""), 3000);
   });
   $("disableCustom").addEventListener("click", async () => {
-    const ok = await setStorage({ mode: "level" });
+    const ok = await setStorageSerialized({ mode: "level" });
     if (!ok) { setText("customStatus", "保存できませんでした"); return; }
     setText("customStatus", "カスタムモードをオフにしました");
     clearUnsaved("custom");
@@ -441,7 +456,7 @@
     const apiKey = $("apiKey").value.trim();
     const modelId = $("model").value.trim();
     const stackId = $("stackId").value.trim();
-    const ok = await setStorage({
+    const ok = await setStorageSerialized({
       classifierMode: mode,
       adaptionApiKey: apiKey,
       adaptionModel: modelId,
@@ -457,11 +472,11 @@
     }
     try { refreshKeyWarnings(); } catch (e) {}
     clearUnsaved("model");
-    setTimeout(() => { try { refreshKeyWarnings(); } catch (e) {} }, 6000);
+    setTimeout(() => { try { setText("modelStatus", ""); refreshKeyWarnings(); } catch (e) {} }, 6000);
   });
 
   $("saveTextFilter").addEventListener("click", async () => {
-    const ok = await setStorage({
+    const ok = await setStorageSerialized({
       textFilterEnabled: $("textFilterEnabled").checked,
       adaptionApiKey: $("apiKey").value.trim(),
       textFilterInvalidKey: false,
@@ -480,7 +495,7 @@
     }
     try { refreshKeyWarnings(); } catch (e) {}
     clearUnsaved("textfilter");
-    setTimeout(() => { try { refreshKeyWarnings(); } catch (e) {} }, 6000);
+    setTimeout(() => { try { setText("textFilterStatus", ""); refreshKeyWarnings(); } catch (e) {} }, 6000);
   });
   $("clearTextFilterCache").addEventListener("click", () => {
     chrome.runtime.sendMessage({ type: "clearTextFilterCache" }, (res) => {

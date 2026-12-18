@@ -31,7 +31,7 @@
 
   function showUnknown() {
     el.textContent = "元のURLを取得できませんでした。ブラウザの戻るボタンで戻ってください。";
-    if (reasonEl) reasonEl.textContent = "原因: URL取得中…";
+    if (reasonEl) reasonEl.textContent = "原因: 元のURLを取得できませんでした。";
   }
 
   function hostOf(url) {
@@ -49,7 +49,7 @@
   function renderInfo(url) {
     const host = hostOf(url);
     if (!host) return;
-    chrome.storage.local.get(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "escapeOverrides", "siteCustomSettings", "siteCustomModes", "disabledSites", "blockedDomains", "siteBlockerEnabled", "mode", "customSettings"], function (data) {
+    chrome.storage.local.get(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "escapeOverrides", "siteCustomSettings", "siteCustomModes", "disabledSites", "blockedDomains", "siteBlockerEnabled", "mode", "customSettings", "expiredEscapeNotices"], function (data) {
       if (chrome.runtime.lastError || !data) return;
       const now = Date.now();
       const escMap = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : {};
@@ -60,7 +60,14 @@
       if (esc && typeof esc.expiresAt === "number" && now > esc.expiresAt) {
         reasons.push("24時間の脱出期限（" + formatTime(esc.expiresAt) + "）が切れたため、元のブロック設定に戻りました。");
       }
-      const notices = (data.expiredEscapeNotices && typeof data.expiredEscapeNotices === "object") ? data.expiredEscapeNotices : {};
+      const rawNotices = (data.expiredEscapeNotices && typeof data.expiredEscapeNotices === "object") ? data.expiredEscapeNotices : {};
+      const maxAge = 7 * 24 * 60 * 60 * 1000;
+      const notices = {};
+      for (const k of Object.keys(rawNotices)) {
+        const n = rawNotices[k];
+        const at = (n && typeof n.at === "number") ? n.at : (n && typeof n.expiresAt === "number" ? n.expiresAt : 0);
+        if (n && typeof n.expiresAt === "number" && Date.now() - at <= maxAge) notices[k] = n;
+      }
       const notice = notices[host];
       if (notice && typeof notice.expiresAt === "number") {
         reasons.push("期限切れで戻った（" + formatTime(notice.expiresAt) + "）。");
@@ -69,6 +76,8 @@
           delete nextNotices[host];
           chrome.storage.local.set({ expiredEscapeNotices: nextNotices }, () => { void chrome.runtime.lastError; });
         } catch (e) {}
+      } else if (Object.keys(notices).length !== Object.keys(rawNotices).length) {
+        try { chrome.storage.local.set({ expiredEscapeNotices: notices }, () => { void chrome.runtime.lastError; }); } catch (e) {}
       }
       const domains = (S.normalizeDomains ? S.normalizeDomains(data.blockedDomains || []) : (data.blockedDomains || []));
       const matched = domains.find((d) => (S.hostMatchesDomain ? S.hostMatchesDomain(host, d) : host === d));
@@ -147,6 +156,12 @@
         return;
       }
       const now = Date.now();
+    const existingEscape = (data.escapeOverrides && data.escapeOverrides[host]) ? data.escapeOverrides[host] : null;
+    if (existingEscape && typeof existingEscape.expiresAt === "number" && now < existingEscape.expiresAt) {
+      el.textContent = "すでに解除中です。";
+      if (lowerBtn) lowerBtn.disabled = false;
+      return;
+    }
       const expiresAt = now + 24 * 60 * 60 * 1000;
       const eff = S.resolveEffective ? S.resolveEffective(data || {}, host, now) : { features: normalizeCustomSettings(null) };
       const baseFeatures = (eff && eff.features) ? eff.features : normalizeCustomSettings(null);

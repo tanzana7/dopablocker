@@ -112,7 +112,7 @@
   function overrideLocked() {
     const inh = inheritedOverride();
     const inherited = !!(inh && inh.key && inh.key !== host && typeof overrides[host] !== "number");
-    return levelLocked() || !isHttpPage || !host || inherited;
+    return levelLocked() || !isHttpPage || !host || (inherited && !siteCustomMode);
   }
 
   function syntheticLevel(settings) {
@@ -405,12 +405,25 @@
     const scope = $("scopeHint");
     if (scope) {
       if (!isEnabled) scope.textContent = "拡張全体がオフのため、全サイトで有効レベル 0 です。";
-      else if (siteDisabled) scope.textContent = "このサイトは電源ボタンで OFF です。ON にすると、全サイト共通のレベルが適用されます。";
+      else if (siteDisabled) scope.textContent = "このサイトは電源ボタンで OFF です。ON にすると、このサイトの上書き設定が適用されます。";
       else scope.textContent = "このスライダーは全サイト共通の設定です。このサイトだけを変えるには、電源ボタンか「詳細を表示」のサイト上書きを使います。";
       scope.hidden = !scope.textContent;
     }
     const enableAll = $("enableAllBtn");
     if (enableAll) enableAll.hidden = isEnabled;
+  }
+
+  async function updateBlockBadge() {
+    const badge = $("blockBadge");
+    if (!badge) return;
+    try {
+      const data = await getStorage(["siteBlockerEnabled", "blockedDomains"]);
+      const blockerEnabled = data.siteBlockerEnabled !== false;
+      const blockedDomains = (S.normalizeDomains ? S.normalizeDomains(data.blockedDomains || []) : (data.blockedDomains || []));
+      const isBlocked = !!(host && blockedDomains.some((d) => (S.hostMatchesDomain ? S.hostMatchesDomain(host, d) : host === d)));
+      badge.textContent = blockerEnabled ? "ブロック対象" : "ブロッカーOFF";
+      badge.hidden = !isBlocked;
+    } catch (e) {}
   }
 
   function setControlsEnabled(enabled) {
@@ -495,14 +508,7 @@
     if (reloadTabBtnInit) reloadTabBtnInit.disabled = !isHttpPage;
 
     // Block target badge
-    const badge = $("blockBadge");
-    if (badge) {
-      const blockerEnabled = data.siteBlockerEnabled !== false;
-      const blockedDomains = (S.normalizeDomains ? S.normalizeDomains(data.blockedDomains || []) : (data.blockedDomains || []));
-      const isBlocked = host && blockedDomains.some((d) => (S.hostMatchesDomain ? S.hostMatchesDomain(host, d) : host === d));
-      badge.textContent = blockerEnabled ? "ブロック対象" : "ブロッカーOFF";
-      badge.hidden = !(isBlocked || !blockerEnabled);
-    }
+    await updateBlockBadge();
 
     // Override residual warning
     updateOverrideResidual(data, host);
@@ -517,7 +523,12 @@
     setTimeout(refreshDebug, 1500);
     if (debugPollId) clearInterval(debugPollId);
     debugPollId = setInterval(() => { if (document.hidden) return; try { refreshDebug(); } catch (e) {} }, 5000);
-    } finally { try { syncPower(); syncDisabled(); paintAll(); } catch (e) {} }
+    } finally { try {
+      ["enableAllBtn","toggleMoreBtn","optionsBtn","textFilterOptionsLink","clearOverrideResidualBtn","reloadTabBtnInline","reloadTabBtn"].forEach((id) => { const el = $(id); if (el) el.disabled = false; });
+      const reloadInline = $("reloadTabBtnInline"); if (reloadInline) reloadInline.disabled = !isHttpPage;
+      const reloadTab = $("reloadTabBtn"); if (reloadTab) reloadTab.disabled = !isHttpPage;
+      syncPower(); syncDisabled(); paintAll();
+    } catch (e) {} }
   }
 
   // Show the direct override, the inherited parent-domain override, or global.
@@ -620,6 +631,13 @@
     paintLevelLockReason();
     if (info.textFilter) renderTextFilterStatus(info.textFilter.hasApiKey, info.textFilter);
     try {
+      const kd = await getStorage(["textFilterInvalidKey"]);
+      if (kd && kd.textFilterInvalidKey === true) {
+        const tel = $("textFilterStatus");
+        if (tel) { tel.textContent = "キーが無効です。設定で Adaption API キーを確認してください。"; tel.classList.add("warn"); }
+      }
+    } catch (e) {}
+    try {
       const ldata = await getStorage(["dbLogs"]);
       const logs = Array.isArray(ldata.dbLogs) ? ldata.dbLogs : [];
       const effForLog = typeof lastEffectiveLevel === "number" ? lastEffectiveLevel : fallbackLevel();
@@ -695,6 +713,7 @@
         customSettings = seeded;
         currentMode = "custom";
       }
+      renderOverrideHint(currentLevel);
       paintGlobalFeats();
       syncCustomPanel();
       paintAll();
@@ -759,10 +778,11 @@
     let toCustom = false;
     if (idx === SITE_CUSTOM_INDEX) {
       toCustom = true;
+      const needSeed = !siteCustomSettingsOf(findSiteCustomSettingsForHost(siteCustomSettings, host));
+      const seedLevel = needSeed ? effectiveNow().level : null;
       delete overrides[host];
       siteCustomModes[host] = true;
-      if (!siteCustomSettingsOf(findSiteCustomSettingsForHost(siteCustomSettings, host))) {
-        const seedLevel = effectiveNow().level;
+      if (needSeed) {
         const seeded = (S.levelFeatures ? S.levelFeatures(seedLevel) : normalizeCustomSettings({}));
         if (seeded && seeded.imageRemove) seeded.imageFrame = false;
         siteCustomSettings[host] = Object.assign({}, normalizeCustomSettings(seeded));
@@ -771,17 +791,28 @@
     } else {
       const level = OVERRIDE_STEPS[idx];
       if (level === null) delete overrides[host]; else overrides[host] = level;
-      delete siteCustomModes[host];
-      patch = { siteOverrides: overrides, siteCustomModes: siteCustomModes };
+      if (!(escPrev && escPrev.has)) delete siteCustomModes[host];
+      patch = { siteOverrides: overrides, siteCustomModes: siteCustomModes, siteCustomSettings: siteCustomSettings };
     }
 
+    const escEntry = (data.escapeOverrides && data.escapeOverrides[host]) ? data.escapeOverrides[host] : null;
+    const escPrev = escEntry && escEntry.prev;
     // A manual commit clears the temporary escape for this host in the same patch.
     const nextExpiry = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? Object.assign({}, data.siteOverrideExpiry) : {};
     delete nextExpiry[host];
     const nextEscape = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? Object.assign({}, data.escapeOverrides) : {};
     delete nextEscape[host];
+    // When leaving an escape, restore the backed-up previous custom set.
+    if (escPrev && escPrev.has && idx !== SITE_CUSTOM_INDEX) {
+      if (escPrev.settings) siteCustomSettings[host] = escPrev.settings; else delete siteCustomSettings[host];
+      if (escPrev.mode) siteCustomModes[host] = true; else delete siteCustomModes[host];
+    }
     patch.siteOverrideExpiry = nextExpiry;
     patch.escapeOverrides = nextEscape;
+    if (idx !== SITE_CUSTOM_INDEX) {
+      patch.siteCustomSettings = siteCustomSettings;
+      patch.siteCustomModes = siteCustomModes;
+    }
     try { updateOverrideResidual({ escapeOverrides: escapeOverrides }, host); } catch (e) {}
 
     if (!(await save(patch))) {
@@ -794,6 +825,8 @@
 
     siteOverrideExpiry = nextExpiry;
     escapeOverrides = nextEscape;
+    siteCustomSettings = (patch.siteCustomSettings !== undefined) ? patch.siteCustomSettings : siteCustomSettings;
+    siteCustomModes = (patch.siteCustomModes !== undefined) ? patch.siteCustomModes : siteCustomModes;
     try { updateOverrideResidual({ escapeOverrides: escapeOverrides }, host); } catch (e) {}
     siteCustomMode = toCustom;
     // This slider owns the per-site settings only; currentMode tracks the
@@ -818,17 +851,29 @@
     syncDisabled();
     paintAll();
 
-    const data = await getStorage(["disabledSites", "siteOverrideExpiry", "escapeOverrides"]);
+    const data = await getStorage(["disabledSites", "siteOverrideExpiry", "escapeOverrides", "siteCustomSettings", "siteCustomModes"]);
     const map = Object.assign({}, normalizeDisabledSites(data.disabledSites));
     const patch = { disabledSites: map };
     let nextExpiry = siteOverrideExpiry;
     let nextEscape = escapeOverrides;
+    let nextSiteCustom = siteCustomSettings;
+    let nextSiteModes = siteCustomModes;
     if (on) {
       delete map[host];
       nextExpiry = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? Object.assign({}, data.siteOverrideExpiry) : {};
       delete nextExpiry[host];
+      const escEntry = (data.escapeOverrides && data.escapeOverrides[host]) ? data.escapeOverrides[host] : null;
+      const prev = escEntry && escEntry.prev;
       nextEscape = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? Object.assign({}, data.escapeOverrides) : {};
       delete nextEscape[host];
+      nextSiteCustom = normalizeSiteCustomSettings(data.siteCustomSettings);
+      nextSiteModes = normalizeSiteCustomModes(data.siteCustomModes);
+      if (prev && prev.has) {
+        if (prev.settings) nextSiteCustom[host] = prev.settings; else delete nextSiteCustom[host];
+        if (prev.mode) nextSiteModes[host] = true; else delete nextSiteModes[host];
+        patch.siteCustomSettings = nextSiteCustom;
+        patch.siteCustomModes = nextSiteModes;
+      }
       patch.siteOverrideExpiry = nextExpiry;
       patch.escapeOverrides = nextEscape;
     } else {
@@ -844,6 +889,7 @@
     disabledSites = map;
     siteOverrideExpiry = nextExpiry;
     escapeOverrides = nextEscape;
+    if (on) { siteCustomSettings = nextSiteCustom; siteCustomModes = nextSiteModes; }
     try { updateOverrideResidual({ escapeOverrides: escapeOverrides }, host); } catch (e) {}
     renderOverrideHint(currentLevel);
     await applyToActiveTab();
@@ -959,10 +1005,17 @@
         if (clearResidualBtn) clearResidualBtn.hidden = true;
         return;
       }
+      const escEntry = (escMap[host]) ? escMap[host] : null;
+      const prev = escEntry && escEntry.prev;
       const siteCustom = normalizeSiteCustomSettings(data.siteCustomSettings);
-      delete siteCustom[host];
       const modes = normalizeSiteCustomModes(data.siteCustomModes);
-      delete modes[host];
+      if (prev && prev.has) {
+        if (prev.settings) siteCustom[host] = prev.settings; else delete siteCustom[host];
+        if (prev.mode) modes[host] = true; else delete modes[host];
+      } else {
+        delete siteCustom[host];
+        delete modes[host];
+      }
       const nextEscape = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? Object.assign({}, data.escapeOverrides) : {};
       delete nextEscape[host];
       const expiry = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? Object.assign({}, data.siteOverrideExpiry) : {};
@@ -1002,6 +1055,7 @@
       const normalized = normalizeCustomSettings(cs);
       if (!(await save({ customSettings: normalized }))) { paintGlobalFeats(); return; }
       customSettings = normalized;
+      renderOverrideHint(currentLevel);
       paintGlobalFeats();
       paintAll();
       await applyToActiveTab();
@@ -1033,12 +1087,17 @@
       }
       next[host] = normalized;
       const nextExpiry = Object.assign({}, expiryMap);
-      delete nextExpiry[host];
       const nextEscape = Object.assign({}, escMap);
-      delete nextEscape[host];
+      const activeEscape = !!(escMap[host] && (!escMap[host].expiresAt || nowTs <= escMap[host].expiresAt));
+      if (!activeEscape) {
+        delete nextExpiry[host];
+        delete nextEscape[host];
+      }
       if (!(await save({ siteCustomSettings: next, siteOverrideExpiry: nextExpiry, escapeOverrides: nextEscape }))) { paintSiteFeats(); return; }
       siteCustomSettings = next;
       siteOverrideExpiry = nextExpiry;
+      escapeOverrides = nextEscape;
+      renderOverrideHint(currentLevel);
       paintSiteFeats();
     try { updateOverrideResidual({ escapeOverrides: escapeOverrides }, host); } catch (e) {}
       paintAll();
@@ -1053,6 +1112,7 @@
       if (levelLocked()) { siteBlocker.checked = !siteBlocker.checked; return; }
       const next = siteBlocker.checked;
       if (!(await save({ siteBlockerEnabled: next }))) { siteBlocker.checked = !next; return; }
+      await updateBlockBadge();
       await applyToActiveTab();
       setTimeout(refreshDebug, 300);
     });
