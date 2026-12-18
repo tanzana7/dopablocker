@@ -263,8 +263,11 @@
     return v;
   }
 
-  // Site power switch and site custom mode are both keyed by exact host, so a
-  // subdomain never silently inherits the parent's switch.
+  // Site power defaults to ON: a host is off only when disabledSites holds an
+  // explicit true for it. Absence (never set) and false both mean ON, so a
+  // saved OFF is respected without making new sites start disabled. The
+  // switch and site custom mode are keyed by exact host, so a subdomain never
+  // silently inherits the parent's switch.
   function normalizeTruthyHostMap(map) {
     const out = {};
     if (!map || typeof map !== "object") return out;

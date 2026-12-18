@@ -39,13 +39,13 @@
   function liveDebug(tabId) { return new Promise((resolve) => { if (typeof tabId !== "number") { resolve(null); return; } let done = false; const finish = (v) => { if (!done) { done = true; resolve(v); } }; setTimeout(() => finish(null), 800); try { chrome.tabs.sendMessage(tabId, { type: "db-get-debug" }, { frameId: 0 }, (res) => { if (chrome.runtime.lastError) { finish(null); return; } finish(res && res.ok && res.info ? res.info : null); }); } catch (e) { finish(null); } }); }
 
   const FEATURES = S.CUSTOM_FEATURES || ["mono","favicon","animStop","imageFrame","imageRemove","mediaMute","shortsBlock","videoCanvasBlock","webglDisable"];
-  const LEVEL_NAMES = ["オフ", "軽い", "中", "MAX"];
+  const LEVEL_NAMES = ["なし", "弱め", "強め", "MAX"];
   const LEVEL_EFFECTS = [
-    "0: オフ（画面の抑制なし）",
-    "1: モノクロ",
-    "2: 画像をテキスト枠・自動再生停止",
-    "MAX: 画像削除・記事はリーディング",
-    "カスタム: 機能を個別に選択（MAXより弱くもできます）",
+    "レベル0：画面はそのままです",
+    "レベル1：画面をモノクロにします",
+    "レベル2：画像を文字だけの枠にし、動画の自動再生を止めます",
+    "MAX：画像を消し、記事は読みやすい表示にします",
+    "カスタム：使う機能を自分で選びます",
   ];
   const MAX_LEVEL = LEVEL_NAMES.length - 1;
   const CUSTOM_INDEX = 4;
@@ -53,7 +53,7 @@
   // override and the last step hands the level to the site's own feature set.
   const OVERRIDE_STEPS = [null, 0, 1, 2, 3];
   const SITE_CUSTOM_INDEX = 5;
-  const OVERRIDE_VALUES = ["グローバルに従う", "オフ", "軽い", "中", "MAX"];
+  const OVERRIDE_VALUES = ["共通設定を使う", "なし", "弱め", "強め", "MAX"];
 
   let currentMode = "level";
   let currentClassifierMode = "rule";
@@ -228,9 +228,9 @@
     // set instead of the inherited parent domain.
     const inherited = !siteCustomMode && !!(inh && inh.key && inh.key !== host && typeof overrides[host] !== "number");
     if (valueEl) {
-      if (inherited) valueEl.textContent = "継承中：" + inh.key;
+      if (inherited) valueEl.textContent = "親ドメイン（" + inh.key + "）の設定";
       else valueEl.textContent = i === SITE_CUSTOM_INDEX
-        ? "カスタム（実効レベル " + siteCustomLevel() + "）"
+        ? "カスタム（強さ " + siteCustomLevel() + "）"
         : (OVERRIDE_VALUES[i] || OVERRIDE_VALUES[0]);
     }
     const slider = $("siteOverrideSlider");
@@ -243,26 +243,26 @@
     const el = $("levelSub");
     if (!el) return;
     if (typeof idx === "number" && idx !== sliderIndex()) {
-      el.textContent = idx === CUSTOM_INDEX ? "カスタム（プレビュー）" : "プレビュー: " + (LEVEL_NAMES[idx] || LEVEL_NAMES[0]);
+      el.textContent = "選択中：" + (idx === CUSTOM_INDEX ? "カスタム" : (LEVEL_NAMES[idx] || LEVEL_NAMES[0]));
       return;
     }
     const eff = effectiveNow();
-    if (eff.path === "off") { el.textContent = (!isEnabled ? "拡張全体がオフ" : "このサイトでオフ") + "（有効レベル 0）"; return; }
-    if (eff.path === "siteCustom") { el.textContent = "サイトカスタム 実効レベル " + eff.level; return; }
-    if (eff.path === "override") { el.textContent = "上書き: レベル " + eff.level; return; }
-    if (eff.path === "custom") { el.textContent = "全体カスタム 実効レベル " + eff.level; return; }
+    if (eff.path === "off") { el.textContent = !isEnabled ? "拡張機能が止まっているため、今は効いていません" : "このサイトでは止めているため、今は効いていません"; return; }
+    if (eff.path === "siteCustom") { el.textContent = "このサイト専用の設定を使っています（強さ " + eff.level + "）"; return; }
+    if (eff.path === "override") { el.textContent = "このサイト専用の強さ " + eff.level + " を使っています"; return; }
+    if (eff.path === "custom") { el.textContent = "すべてのサイトでカスタム設定を使っています（強さ " + eff.level + "）"; return; }
     const found = inheritedOverride();
-    el.textContent = (found && found.key !== host) ? "継承中: " + found.key + "（ここでは解除できません）" : (found ? "上書き: レベル " + found.level : "全サイトに適用（このサイトの上書きなし）");
+    el.textContent = (found && found.key !== host) ? "親ドメイン（" + found.key + "）の設定を使っています" : (found ? "このサイト専用の強さ " + found.level + " を使っています" : "すべてのサイト共通の設定を使っています");
   }
 
   function sourceLabel() {
     const eff = effectiveNow();
-    if (eff.path === "siteCustom") return "サイトカスタム";
-    if (eff.path === "override") return "上書き";
-    if (inheritedOverride()) return "継承";
-    if (eff.path === "custom") return "カスタム";
-    if (eff.path === "level") return "全サイト共通";
-    return "全体";
+    if (eff.path === "siteCustom") return "このサイト専用の設定";
+    if (eff.path === "override") return "このサイト専用の設定";
+    if (inheritedOverride()) return "親ドメインの設定";
+    if (eff.path === "custom") return "カスタム設定";
+    if (eff.path === "level") return "共通設定";
+    return "共通設定";
   }
 
   // Effective level used when the content script cannot report one.
@@ -276,17 +276,17 @@
     // Both states force the effective level to 0; the state text is the
     // headline and the source slot carries the level.
     if (siteDisabled) {
-      if (levelEl) levelEl.textContent = "このサイトでオフ";
-      if (sourceEl) sourceEl.textContent = "有効レベル 0";
+      if (levelEl) levelEl.textContent = "このサイトでは無効";
+      if (sourceEl) sourceEl.textContent = "強さ 0";
       return;
     }
     if (!isEnabled) {
-      if (levelEl) levelEl.textContent = "拡張全体がオフ";
-      if (sourceEl) sourceEl.textContent = "有効レベル 0";
+      if (levelEl) levelEl.textContent = "拡張機能は停止中";
+      if (sourceEl) sourceEl.textContent = "強さ 0";
       return;
     }
     const shown = typeof lastEffectiveLevel === "number" ? lastEffectiveLevel : fallbackLevel();
-    if (levelEl) levelEl.textContent = "有効レベル " + shown;
+    if (levelEl) levelEl.textContent = "今の強さ " + shown;
     if (sourceEl) sourceEl.textContent = sourceLabel();
   }
 
@@ -298,22 +298,22 @@
     let msg = "";
     const eff = effectiveNow();
     if (!isEnabled) {
-      msg = "拡張全体がオフです。上の「拡張全体を有効にする」で戻せます。";
+      msg = "拡張機能が止まっているため、スライダーを変えても今は効きません。";
     } else if (!isHttpPage) {
-      msg = "このページは対象外です（http(s) ページでのみ動作します）。全体スライダーは操作できます。";
+      msg = "このページでは使えません。下のスライダーは、ほかのサイト用に変更できます。";
     } else if (siteDisabled) {
-      msg = "このサイトは電源 OFF です。全体スライダーは操作できますが、このサイトには適用されません。";
+      msg = "このサイトでは止めているため、下のスライダーは効きません。上のボタンで再開できます。";
     } else if (eff.path === "siteCustom") {
-      msg = "サイトカスタムが優先され、このサイトには全体レベルが効きません。「詳細を表示」のサイト上書きで解除できます。";
+      msg = "このサイト専用の設定が優先されています。共通の強さに戻すには「詳細を表示」から変更してください。";
     } else if (eff.path === "override") {
       const found = inheritedOverride();
       if (found && found.key !== host) {
-        msg = "継承中: 親ドメイン " + found.key + " の上書きが優先され、ここでは解除できません（親ドメイン側を変更してください）。";
+        msg = "親ドメイン（" + found.key + "）の設定が優先されています。変更するには、そのサイトで設定してください。";
       } else {
-        msg = "このサイトの上書きが優先され、このサイトには全体レベルが効きません。「詳細を表示」→サイト上書き「自動」で解除できます。";
+        msg = "このサイト専用の強さが優先されています。共通の強さに戻すには「詳細を表示」で「共通」を選んでください。";
       }
     } else if (currentClassifierMode === "model" && hasAdaptionKey) {
-      msg = "モデル判定が上限として適用されます。全体レベルはその上限まで使われます（設定で判定モードを変更できます）。";
+      msg = "AI判定により、強さが自動的に下がることがあります。";
     }
     el.textContent = msg;
     el.hidden = !msg;
@@ -411,18 +411,18 @@
     if (!btn) return;
     btn.disabled = !isHttpPage || !host;
     btn.setAttribute("aria-pressed", siteDisabled ? "false" : "true");
-    btn.title = "このサイトだけをオン／オフ（全サイトには影響しません）";
-    btn.setAttribute("aria-label", "このサイトだけをオン／オフ。現在は" + (siteDisabled ? "オフ" : "オン"));
+    btn.title = "このサイトだけ、抑制を止めたり再開したりできます";
+    btn.setAttribute("aria-label", "このサイトの抑制は現在" + (siteDisabled ? "OFF" : "ON") + "です。押すと切り替わります");
     if (label) {
-      if (!isEnabled) label.textContent = "このサイト: 拡張全体がオフ";
-      else if (!isHttpPage || !host) label.textContent = "このサイト: 対象外";
-      else label.textContent = siteDisabled ? "このサイト: OFF" : "このサイト: ON";
+      if (!isEnabled) label.textContent = "拡張機能が止まっています";
+      else if (!isHttpPage || !host) label.textContent = "このページでは使えません";
+      else label.textContent = siteDisabled ? "このサイトの抑制：OFF" : "このサイトの抑制：ON";
     }
     const scope = $("scopeHint");
     if (scope) {
-      if (!isEnabled) scope.textContent = "拡張全体がオフのため、全サイトで有効レベル 0 です。";
-      else if (siteDisabled) scope.textContent = "このサイトは電源ボタンで OFF です。ON にすると、このサイトの上書き設定が適用されます。";
-      else scope.textContent = "このスライダーは全サイト共通の設定です。このサイトだけを変えるには、電源ボタンか「詳細を表示」のサイト上書きを使います。";
+      if (!isEnabled) scope.textContent = "下のボタンで、拡張機能を再開できます。";
+      else if (siteDisabled) scope.textContent = "このサイトでは抑制を止めています。上のボタンで再開できます。";
+      else scope.textContent = "下のスライダーは、すべてのサイトに使う強さです。";
       scope.hidden = !scope.textContent;
     }
     const enableAll = $("enableAllBtn");
@@ -437,7 +437,7 @@
       const blockerEnabled = data.siteBlockerEnabled !== false;
       const blockedDomains = (S.normalizeDomains ? S.normalizeDomains(data.blockedDomains || []) : (data.blockedDomains || []));
       const isBlocked = !!(host && blockedDomains.some((d) => (S.hostMatchesDomain ? S.hostMatchesDomain(host, d) : host === d)));
-      badge.textContent = blockerEnabled ? "ブロック対象" : "ブロッカーOFF";
+      badge.textContent = blockerEnabled ? "開けなくする対象" : "開けなくする設定はOFF";
       badge.hidden = !isBlocked;
     } catch (e) {}
   }
@@ -520,7 +520,7 @@
     renderOverrideHint(currentLevel);
     if (!isHttpPage) {
       const h = $("overrideHint");
-      if (h) h.textContent = "http(s) ページでのみ上書きできます。";
+      if (h) h.textContent = "普通のWebページでのみ、このサイトだけの強さを設定できます。";
     }
 
     const reloadTabBtnInit = $("reloadTabBtn");
@@ -560,27 +560,27 @@
     if (!hint) return;
     const eff = effectiveNow();
     if (eff.path === "off") {
-      hint.textContent = (!isEnabled ? "拡張全体がオフのため、有効レベルは 0 です。" : "このサイトはオフのため、有効レベルは 0 です。");
+      hint.textContent = !isEnabled ? "拡張機能が止まっているため、今は効いていません。" : "このサイトでは止めているため、今は効いていません。";
       return;
     }
     if (eff.path === "siteCustom") {
-      hint.textContent = "このサイト専用のカスタム設定（実効レベル " + eff.level + "）を適用しています。";
+      hint.textContent = "このサイト専用の設定を使っています（強さ " + eff.level + "）。";
       return;
     }
     if (eff.path === "override") {
       const key = eff.overrideKey || host;
       if (key === host && typeof overrides[host] === "number") {
-        hint.textContent = "このドメインの上書き: レベル " + overrides[host];
+        hint.textContent = "このサイトだけ、強さ " + overrides[host] + " に設定しています。";
       } else {
-        hint.textContent = "親ドメイン " + key + " の上書き（レベル " + eff.level + "）を継承しています。";
+        hint.textContent = "親ドメイン（" + key + "）の設定（強さ " + eff.level + "）を使っています。";
       }
       return;
     }
     if (eff.path === "custom") {
-      hint.textContent = "全体カスタム設定（実効レベル " + eff.level + "）に従います。";
+      hint.textContent = "すべてのサイトでカスタム設定を使っています（強さ " + eff.level + "）。";
       return;
     }
-    hint.textContent = "グローバル設定（レベル " + globalLevel + "）に従います。";
+    hint.textContent = "すべてのサイト共通の強さ " + globalLevel + " を使っています。";
   }
 
   function updateOverrideResidual(data, currentHost) {
@@ -592,7 +592,7 @@
     const entry = escapeOverrides[currentHost];
     const activeEscape = !!(entry && (!entry.expiresAt || now <= entry.expiresAt));
     if (activeEscape) {
-      el.textContent = "このサイトはブロック脱出設定が残っています。期限後に元のレベルへ戻ります。";
+      el.textContent = "このサイトは一時的に弱い設定になっています。期限が来ると元の強さに戻ります。";
       el.hidden = false;
       btn.hidden = false;
     } else {
@@ -626,13 +626,13 @@
     const reloadNote = $("reloadNeeded");
     if (reloadNote) {
       const reloadText = $("reloadNeededText") || reloadNote;
-      if (!info && isHttpPage) reloadText.textContent = "応答がありません。リロードで直る場合があります";
+      if (!info && isHttpPage) reloadText.textContent = "このタブに反映できていません。再読み込みすると直る場合があります。";
       else reloadText.textContent = "";
       reloadNote.hidden = !reloadText.textContent;
     }
     if (!info) {
       const stateEl = $("siteState");
-      if (stateEl) stateEl.textContent = "状態: 取得できません（リロードが必要な場合があります）";
+      if (stateEl) stateEl.textContent = "状態を確認できません（タブの再読み込みが必要な場合があります）";
       const cls = $("classifierInfo");
       if (cls) cls.textContent = "";
       const lc = $("levelChangeInfo");
@@ -644,11 +644,11 @@
       await refreshDnrError();
       return;
     }
-    const suffix = currentMode === "custom" ? "（カスタムモード）" : (currentClassifierMode === "model" ? "（モデル推奨を上限として適用）" : "（分類器は表示のみ）");
+    const suffix = currentMode === "custom" ? "（カスタム設定）" : (currentClassifierMode === "model" ? "（AI判定で強さが下がることがあります）" : "（判定結果は表示だけです）");
     const stateEl = $("siteState");
-    if (stateEl) stateEl.textContent = "有効レベル: " + info.effectiveLevel + " / ユーザー: " + info.userLevel + " / 判定: " + info.classifierLevel + (info.readingMode ? " / リーディング表示" : "") + (info.storageError ? " / storage失敗: " + info.storageError : "");
+    if (stateEl) stateEl.textContent = "今の強さ：" + info.effectiveLevel + "／設定した強さ：" + info.userLevel + "／判定：" + info.classifierLevel + (info.readingMode ? "／読みやすい表示中" : "") + (info.storageError ? "／保存に失敗：" + info.storageError : "");
     const cls = $("classifierInfo");
-    if (cls) cls.textContent = "判定理由: " + ((info.reasons && info.reasons.join(", ")) || "-") + " " + suffix;
+    if (cls) cls.textContent = "判定の理由：" + ((info.reasons && info.reasons.join(", ")) || "-") + " " + suffix;
     if (typeof info.effectiveLevel === "number") lastEffectiveLevel = info.effectiveLevel;
     paintStatus();
     paintLevelLockReason();
@@ -671,7 +671,7 @@
       if (el) {
         if (last) {
           const d = last.details || {};
-          el.textContent = "直近のレベル変化: " + (d.from !== undefined ? d.from : "?") + " → " + (d.to !== undefined ? d.to : "?") + "（" + (d.reason || "-") + "）";
+          el.textContent = "最近の強さの変化：" + (d.from !== undefined ? d.from : "?") + " → " + (d.to !== undefined ? d.to : "?") + "（" + (d.reason || "-") + "）";
         } else {
           el.textContent = "";
         }
@@ -891,7 +891,7 @@
       isHttpPage = /^https?:\/\//i.test(tabUrl);
       host = normalizeHost(new URL(tabUrl).hostname);
     } catch (e) {}
-    if (!isHttpPage || !host) { setHint("このページでは電源ボタンは使えません（http(s) ページのみ）。"); syncPower(); return; }
+    if (!isHttpPage || !host) { setHint("このページでは使えません。普通のWebページで開いてください。"); syncPower(); return; }
     if (!isEnabled && on) isEnabled = true;
     const prev = siteDisabled;
     siteDisabled = !on;
@@ -943,9 +943,9 @@
     renderOverrideHint(currentLevel);
     syncPower();
     const applied = await applyToActiveTab();
-    if (!applied) setHint("保存しましたが、このタブに反映できませんでした。タブを1回リロードしてください。");
-    else if (on && effectiveNow().level === 0) setHint("このサイトはONですが、全体レベルが0のため抑制はかかりません。スライダーでレベルを上げてください。");
-    else setHint(on ? "このサイトをONにしました。" : "このサイトだけOFFにしました。");
+    if (!applied) setHint("設定は保存しましたが、このタブにはまだ反映できていません。タブを再読み込みしてください。");
+    else if (on && effectiveNow().level === 0) setHint("このサイトでは有効になりました。ただし強さが0なので画面は変わりません。下のスライダーを上げてください。");
+    else setHint(on ? "このサイトで有効にしました。" : "このサイトだけ無効にしました。");
     setTimeout(refreshDebug, 300);
   }
 
