@@ -419,3 +419,218 @@ test("#1: サイト別カスタムのあるホストは除外しても、その�
     "サブドメインへ波及しない",
   );
 });
+
+// --- PR #8: 後続指摘 #1 / #2 / #3 の回帰テスト --------------------------------
+
+{
+  // chrome.storage.local.set(patch) はトップレベルキーを置換するので、移行の各段階は
+  // マージではなくトップレベル置換で再現する。
+  function migratedState(data, patch) {
+    return makeState(Object.assign({}, data, patch));
+  }
+
+  function entry(map, host) {
+    return map && map[host];
+  }
+
+  function migrateLegacy(state, now) {
+    const res = DBShared.migrateLegacyEscapes(state, now);
+    if (res.changed && res.patch) Object.assign(state, res.patch);
+    return res.changed;
+  }
+
+  test("#1: ベース判定はモデルキャップで潰さず、キャップは分類側だけで効かせる", () => {
+    const capped = resolve(
+      migratedState({ globalLevel: 3, classifierMode: "model" }, { modelCaps: { "example.com": 0 } }),
+      "example.com",
+    );
+    assert.equal(capped.level, 0, "モデルキャップ中は level 0");
+    assert.equal(capped.features.webglDisable, false, "キャップ中は webgl を無効化しない");
+
+    const uncapped = resolve(migratedState({ globalLevel: 3, classifierMode: "model" }, {}), "example.com");
+    assert.equal(uncapped.levelDriven, true, "キャップが無ければレベル駆動のまま");
+    assert.equal(uncapped.level, 3);
+  });
+
+  test("#1: disabledSites と globalLevel 0 はモデルキャップの有無に関わらず level 0", () => {
+    for (const modelCaps of [{ "example.com": 0 }, {}]) {
+      const disabled = resolve(
+        migratedState(
+          { globalLevel: 3, classifierMode: "model", disabledSites: { "example.com": true } },
+          { modelCaps },
+        ),
+        "example.com",
+      );
+      assert.equal(disabled.level, 0, "無効化サイトは level 0");
+
+      const zero = resolve(migratedState({ globalLevel: 0, classifierMode: "model" }, { modelCaps }), "example.com");
+      assert.equal(zero.level, 0, "globalLevel 0 は level 0");
+    }
+  });
+
+  test("#2: nextExpiryTimestamp はモデルキャップ期限も含めて最も早い期限を返す", () => {
+    assert.equal(
+      DBShared.nextExpiryTimestamp({
+        modelCaps: { "example.com": { level: 0, at: NOW - 100000 } },
+        modelCapTtlMs: 600000,
+        now: NOW,
+      }),
+      NOW + 500000,
+    );
+
+    assert.equal(
+      DBShared.nextExpiryTimestamp({
+        escapeOverrides: { "escape.example.com": { maxLevel: 2, expiresAt: NOW + 900000 } },
+        modelCaps: { "example.com": { level: 0, at: NOW - 100000 } },
+        modelCapTtlMs: 600000,
+        now: NOW,
+      }),
+      NOW + 500000,
+      "escape より早いモデルキャップ期限を優先する",
+    );
+
+    assert.equal(
+      DBShared.nextExpiryTimestamp({
+        escapeOverrides: { "escape.example.com": { maxLevel: 2, expiresAt: NOW - 1000 } },
+        modelCaps: { "example.com": { level: 0, at: NOW - 600000 } },
+        modelCapTtlMs: 600000,
+        now: NOW,
+      }),
+      null,
+      "全期限が過去なら null",
+    );
+  });
+
+  test("#2: モデルキャップの期限切れ・削除で DNR のブロックが復元される", () => {
+    const capped = buildRules(
+      makeState({ globalLevel: 3, classifierMode: "model", modelCaps: { "example.com": 0 } }),
+      { blockedDomains: ["example.com"] },
+    );
+    assert.equal(capped.length, 0, "キャップ中は DNR ルールを作らない");
+
+    const restored = buildRules(
+      makeState({ globalLevel: 3, classifierMode: "model", modelCaps: {} }),
+      { blockedDomains: ["example.com"] },
+    );
+    assert.ok(
+      redirectRuleFor(restored, "||example.com^"),
+      "キャップ削除後に ||example.com^ の redirect が復元される",
+    );
+  });
+
+  test("#3: Prompt 51 形式（期限内）を escapeOverrides の新形式へ移行する", () => {
+    const state = migratedState(
+      {
+        globalLevel: 3,
+        siteOverrides: { "example.com": 3 },
+        siteCustomModes: { "example.com": true },
+        siteCustomSettings: { "example.com": { mono: true, imageRemove: false } },
+        siteOverrideExpiry: { "example.com": NOW + 60000 },
+        escapeOverrides: { "example.com": { expiresAt: NOW + 60000 } },
+      },
+      {},
+    );
+
+    assert.equal(migrateLegacy(state, NOW), true, "移行が走ること");
+    assert.equal(entry(state.siteCustomModes, "example.com"), undefined);
+    assert.equal(entry(state.siteCustomSettings, "example.com"), undefined);
+    assert.equal(entry(state.siteOverrideExpiry, "example.com"), undefined);
+    assert.equal(entry(state.siteOverrides, "example.com"), 3, "siteOverrides は据え置き");
+    assert.deepEqual({ ...entry(state.escapeOverrides, "example.com") }, { maxLevel: 2, expiresAt: NOW + 60000 });
+
+    const during = resolve(state, "example.com", NOW);
+    assert.equal(during.escaped, true);
+    assert.equal(during.level, 2);
+
+    const after = resolve(state, "example.com", NOW + 60001);
+    assert.equal(after.escaped, false, "期限切れで自動復元する");
+    assert.equal(after.level, 3);
+  });
+
+  test("#3: Prompt 51 形式（期限後）は移行と同時に復元される", () => {
+    const state = migratedState(
+      {
+        globalLevel: 3,
+        siteOverrides: { "example.com": 3 },
+        siteCustomModes: { "example.com": true },
+        siteCustomSettings: { "example.com": { mono: true, imageRemove: false } },
+        siteOverrideExpiry: { "example.com": NOW + 60000 },
+        escapeOverrides: { "example.com": { expiresAt: NOW + 60000 } },
+      },
+      {},
+    );
+
+    assert.equal(migrateLegacy(state, NOW + 60001), true, "期限切れの旧形式も移行する");
+    assert.equal(entry(state.siteCustomModes, "example.com"), undefined);
+    assert.equal(entry(state.siteCustomSettings, "example.com"), undefined);
+    assert.equal(entry(state.siteOverrideExpiry, "example.com"), undefined);
+    assert.equal(entry(state.escapeOverrides, "example.com"), undefined);
+
+    const restored = resolve(state, "example.com", NOW + 60001);
+    assert.equal(restored.escaped, false);
+    assert.equal(restored.level, 3);
+  });
+
+  test("#3: Prompt 54+ の prev バックアップからカスタム設定を復元する", () => {
+    const state = migratedState(
+      {
+        globalLevel: 3,
+        siteCustomModes: { "example.com": true },
+        siteCustomSettings: { "example.com": { mono: true, imageRemove: false } },
+        escapeOverrides: {
+          "example.com": {
+            expiresAt: NOW + 60000,
+            prev: { has: true, mode: true, settings: { mono: true, imageRemove: true } },
+          },
+        },
+      },
+      {},
+    );
+
+    assert.equal(migrateLegacy(state, NOW), true, "移行が走ること");
+    assert.equal(entry(state.siteCustomSettings, "example.com").imageRemove, true, "prev の設定を復元する");
+    assert.deepEqual({ ...entry(state.escapeOverrides, "example.com") }, { maxLevel: 2, expiresAt: NOW + 60000 });
+
+    const during = resolve(state, "example.com", NOW);
+    assert.equal(during.escaped, true);
+    assert.ok(during.level <= 2, "脱出中はレベルを緩めるだけ");
+    assert.equal(during.features.imageRemove, false);
+
+    const after = resolve(state, "example.com", NOW + 60001);
+    assert.equal(after.escaped, false);
+    assert.equal(after.level, 3);
+    assert.equal(after.features.imageRemove, true, "期限切れで復元した設定が効く");
+  });
+
+  test("#3: Pre-Prompt 51 形式は siteOverrides と escapeOverrides を破棄する", () => {
+    const state = migratedState(
+      {
+        globalLevel: 3,
+        siteOverrides: { "example.com": 2 },
+        escapeOverrides: { "example.com": { expiresAt: NOW - 1000 } },
+      },
+      {},
+    );
+
+    assert.equal(migrateLegacy(state, NOW), true);
+    assert.equal(entry(state.siteOverrides, "example.com"), undefined);
+    assert.equal(entry(state.escapeOverrides, "example.com"), undefined);
+  });
+
+  test("#3: 新形式の escapeOverrides は siteCustomModes があっても変更しない", () => {
+    const state = migratedState(
+      {
+        globalLevel: 3,
+        siteOverrides: { "example.com": 3 },
+        siteCustomModes: { "example.com": true },
+        escapeOverrides: { "example.com": { maxLevel: 2, expiresAt: NOW + 60000 } },
+      },
+      {},
+    );
+
+    assert.equal(migrateLegacy(state, NOW), false, "新形式は移行しない");
+    assert.deepEqual(state.escapeOverrides, { "example.com": { maxLevel: 2, expiresAt: NOW + 60000 } });
+    assert.deepEqual(state.siteCustomModes, { "example.com": true });
+    assert.deepEqual(state.siteOverrides, { "example.com": 3 });
+  });
+}

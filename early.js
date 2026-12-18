@@ -59,14 +59,43 @@
     self.__dbEarlyInstance = { teardown: function () { instanceDead = true; } };
   } catch (e) {}
 
+  const MODEL_CAP_TTL_MS = 10 * 60 * 1000;
+
+  // Model caps live in session storage and go stale quickly. Session storage
+  // can be unavailable; then there is simply no cap.
+  function readModelCaps(cb) {
+    try {
+      chrome.storage.session.get(["modelCaps"], (res) => {
+        if (chrome.runtime.lastError) { cb({}); return; }
+        const raw = (res && res.modelCaps && typeof res.modelCaps === "object") ? res.modelCaps : {};
+        const now = Date.now();
+        const caps = {};
+        for (const key of Object.keys(raw)) {
+          const v = raw[key];
+          if (!v || typeof v !== "object") continue;
+          if (typeof v.at !== "number" || now - v.at > MODEL_CAP_TTL_MS) continue;
+          const host = normalizeHost(key);
+          if (!host) continue;
+          caps[host] = clampLevel(v.level, 0);
+        }
+        cb(caps);
+      });
+    } catch (e) { cb({}); }
+  }
+
   function load() {
     if (instanceDead) return;
     try {
-      chrome.storage.local.get(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "siteCustomSettings", "disabledSites", "siteCustomModes", "mode", "customSettings", "escapeOverrides", "powerDefaultOnV2"], (data) => {
+      chrome.storage.local.get(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "siteCustomSettings", "disabledSites", "siteCustomModes", "mode", "customSettings", "escapeOverrides", "powerDefaultOnV2", "classifierMode"], (data) => {
+        if (instanceDead) return;
         // Before the one-time default-ON migration runs, stale saved OFF
         // entries must not switch a never-configured site off.
         if (data && data.powerDefaultOnV2 !== true) { data = Object.assign({}, data, { enabled: true, disabledSites: {} }); }
-        apply(data);
+        if (!data || data.classifierMode !== "model") { apply(data); return; }
+        readModelCaps((modelCaps) => {
+          if (instanceDead) return;
+          apply(Object.assign({}, data, { modelCaps: modelCaps }));
+        });
       });
     } catch (e) {}
   }
@@ -78,6 +107,10 @@
   try {
     chrome.storage.onChanged.addListener((changes, area) => {
       if (instanceDead) return;
+      if (area === "session") {
+        if (changes && changes.modelCaps) { try { load(); } catch (e) {} }
+        return;
+      }
       if (area !== "local") return;
       try { load(); } catch (e) {}
     });

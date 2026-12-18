@@ -85,6 +85,33 @@
     return out;
   }
 
+  // Timed escapes: { host: { maxLevel, expiresAt } }. Entries without a numeric
+  // expiresAt never expire; expired ones are dropped.
+  function normalizeEscapeOverrides(map, now) {
+    const ts = typeof now === "number" ? now : Date.now();
+    const out = {};
+    if (!map || typeof map !== "object") return out;
+    for (const key of Object.keys(map)) {
+      const host = normalizeHost(key);
+      if (!host) continue;
+      const entry = map[key];
+      if (!entry || typeof entry !== "object") continue;
+      if (entry.expiresAt && ts > entry.expiresAt) continue;
+      out[host] = {
+        maxLevel: clampLevel(entry.maxLevel, 2),
+        expiresAt: typeof entry.expiresAt === "number" ? entry.expiresAt : null,
+      };
+    }
+    return out;
+  }
+
+  // DNR regex for one exact host (any scheme, optional www, optional port), so
+  // a parent-domain filter cannot widen an allow/block to subdomains.
+  function buildExactHostRegex(host) {
+    const escaped = normalizeHost(host).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return "^https?://(www\\.)?" + escaped + "\\.?(?::\\d+)?(?:[/?#]|$)";
+  }
+
   function levelFor(overrides, host, globalLevel) {
     const key = normalizeHost(host);
     const v = overrides ? overrides[key] : undefined;
@@ -197,59 +224,296 @@
     return f;
   }
 
+  // Model caps arrive either as plain levels or as { level, at } with a
+  // timestamp. findOverrideForHost only reads numbers, so reduce both shapes.
+  function normalizeModelCaps(map) {
+    const out = {};
+    if (!map || typeof map !== "object") return out;
+    for (const key of Object.keys(map)) {
+      const host = normalizeHost(key);
+      if (!host) continue;
+      const v = map[key];
+      const level = (v && typeof v === "object") ? v.level : v;
+      const n = typeof level === "number" ? level : parseInt(level, 10);
+      if (!isFinite(n)) continue;
+      out[host] = clampLevel(n, 0);
+    }
+    return out;
+  }
+
   // Single source of the effective decision for a host. Every reader
   // (content, background, early, popup, text filter) must use this so the
   // order and the missing-value handling always agree.
   // Order: extension off -> site power off -> site custom mode -> per-site
   // override -> global custom mode -> global level. Expired entries in
-  // siteOverrideExpiry are ignored for siteOverrides. The site custom layer
-  // (siteCustomModes / siteCustomSettings) uses escapeOverrides[host].expiresAt
-  // as its expiry when that entry exists; otherwise siteOverrideExpiry applies.
+  // siteOverrideExpiry are ignored for siteOverrides and siteCustomModes;
+  // escapeOverrides is a separate layer applied last, to any non-off result.
   function resolveEffective(data, host, now) {
     const d = data || {};
     const ts = typeof now === "number" ? now : Date.now();
     const h = normalizeHost(host);
     const expiry = (d.siteOverrideExpiry && typeof d.siteOverrideExpiry === "object") ? d.siteOverrideExpiry : {};
-    const escapes = (d.escapeOverrides && typeof d.escapeOverrides === "object") ? d.escapeOverrides : {};
     const active = (key) => !(expiry[key] && ts > expiry[key]);
-    const siteCustomActive = (key) => {
-      const esc = escapes[key];
-      const exp = (esc && typeof esc.expiresAt === "number") ? esc.expiresAt : expiry[key];
-      return !(exp && ts > exp);
-    };
     const offFeatures = normalizeCustomSettings(null);
-    const base = { enabled: d.enabled !== false, host: h, off: false, siteCustomMode: false, override: null, overrideKey: null, features: offFeatures, level: 0, baseUserLevel: 0 };
-    if (d.enabled === false) return Object.assign({}, base, { path: "off", off: true });
-    if (isHostDisabled(normalizeDisabledSites(d.disabledSites), h)) {
-      return Object.assign({}, base, { path: "off", off: true });
-    }
-    if (isSiteCustomMode(normalizeSiteCustomModes(d.siteCustomModes), h) && siteCustomActive(h)) {
+    const base = { enabled: d.enabled !== false, host: h, off: false, siteCustomMode: false, override: null, overrideKey: null, escaped: false, levelDriven: false, features: offFeatures, level: 0, baseUserLevel: 0 };
+    let result;
+    if (d.enabled === false) {
+      result = Object.assign({}, base, { path: "off", off: true });
+    } else if (isHostDisabled(normalizeDisabledSites(d.disabledSites), h)) {
+      result = Object.assign({}, base, { path: "off", off: true });
+    } else if (isSiteCustomMode(normalizeSiteCustomModes(d.siteCustomModes), h) && active(h)) {
       const map = normalizeSiteCustomSettings(d.siteCustomSettings);
       // A site custom set can be partial: unspecified features follow the
       // global custom set instead of turning off.
       const cs = mergeCustomSettings(d.customSettings, map[h]);
       const lvl = syntheticLevelFromFeatures(cs);
-      return Object.assign({}, base, { path: "siteCustom", siteCustomMode: true, features: cs, level: lvl, baseUserLevel: lvl });
+      result = Object.assign({}, base, { path: "siteCustom", siteCustomMode: true, features: cs, level: lvl, baseUserLevel: lvl });
+    } else {
+      const rawOverrides = normalizeOverrides(d.siteOverrides);
+      const activeOverrides = {};
+      for (const k of Object.keys(rawOverrides)) {
+        if (!active(k)) continue;
+        activeOverrides[k] = rawOverrides[k];
+      }
+      const found = findOverrideForHost(activeOverrides, h);
+      if (found) {
+        const lvl = clampLevel(found.level, 0);
+        result = Object.assign({}, base, { path: "override", override: found, overrideKey: found.key, features: levelFeatures(lvl), level: lvl, baseUserLevel: lvl });
+      } else if (d.mode === "custom") {
+        const cs = normalizeCustomSettings(d.customSettings);
+        const lvl = syntheticLevelFromFeatures(cs);
+        result = Object.assign({}, base, { path: "custom", features: cs, level: lvl, baseUserLevel: lvl });
+      } else {
+        const lvl = clampLevel(d.globalLevel, 0);
+        result = Object.assign({}, base, { path: "level", features: levelFeatures(lvl), level: lvl, baseUserLevel: lvl });
+      }
     }
-    const rawOverrides = normalizeOverrides(d.siteOverrides);
-    const activeOverrides = {};
-    for (const k of Object.keys(rawOverrides)) {
-      if (!active(k)) continue;
-      activeOverrides[k] = rawOverrides[k];
+    result.levelDriven = result.path === "level" || result.path === "override";
+    // The classifier's per-host model cap only lowers level-driven decisions.
+    if (result.levelDriven && d.classifierMode === "model" && d.modelCaps) {
+      const cap = findOverrideForHost(normalizeModelCaps(d.modelCaps), h);
+      if (cap) {
+        result.level = Math.min(result.level, cap.level);
+        result.baseUserLevel = result.level;
+        result.features = levelFeatures(result.level);
+      }
     }
-    const found = findOverrideForHost(activeOverrides, h);
-    if (found) {
-      const cs = levelFeatures(found.level);
-      const lvl = clampLevel(found.level, 0);
-      return Object.assign({}, base, { path: "override", override: found, overrideKey: found.key, features: cs, level: lvl, baseUserLevel: lvl });
+    if (result.path !== "off") {
+      const escape = normalizeEscapeOverrides(d.escapeOverrides, ts)[h];
+      if (escape) {
+        result.escaped = true;
+        const cap = clampLevel(escape.maxLevel, 2);
+        if (result.levelDriven) {
+          result.level = Math.min(result.level, cap);
+          result.baseUserLevel = Math.min(result.baseUserLevel, cap);
+          result.features = levelFeatures(result.level);
+        } else if (result.path === "siteCustom" || result.path === "custom") {
+          // A custom feature set has no level to lower, so drop the features a
+          // lower level would not have enabled.
+          const f = Object.assign({}, result.features);
+          if (cap < 3) { f.imageRemove = false; f.videoCanvasBlock = false; f.webglDisable = false; }
+          if (cap < 2) { f.imageFrame = false; f.mediaMute = false; }
+          if (cap < 1) { for (const k of Object.keys(f)) f[k] = false; }
+          const nextLvl = Math.min(syntheticLevelFromFeatures(f), cap);
+          result.level = nextLvl;
+          result.baseUserLevel = nextLvl;
+          result.features = f;
+        }
+      }
     }
-    if (d.mode === "custom") {
-      const cs = normalizeCustomSettings(d.customSettings);
-      const lvl = syntheticLevelFromFeatures(cs);
-      return Object.assign({}, base, { path: "custom", features: cs, level: lvl, baseUserLevel: lvl });
+    return result;
+  }
+
+  // Build one DNR rule set for the given main_frame block targets.
+  // A blocked domain blocks every subdomain. Timed escapes only lower the
+  // level; blocking still follows the effective level, so an escaped host that
+  // is still at/above MAX needs an exact-host allow rule.
+  function buildDnrRules(opts) {
+    const o = opts || {};
+    const state = o.state || {};
+    const blockedUrl = o.blockedUrl;
+    const now = o.now;
+    const ts = typeof now === "number" ? now : Date.now();
+    const rules = [];
+    if (state.enabled === false || state.siteBlockerEnabled === false || !blockedUrl) return rules;
+    const levelOf = (host) => {
+      const eff = resolveEffective(state, host, ts);
+      return eff ? eff.level : 0;
+    };
+    const domains = (typeof normalizeDomains === "function") ? normalizeDomains(o.blockedDomains) : [];
+    if (!domains.length) return rules;
+    const expiry = (state.siteOverrideExpiry && typeof state.siteOverrideExpiry === "object") ? state.siteOverrideExpiry : {};
+    const live = (key) => !(expiry[key] && ts > expiry[key]);
+    const candidates = [];
+    for (const k of Object.keys(normalizeOverrides(state.siteOverrides))) if (live(k)) candidates.push(k);
+    for (const k of Object.keys(state.modelCaps && typeof state.modelCaps === "object" ? state.modelCaps : {})) candidates.push(k);
+    for (const k of Object.keys(normalizeSiteCustomSettings(state.siteCustomSettings))) if (live(k)) candidates.push(k);
+    for (const k of Object.keys(normalizeSiteCustomModes(state.siteCustomModes))) if (live(k)) candidates.push(k);
+    for (const k of Object.keys(normalizeDisabledSites(state.disabledSites))) candidates.push(k);
+    for (const k of Object.keys(normalizeEscapeOverrides(state.escapeOverrides, ts))) candidates.push(k);
+    const hosts = normalizeDomains(candidates);
+    const redirected = new Set();
+    const allowed = new Set();
+    let id = 0;
+    for (const domain of domains) {
+      const targets = [domain].concat(hosts.filter((host) => host !== domain && hostMatchesDomain(host, domain)));
+      for (const host of targets) {
+        const subLvl = levelOf("__sub__." + host);
+        const selfLvl = levelOf(host);
+        if (subLvl >= 3 && !redirected.has(host)) {
+          redirected.add(host);
+          const excluded = [];
+          for (const k of hosts) {
+            if (k === host || !hostMatchesDomain(k, host)) continue;
+            if (levelOf("__sub__." + k) >= 3) continue;
+            const d = normalizeDomain(k);
+            if (d) excluded.push(d);
+          }
+          const rule = {
+            id: ++id,
+            priority: 1,
+            action: { type: "redirect", redirect: { url: blockedUrl } },
+            condition: { urlFilter: "||" + host + "^", resourceTypes: ["main_frame"] },
+          };
+          if (excluded.length) rule.condition.excludedRequestDomains = excluded;
+          rules.push(rule);
+        } else if (subLvl < 3 && selfLvl >= 3 && !redirected.has(host)) {
+          redirected.add(host);
+          rules.push({
+            id: ++id,
+            priority: 1,
+            action: { type: "redirect", redirect: { url: blockedUrl } },
+            condition: { regexFilter: buildExactHostRegex(host), isUrlFilterCaseSensitive: false, resourceTypes: ["main_frame"] },
+          });
+        }
+        if (subLvl >= 3 && selfLvl < 3 && !allowed.has(host)) {
+          allowed.add(host);
+          rules.push({
+            id: ++id,
+            priority: 2,
+            action: { type: "allow" },
+            condition: { regexFilter: buildExactHostRegex(host), isUrlFilterCaseSensitive: false, resourceTypes: ["main_frame"] },
+          });
+        }
+      }
     }
-    const lvl = clampLevel(d.globalLevel, 0);
-    return Object.assign({}, base, { path: "level", features: levelFeatures(lvl), level: lvl, baseUserLevel: lvl });
+    return rules;
+  }
+
+  // Earliest moment at which some time-limited setting stops applying, so the
+  // worker can schedule a rebuild instead of polling.
+  function nextExpiryTimestamp(opts) {
+    const o = opts || {};
+    const ts = typeof o.now === "number" ? o.now : Date.now();
+    const ttl = typeof o.modelCapTtlMs === "number" ? o.modelCapTtlMs : 10 * 60 * 1000;
+    let best = null;
+    const consider = (t) => {
+      if (typeof t !== "number" || !isFinite(t)) return;
+      if (t <= ts) return;
+      if (best === null || t < best) best = t;
+    };
+    const expiry = o.siteOverrideExpiry;
+    if (expiry && typeof expiry === "object") {
+      for (const k of Object.keys(expiry)) consider(expiry[k]);
+    }
+    const escapes = o.escapeOverrides;
+    if (escapes && typeof escapes === "object") {
+      for (const k of Object.keys(escapes)) {
+        const e = escapes[k];
+        if (e && typeof e === "object") consider(e.expiresAt);
+      }
+    }
+    const caps = o.modelCaps;
+    if (caps && typeof caps === "object") {
+      for (const k of Object.keys(caps)) {
+        const v = caps[k];
+        if (v && typeof v === "object" && typeof v.at === "number") consider(v.at + ttl);
+      }
+    }
+    return best;
+  }
+
+  // Convert pre-escapeOverrides escapes (a weakened site custom mode / site
+  // override recorded per host) into the current { maxLevel, expiresAt } shape.
+  // Pure: the input map is copied, never mutated.
+  function migrateLegacyEscapes(data, now) {
+    const d = data || {};
+    const ts = typeof now === "number" ? now : Date.now();
+    const result = { changed: false, patch: {}, expiredHosts: [] };
+    const src = (d.escapeOverrides && typeof d.escapeOverrides === "object") ? d.escapeOverrides : null;
+    if (!src) return result;
+    const keys = Object.keys(src).filter((k) => {
+      const e = src[k];
+      return !!(e && typeof e === "object" && typeof e.maxLevel !== "number");
+    });
+    if (!keys.length) return result;
+    const escapes = Object.assign({}, src);
+    const modes = normalizeSiteCustomModes(d.siteCustomModes);
+    const settings = normalizeSiteCustomSettings(d.siteCustomSettings);
+    const expiry = (d.siteOverrideExpiry && typeof d.siteOverrideExpiry === "object") ? Object.assign({}, d.siteOverrideExpiry) : {};
+    const overrides = normalizeOverrides(d.siteOverrides);
+    let touchedModes = false;
+    let touchedSettings = false;
+    let touchedOverrides = false;
+    let touchedExpiry = false;
+    const dropExpiry = (h, exp) => {
+      if (Object.prototype.hasOwnProperty.call(expiry, h) && expiry[h] === exp) {
+        delete expiry[h];
+        touchedExpiry = true;
+      }
+    };
+    for (const key of keys) {
+      const entry = src[key];
+      const h = normalizeHost(key);
+      if (!h) continue;
+      const exp = typeof entry.expiresAt === "number" ? entry.expiresAt : null;
+      const stillActive = exp === null || ts <= exp;
+      if (entry.prev && typeof entry.prev === "object" && entry.prev.has) {
+        // Prompt 54+: the escape backed up the previous site custom set.
+        if (entry.prev.mode) modes[h] = true;
+        else delete modes[h];
+        touchedModes = true;
+        const prevSettings = entry.prev.settings;
+        if (prevSettings && typeof prevSettings === "object") settings[h] = prevSettings;
+        else delete settings[h];
+        touchedSettings = true;
+        dropExpiry(h, exp);
+      } else if (modes[h] === true) {
+        // Prompt 51/52: the escape only turned site custom mode on; the level
+        // override it replaced is still in siteOverrides and stays there.
+        delete modes[h];
+        delete settings[h];
+        touchedModes = true;
+        touchedSettings = true;
+        dropExpiry(h, exp);
+      } else if (!modes[h]) {
+        // Pre-Prompt 51: the escape lowered siteOverrides itself.
+        const hasExpiry = Object.prototype.hasOwnProperty.call(expiry, h);
+        if (!hasExpiry || expiry[h] === exp) {
+          if (overrides[h] === 2) {
+            delete overrides[h];
+            touchedOverrides = true;
+          }
+          if (Object.prototype.hasOwnProperty.call(settings, h)) {
+            delete settings[h];
+            touchedSettings = true;
+          }
+          dropExpiry(h, exp);
+        }
+      }
+      if (stillActive) escapes[h] = { maxLevel: 2, expiresAt: exp };
+      else {
+        delete escapes[h];
+        if (typeof exp === "number") result.expiredHosts.push({ host: h, expiresAt: exp });
+      }
+    }
+    result.changed = true;
+    result.patch.escapeOverrides = escapes;
+    if (touchedModes) result.patch.siteCustomModes = modes;
+    if (touchedSettings) result.patch.siteCustomSettings = settings;
+    if (touchedOverrides) result.patch.siteOverrides = overrides;
+    if (touchedExpiry) result.patch.siteOverrideExpiry = expiry;
+    return result;
   }
 
   // Site custom settings are keyed by exact host (no parent inheritance),
@@ -394,6 +658,11 @@
     syntheticLevelFromFeatures,
     levelFeatures,
     resolveEffective,
+    normalizeEscapeOverrides,
+    buildExactHostRegex,
+    buildDnrRules,
+    nextExpiryTimestamp,
+    migrateLegacyEscapes,
     CUSTOM_FEATURES,
     log: logEvent,
     selectLevelChange: selectLevelChange,

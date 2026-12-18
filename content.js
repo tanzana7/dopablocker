@@ -663,8 +663,11 @@
       const rawSiteCustom = normalizeSiteCustomSettings(data.siteCustomSettings);
       const activeSiteCustom = {};
       for (const k of Object.keys(rawSiteCustom)) {
+        // New-format escapeOverrides ({maxLevel, ...}) are an independent
+        // escape layer, not a site-custom expiry; only legacy entries carry
+        // expiresAt for this filter.
         const esc = escapeOverrides[k];
-        const exp = (esc && typeof esc.expiresAt === "number") ? esc.expiresAt : expiryMap[k];
+        const exp = (esc && typeof esc.maxLevel !== "number" && typeof esc.expiresAt === "number") ? esc.expiresAt : expiryMap[k];
         if (exp && nowTs > exp) continue;
         activeSiteCustom[k] = rawSiteCustom[k];
       }
@@ -2750,6 +2753,10 @@
     }
     logEvent("apply", hostname(), { userLevel: baseUserLevel, effectiveLevel: effectiveLevel, features: Object.assign({}, features), mode: mode });
     appliedEffectiveLevel = effectiveLevel;
+    // The text filter must follow the level that was actually applied (the
+    // classifier may have lowered it), so configure it here rather than
+    // before the first apply, using the stored settings snapshot.
+    try { syncTextFilter(textFilterSnapshot, readingMode, effectiveLevel, effectivePath); } catch (e) {}
   }
 
   let applyChain = Promise.resolve();
@@ -2776,9 +2783,12 @@
     globalLevel = clampLevel(data.globalLevel, 0);
     const expiryMap = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
     const escapeOverrides = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : {};
+    // Same rule as diagnoseMonoResidual: new-format escapeOverrides are not a
+    // site-custom expiry, so they must not expire siteCustomSettings /
+    // siteCustomModes. Only legacy entries ({expiresAt}) do.
     const siteExpiryFor = (k) => {
       const e = escapeOverrides[k];
-      return (e && typeof e.expiresAt === "number") ? e.expiresAt : expiryMap[k];
+      return (e && typeof e.maxLevel !== "number" && typeof e.expiresAt === "number") ? e.expiresAt : expiryMap[k];
     };
     const nowTs = Date.now();
     textFilterSnapshot = data;
@@ -2840,7 +2850,6 @@
     const baseUserLevel = clampLevel(eff.baseUserLevel, 0);
     userLevel = baseUserLevel;
     currentBaseUserLevel = baseUserLevel;
-    try { syncTextFilter(data, readingMode, baseUserLevel, effectivePath); } catch (e) {}
 
     const wantsClassifier = levelDrivenPath() && enabled && baseUserLevel > 0 && isTopFrame();
     if (!wantsClassifier) {
@@ -3153,7 +3162,7 @@
       document.documentElement.classList.add("db-reading-mode");
       document.documentElement.classList.toggle("db-reading-images-on", readingImages === true);
       readingMode = true;
-      syncTextFilter(null, true);
+      syncTextFilter(textFilterSnapshot, true, appliedEffectiveLevel, effectivePath);
       readingImagesApplied = readingImages;
       readingUrl = location.href;
       window.scrollTo(0, 0);
@@ -3224,7 +3233,7 @@
     try { document.querySelectorAll("#db-reading").forEach((n) => { try { n.remove(); } catch (e) {} }); } catch (e) {}
     document.documentElement.classList.remove("db-reading-mode", "db-reading-images-on");
     readingMode = false;
-    syncTextFilter(null, false);
+    syncTextFilter(textFilterSnapshot, false, appliedEffectiveLevel, effectivePath);
     readingUrl = "";
     logReading("end", discard ? "discard" : "restore");
     readingAttemptKey = "";
