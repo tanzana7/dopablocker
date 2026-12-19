@@ -8,7 +8,7 @@
   // Build handshake: popup/background compare this against their own copy
   // and re-inject (take over) when a tab still runs older code, instead of
   // leaving the stale instance in charge. Bump on every content-side fix.
-  const DB_BUILD = "2026-12-18-classifierfix1";
+  const DB_BUILD = "2026-12-19-classifierfix2";
   // Single-instance takeover: re-injecting content.js into a tab that
   // already has a copy (orphaned or merely stale) used to stack a second
   // full instance -- duplicate MutationObservers, capture listeners and
@@ -2010,6 +2010,17 @@
       await sessionSet({ modelCaps: caps });
     } catch (e) {}
   }
+
+  function safeRuleClassifier() {
+    try {
+      const api = window.DopamineClassifier;
+      if (api && typeof api.getClassifier === "function") {
+        const cls = api.getClassifier("rule");
+        if (cls && typeof cls.classify === "function") return cls;
+      }
+    } catch (e) { /* broken classifier global: caller falls back to level 0 */ }
+    return null;
+  }
   async function runClassifier(gen) {
     const myGen = (typeof gen === "number") ? gen : activeApplyGen;
     const startedAt = Date.now();
@@ -2081,9 +2092,7 @@
         try { await writeModelCap(hostname(), null); } catch (e) {}
         logEvent("model_classify", hostname(), { ok: false, reason: (r && r.reason) || "failed", durationMs: Date.now() - startedAt });
         const ctx = { url: location.href, hostname: hostname(), counts, blockedDomains };
-        const cls = (window.DopamineClassifier && window.DopamineClassifier.getClassifier)
-          ? window.DopamineClassifier.getClassifier("rule")
-          : null;
+        const cls = safeRuleClassifier();
         if (myGen !== activeApplyGen) return;
         if (cls) {
           const res = await cls.classify(ctx);
@@ -2097,9 +2106,7 @@
         return;
       }
       const ctx = { url: location.href, hostname: hostname(), counts, blockedDomains };
-      const cls = (window.DopamineClassifier && window.DopamineClassifier.getClassifier)
-        ? window.DopamineClassifier.getClassifier(classifierMode)
-        : null;
+      const cls = safeRuleClassifier();
       if (cls) {
         const res = await cls.classify(ctx);
         if (myGen !== activeApplyGen) return;

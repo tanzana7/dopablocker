@@ -53,7 +53,7 @@
   // fails an emergency DOM cleanup strips everything of ours that could
   // cover the page, so the tab stays clickable without being closed.
   // Bump DB_BUILD together with content.js on every content-side fix.
-  const DB_BUILD = "2026-12-18-classifierfix1";
+  const DB_BUILD = "2026-12-19-classifierfix2";
   const CONTENT_FILES = ["shared.js", "early.js", "readability.js", "classifier.js", "text-filter.js", "content.js"];
 
   function sendToTab(tabId, msg, timeoutMs) {
@@ -157,11 +157,17 @@
     try {
       const r = await chrome.scripting.executeScript({
         target: { tabId: tabId, frameIds: [0] },
-        func: () => ({
-          build: (self.__dbContentInstance && self.__dbContentInstance.build) || null,
-          readability: typeof Readability !== "undefined",
-          classifier: !!self.DopamineClassifier,
-        }),
+        func: () => {
+          try {
+            return {
+              build: (self.__dbContentInstance && self.__dbContentInstance.build) || null,
+              readability: typeof Readability !== "undefined",
+              classifier: !!self.DopamineClassifier,
+            };
+          } catch (e) {
+            return { build: null, readability: false, classifier: false };
+          }
+        },
       });
       return (r && r[0] && r[0].result) || null;
     } catch (e) { return null; }
@@ -179,13 +185,13 @@
       const claimed = await claimInjection(tab.id, "ISOLATED", "__dbReinjectAt", 15000);
       if (claimed === false) return "denied";
       if (claimed === null) return "failed";
-      // Skip globals that are already there: re-parsing readability.js
-      // (90KB) on every recovery is main-thread time the page feels, and
-      // classifier.js is IIFE-scoped and safe to reload, but skipping
-      // it avoids pointless work. The rest take over from their previous instance.
+      // Skip only readability.js when already there: re-parsing it (90KB)
+      // on every recovery is main-thread time the page feels. classifier.js
+      // is always reloaded (small, load-safe) so a stale/broken classifier
+      // in the tab is replaced instead of kept. The rest take over from
+      // their previous instance.
       const files = CONTENT_FILES.filter((f) =>
-        !(f === "readability.js" && probe && probe.readability) &&
-        !(f === "classifier.js" && probe && probe.classifier));
+        !(f === "readability.js" && probe && probe.readability));
       let contentOk = false;
       for (const file of files) {
         try {
