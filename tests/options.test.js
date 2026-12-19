@@ -104,3 +104,40 @@ test("an orphaned site custom mode can be deleted and clearing all removes both 
   assert.deepEqual(state.siteOverrides, { "b.example.com": 1 });
   assert.equal(resolveEffective(state, "b.example.com").path, "override");
 });
+
+test("custom mode summary follows the saved mode while the extension is globally off", async () => {
+  const state = {
+    enabled: false,
+    mode: "custom",
+    customSettings: { mono: true },
+    globalLevel: 1,
+    siteBlockerEnabled: true,
+  };
+  const { document } = await loadOptions(state);
+  assert.equal(document.getElementById("customModeState").textContent, "有効");
+  assert.equal(document.getElementById("customModeToggle").checked, true);
+  assert.match(document.getElementById("currentState").textContent, /現在: 無効 \/ モード: カスタム/);
+});
+
+test("releasing a legacy escape also cleans its level override and expiry", async () => {
+  const host = "a.example.com";
+  const expiresAt = Date.now() + 60000;
+  const state = {
+    globalLevel: 1,
+    siteOverrides: { [host]: 2 },
+    siteOverrideExpiry: { [host]: expiresAt },
+    escapeOverrides: { [host]: { expiresAt } },
+  };
+  const { document, resolveEffective } = await loadOptions(state);
+  const list = document.getElementById("overrideList");
+  const release = list.children.find((row) => row.children[1].textContent === "解除" && row.children[0].textContent.startsWith(host));
+  assert.ok(release);
+  await release.children[1].click();
+
+  assert.equal(state.escapeOverrides[host], undefined);
+  assert.equal(state.siteOverrides[host], undefined);
+  assert.equal(state.siteOverrideExpiry[host], undefined);
+  const result = resolveEffective(state, host);
+  assert.equal(result.path, "level");
+  assert.equal(result.level, 1);
+});

@@ -125,7 +125,7 @@
       el.textContent = "現在: " + (enabled ? "有効" : "無効") + " / モード: " + appMode + " / サイトブロッカー: " + (blocker ? "ON" : "OFF");
     }
     const customModeState = $("customModeState");
-    if (customModeState) customModeState.textContent = custom && enabled ? "有効" : "無効";
+    if (customModeState) customModeState.textContent = custom ? "有効" : "無効";
   }
   async function refreshDnrError() {
     const data = await getStorage(["dnrError"]);
@@ -199,9 +199,8 @@
       const btn = document.createElement("button");
       btn.textContent = "解除";
       btn.addEventListener("click", async () => {
-        const res = await updateStorageSerialized(["siteCustomSettings", "siteCustomModes", "escapeOverrides", "siteOverrideExpiry"], (fresh) => {
+        const res = await updateStorageSerialized(["siteOverrides", "siteCustomSettings", "siteCustomModes", "escapeOverrides", "siteOverrideExpiry"], (fresh) => {
           const escapeOverrides = (fresh.escapeOverrides && typeof fresh.escapeOverrides === "object") ? Object.assign({}, fresh.escapeOverrides) : {};
-          const expiry2 = (fresh.siteOverrideExpiry && typeof fresh.siteOverrideExpiry === "object") ? Object.assign({}, fresh.siteOverrideExpiry) : {};
           const entry = escapeOverrides[k];
           if (!entry) return { escapeOverrides: escapeOverrides };
           if (!isLegacyEscapeOverride(entry)) {
@@ -209,25 +208,28 @@
             delete escapeOverrides[k];
             return { escapeOverrides: escapeOverrides };
           }
-          const prev = entry.prev;
           const msg = escapePrevMeaningful(entry)
             ? k + " の旧形式の一時解除を解除し、元のサイト別カスタム設定に戻します。よろしいですか？"
             : k + " の旧形式の一時解除を解除します。現在のサイト別カスタム設定も削除されます。よろしいですか？";
           if (!confirm(msg)) return null;
-          delete escapeOverrides[k];
-          const custom = normalizeSiteCustomSettings(fresh.siteCustomSettings);
-          const modes = normalizeSiteCustomModes(fresh.siteCustomModes);
-          // Restore a legacy prev backup; prev-less legacy escapes also clear
-          // the custom set they created.
-          if (prev && prev.has) {
-            if (prev.settings) custom[k] = normalizeCustomSettings(prev.settings); else delete custom[k];
-            if (prev.mode) modes[k] = true; else delete modes[k];
-            if (entry && typeof entry.expiresAt === "number" && expiry2[k] === entry.expiresAt) delete expiry2[k];
-          } else {
-            delete custom[k];
-            delete modes[k];
+          // Run the shared legacy migration inside this same lock, then remove
+          // the selected escape. That cleans old siteOverrides/expiry markers
+          // and restores Prompt 54 backups consistently with the worker.
+          const migrated = (typeof S.migrateLegacyEscapes === "function")
+            ? S.migrateLegacyEscapes(fresh, Date.now())
+            : null;
+          if (!migrated || !migrated.changed) {
+            delete escapeOverrides[k];
+            return { escapeOverrides: escapeOverrides };
           }
-          return { escapeOverrides: escapeOverrides, siteCustomSettings: custom, siteCustomModes: modes, siteOverrideExpiry: expiry2 };
+          const next = Object.assign({}, migrated.patch || {});
+          const nextEscapes = (next.escapeOverrides && typeof next.escapeOverrides === "object")
+            ? Object.assign({}, next.escapeOverrides)
+            : escapeOverrides;
+          delete nextEscapes[k];
+          delete nextEscapes[normalizeHost(k)];
+          next.escapeOverrides = nextEscapes;
+          return next;
         });
         if (res.skipped) return;
         if (!res.ok) { $("domainStatus").textContent = "保存できませんでした。"; return; }
