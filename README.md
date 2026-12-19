@@ -55,7 +55,7 @@ MAX でもレイアウト・検索欄・入力欄・リンク・ボタンは通�
 
 レベルとは別に、機能単位で ON/OFF を選べます（ポップアップのカスタム、または設定ページ）。
 
-対象の機能: モノクロ (`mono`)、ファビコン排除 (`favicon`、既定OFF・カスタムでのみ有効)、アニメーション停止 (`animStop`)、画像テキスト枠 (`imageFrame`)、画像削除 (`imageRemove`)、自動再生停止＋ミュート (`mediaMute`)、Shorts 遷移阻止 (`shortsBlock`)、動画・Canvas ブロック (`videoCanvasBlock`)、WebGL 無効化 (`webglDisable`)、通知の赤い数字を消す (`badgeHide`、既定OFF・カスタムでのみ有効)、無限スクロールを止める (`scrollStop`、既定OFF・カスタムでのみ有効。オンにした位置から2画面分だけ進めて止めます)、Shorts・Reels を見えなくする (`shortsHide`、既定OFF・カスタムでのみ有効)。
+対象の機能: モノクロ (`mono`)、ファビコン排除 (`favicon`、既定OFF・カスタムでのみ有効)、アニメーション停止 (`animStop`)、画像テキスト枠 (`imageFrame`)、画像削除 (`imageRemove`)、自動再生停止＋ミュート (`mediaMute`)、Shorts 遷移阻止 (`shortsBlock`)、動画・Canvas ブロック (`videoCanvasBlock`)、WebGL 無効化 (`webglDisable`)、無限スクロールを止める (`scrollStop`、既定OFF・カスタムでのみ有効。オンにした位置から2画面分だけ進めて止めます)、Shorts・Reels を見えなくする (`shortsHide`、既定OFF・カスタムでのみ有効)。
 
 「画像テキスト枠」と「画像削除」は同時に使いません。両方オンにしようとすると、後から選んだほうだけがオンになります。
 
@@ -151,3 +151,13 @@ node --test tests/*.test.js
 
 - 拡張の isolated world のコンソールで `__dopamineDebug()` を実行すると、hostname、userLevel、classifierLevel、effectiveLevel、mode、overlay、mediaElements、placeholders、readingMode、reasons、textFilter などを返します。
 - ログは `chrome.storage.local` の `dbLogs` に最大 500 件保存します（API キーとページ本文は記録しません）。設定ページで表示・コピー・保存・クリアができます。
+
+## リーディング表示（MAX）の条件とログ
+
+レベル MAX（または Level 3 のサイト上書き）を、記事ページで適用したときに表示します。カスタムモードでは表示しません。
+
+- 対象外: YouTube の動画・フィード、検索結果ページ、SNS（x.com / twitter.com / facebook.com / instagram.com / threads.net / tiktok.com / pinterest.com / reddit.com）。
+- 本文の条件: Readability が記事本文を返し、本文が 200 文字以上。動画ページは 500 文字以上、ページ全体が長い場合は本文が 8% 以上。
+- 遅延読み込み: 本文がまだ 120 文字未満のときは「未準備（not ready）」とし、約 45 秒かけて 7 回まで再判定します（0.8 / 1.5 / 3 / 5 / 8 / 12 / 15 秒）。SPA 遷移で URL が変わったときと、レベル・画像設定を変えたときにも再判定します。
+- ログ: 設定ページのログに `type: "reading"` で結果を残します。`action` は `start`（表示開始）、`fail`（判定失敗）、`attempt`（再判定）、`give_up`（再判定の上限）、`end`（終了）。`details.reason` に理由が入ります（例: `not ready`、`article too short`、`no article content`、`low article ratio`、`youtube feed page`、`search results page`、`excluded domain`）。
+- デモで確実に出す条件: 通信・広告混じりのない通常の記事ページ（ニュース記事、ブログ記事、Wikipedia など）で、本文が 400 文字以上あり、YouTube や検索結果ではないこと。ページ読み込み完了後に MAX にするとすぐ表示されます。ページを開いたまま MAX の場合は、本文の読み込みを待ってから表示されます。

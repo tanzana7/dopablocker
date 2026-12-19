@@ -8,7 +8,7 @@
   // Build handshake: popup/background compare this against their own copy
   // and re-inject (take over) when a tab still runs older code, instead of
   // leaving the stale instance in charge. Bump on every content-side fix.
-  const DB_BUILD = (self.DBShared && self.DBShared.DB_BUILD) || "2026-12-19-primport2";
+  const DB_BUILD = (self.DBShared && self.DBShared.DB_BUILD) || "2026-12-19-xmedia1";
   // Single-instance takeover: re-injecting content.js into a tab that
   // already has a copy (orphaned or merely stale) used to stack a second
   // full instance -- duplicate MutationObservers, capture listeners and
@@ -47,7 +47,7 @@
     const cs = normalizeCustomSettings(o);
     if (cs.imageRemove || cs.videoCanvasBlock || cs.webglDisable) return 3;
     if (cs.imageFrame || cs.mediaMute) return 2;
-    if (cs.mono || cs.favicon || cs.animStop || cs.shortsBlock || cs.badgeHide || cs.scrollStop || cs.shortsHide) return 1;
+    if (cs.mono || cs.favicon || cs.animStop || cs.shortsBlock || cs.scrollStop || cs.shortsHide) return 1;
     return 0;
   })());
   const DBLog = (self.DBLog && typeof self.DBLog.log === "function") ? self.DBLog : { log: function () {} };
@@ -99,7 +99,7 @@
   let mode = "level"; // "level" | "custom"
   let customSettings = {};
   let siteCustomSettings = {};
-  let features = { mono:false, favicon:false, animStop:false, imageFrame:false, imageRemove:false, mediaMute:false, shortsBlock:false, videoCanvasBlock:false, webglDisable:false, badgeHide:false, scrollStop:false, shortsHide:false };
+  let features = { mono:false, favicon:false, animStop:false, imageFrame:false, imageRemove:false, mediaMute:false, shortsBlock:false, videoCanvasBlock:false, webglDisable:false, scrollStop:false, shortsHide:false };
   let effectivePath = "level";
   let siteCustomFeatures = null;
   let resolvedPathFeatures = null;
@@ -110,11 +110,22 @@
   let readingAttemptKey = "";
   // User closed the reading view for this URL; do not reopen it automatically.
   let readingDismissedUrl = "";
+  // Reading-view decision log: the last outcome and its reason are kept for
+  // the debug info and the log page, so a missing reading view is explainable.
+  let readingDecision = null;
+  let lastReadingFailReason = "";
+  let lastReadingFailRetryable = false;
+  let readingRetryTimer = null;
+  let readingRetryAttempts = 0;
+  // Retry a not-yet-ready article page with growing delays (about 45s total).
+  // Pages that hydrate or load the body late used to miss the three old fixed
+  // retries and never show reading view until a settings apply happened.
+  const READING_RETRY_DELAYS = [800, 1500, 3000, 5000, 8000, 12000, 15000];
   // Last pointer / key / scroll time, so retries do not convert the page while
   // the user is working in it.
   let lastUserInteractionAt = 0;
   let textFilterSnapshot = null;
-  let lastFeatures = { mono:false, favicon:false, animStop:false, imageFrame:false, imageRemove:false, mediaMute:false, shortsBlock:false, videoCanvasBlock:false, webglDisable:false, badgeHide:false, scrollStop:false, shortsHide:false };
+  let lastFeatures = { mono:false, favicon:false, animStop:false, imageFrame:false, imageRemove:false, mediaMute:false, shortsBlock:false, videoCanvasBlock:false, webglDisable:false, scrollStop:false, shortsHide:false };
 
   let currentLevel = 0;
   let userLevel = 0;
@@ -341,7 +352,7 @@
     const existing = document.getElementById("db-style");
     if (existing) {
       try { if (existing.disabled) existing.disabled = false; } catch (e) {}
-      if (existing.textContent && existing.textContent.indexOf("db-hide-badges") !== -1) return;
+      if (existing.textContent && existing.textContent.indexOf("db-hide-shorts") !== -1) return;
       try { existing.remove(); } catch (e) {}
     }
     if (Date.now() - lastStyleReAddAt > 5000) styleReAdds = 0;
@@ -421,17 +432,6 @@
       html.db-max iframe, html.db-max object, html.db-max embed {
         display: none !important;
       }
-      /* Custom only (default OFF): hide notification badges / red counts. */
-      html.db-hide-badges [class*="badge" i]:not([class*="verified" i]):not([class*="container" i]),
-      html.db-hide-badges [class*="notification-count" i],
-      html.db-hide-badges [class*="unread-count" i],
-      html.db-hide-badges [data-testid*="badge" i],
-      html.db-hide-badges .yt-spec-icon-badge-shape__badge,
-      html.db-hide-badges [aria-label*="unread" i][class*="count" i],
-      html.db-hide-badges [data-testid="unread-count"],
-      html.db-hide-badges a[href*="notifications"] [aria-label*="unread" i] {
-        display: none !important;
-      }
       /* Custom only (default OFF): hide Shorts / Reels shelves and links. */
       html.db-hide-shorts a[href^="/shorts"],
       html.db-hide-shorts a[href*="/shorts/"],
@@ -469,7 +469,6 @@
     syncHtmlClass("db-mono", !!features.mono);
     syncHtmlClass("db-max", !!features.imageRemove);
     syncHtmlClass("db-mono-root", !!features.mono && !backdropFilterSupported());
-    syncHtmlClass("db-hide-badges", !!features.badgeHide);
     syncHtmlClass("db-hide-shorts", !!features.shortsHide);
     // The level attribute must agree with the synthetic level for every
     // feature set (favicon/animStop/shortsBlock-only custom used to report
@@ -493,7 +492,6 @@
         "db-mono": !!features.mono,
         "db-max": !!features.imageRemove,
         "db-mono-root": !!features.mono && !backdropFilterSupported(),
-        "db-hide-badges": !!features.badgeHide,
         "db-hide-shorts": !!features.shortsHide,
       };
       for (const name of Object.keys(expected)) {
@@ -674,6 +672,7 @@
       readingSavedNodes = null;
       readingMode = false;
       readingUrl = "";
+      clearReadingRetry();
       const rs = document.getElementById("db-reading-style");
       if (rs) { try { rs.remove(); } catch (e) {} }
       readingStyleEl = null;
@@ -703,7 +702,7 @@
     try { const st = document.getElementById("db-style"); if (st) st.remove(); } catch (e) {}
     try {
       const html = document.documentElement;
-      if (html && html.classList) html.classList.remove("db-mono", "db-mono-root", "db-max", "db-no-anim", "db-reading-mode", "db-hide-badges", "db-hide-shorts");
+      if (html && html.classList) html.classList.remove("db-mono", "db-mono-root", "db-max", "db-no-anim", "db-reading-mode", "db-hide-shorts");
       if (html) { html.setAttribute("data-dopamine-level", "0"); html.setAttribute("data-dopamine-webgl", "0"); }
     } catch (e) {}
     // Restore every element we hid (modifiedElements is the superset of the
@@ -1345,7 +1344,15 @@
         // Direct style-property writes must be undone even when the inline
         // style attribute was never present (or the DOM keeps them separate).
         if (el.style && el.style.display === "none") el.style.display = "";
-      } else setAttrIfChanged(el, "style", v);
+      } else {
+        setAttrIfChanged(el, "style", v);
+        // Direct style-property writes must be undone even when the inline
+        // style attribute string already matches (DOM stubs, or a keep-none
+        // original). Keep display:none if the original style really had it.
+        try {
+          if (el.style && el.style.display === "none" && !/display\s*:\s*none/i.test(String(v))) el.style.display = "";
+        } catch (e) {}
+      }
     } catch (e) {}
     originalStyle.delete(el);
   }
@@ -1370,6 +1377,59 @@
       const owner = placeholderOwner.get(ph);
       if (!owner || (owner.tagName || "").toUpperCase() !== "IMG") continue;
       removePlaceholder(owner);
+    }
+  }
+
+  // MAX hides <img> with display:none, but sites like X keep the height of the
+  // image box on a wrapper (aspect-ratio / padding-bottom / blur placeholder).
+  // The wrapper then stays as a big empty frame. Collapse ancestors that only
+  // wrap media (no text, no controls) so the post becomes text only.
+  const MEDIA_FRAME_MAX_DEPTH = 8;
+  const MEDIA_FRAME_STOP_TAGS = { ARTICLE: 1, MAIN: 1, NAV: 1, HEADER: 1, FOOTER: 1, ASIDE: 1, SECTION: 1, FORM: 1, TABLE: 1, BODY: 1, HTML: 1 };
+  const MEDIA_FRAME_STOP_ROLES = { article: 1, main: 1, navigation: 1, banner: 1, contentinfo: 1, complementary: 1, region: 1, feed: 1, tabpanel: 1, dialog: 1, menu: 1, menubar: 1, toolbar: 1, heading: 1, button: 1 };
+  // Text outside img/svg/picture. Uses childNodes in a real DOM; the test DOM
+  // only has children and the element's own _text.
+  function mediaFrameHasText(node) {
+    try {
+      if (node.childNodes && node.childNodes.length !== undefined) {
+        for (const c of Array.from(node.childNodes)) {
+          if (c.nodeType === 3) { if (String(c.nodeValue || "").trim()) return true; }
+          else if (c.nodeType === 1) {
+            const t = (c.tagName || "").toUpperCase();
+            if (t === "IMG" || t === "SVG" || t === "PICTURE" || t === "VIDEO" || t === "CANVAS") continue;
+            if (mediaFrameHasText(c)) return true;
+          }
+        }
+        return false;
+      }
+      if (String(node._text || "").trim()) return true;
+      for (const c of (node.children || [])) {
+        const t = (c.tagName || "").toUpperCase();
+        if (t === "IMG" || t === "SVG" || t === "PICTURE" || t === "VIDEO" || t === "CANVAS") continue;
+        if (mediaFrameHasText(c)) return true;
+      }
+      return false;
+    } catch (e) { return true; }
+  }
+  function hideImageFrameAncestors(el) {
+    let node = el && el.parentElement;
+    let depth = 0;
+    while (node && depth < MEDIA_FRAME_MAX_DEPTH) {
+      depth++;
+      if (isInternal(node) || insideReading(node)) break;
+      const tag = (node.tagName || "").toUpperCase();
+      if (MEDIA_FRAME_STOP_TAGS[tag]) break;
+      if (tag === "BUTTON" || tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA" || tag === "VIDEO" || tag === "AUDIO" || tag === "CANVAS") break;
+      const role = (node.getAttribute && node.getAttribute("role")) || "";
+      if (role && MEDIA_FRAME_STOP_ROLES[role]) break;
+      if (node.getAttribute && node.getAttribute("contenteditable") !== null) break;
+      // Keep any wrapper that holds text, controls or other media we keep.
+      if (mediaFrameHasText(node)) break;
+      let control = null;
+      try { control = node.querySelector && node.querySelector("button, [role='button'], input, select, textarea, video, audio, canvas, iframe"); } catch (e) {}
+      if (control) break;
+      hideElement(node, hiddenByLevel4);
+      node = node.parentElement;
     }
   }
 
@@ -1557,6 +1617,7 @@
       if (features.imageRemove) {
         removePlaceholder(el);
         hideElement(el, hiddenByLevel4, r);
+        hideImageFrameAncestors(el);
       } else if (features.imageFrame) {
         // Never insert a second box for the same image (Level 2 -> 3 -> 2).
         if (placeholderOf.get(el)) {
@@ -1739,7 +1800,7 @@
       healReadingDesync();
 
 
-      const anyFeature = features.mono || features.favicon || features.animStop || features.imageFrame || features.imageRemove || features.mediaMute || features.shortsBlock || features.videoCanvasBlock || features.webglDisable || features.badgeHide || features.scrollStop || features.shortsHide;
+      const anyFeature = features.mono || features.favicon || features.animStop || features.imageFrame || features.imageRemove || features.mediaMute || features.shortsBlock || features.videoCanvasBlock || features.webglDisable || features.scrollStop || features.shortsHide;
       const hasResiduals = createdPlaceholders.size > 0 || hiddenByLevel2.size > 0 || hiddenByLevel3.size > 0 || hiddenByLevel4.size > 0 || modifiedElements.size > 0;
       if (!anyFeature && !enabled && !hasResiduals && pendingRoots.size === 0 && pendingCandidates.length === 0 && dirtyPlaceholders.size === 0) {
         isProcessing = false;
@@ -2123,7 +2184,7 @@
     startHtmlObserver();
     observer = new MutationObserver((mutations) => {
       if (!guardAlive()) return;
-      const anyFeatureNow = features.mono || features.favicon || features.animStop || features.imageFrame || features.imageRemove || features.mediaMute || features.shortsBlock || features.videoCanvasBlock || features.webglDisable || features.badgeHide || features.scrollStop || features.shortsHide || (window.DBTextFilter && window.DBTextFilter.getStats().active);
+      const anyFeatureNow = features.mono || features.favicon || features.animStop || features.imageFrame || features.imageRemove || features.mediaMute || features.shortsBlock || features.videoCanvasBlock || features.webglDisable || features.scrollStop || features.shortsHide || (window.DBTextFilter && window.DBTextFilter.getStats().active);
       if (!anyFeatureNow) {
         // Even with every feature off, reconnected elements that were hidden at a
         // higher level still need their restore pass.
@@ -2169,12 +2230,14 @@
             // Site re-showed an element we hid: re-hide only that element,
             // with a budget and cooldown so a site that keeps undoing us
             // cannot spin the observer.
-            if (modifiedElements.has(t) && shown && (hasPh || tag === "IMG" || tag === "VIDEO" || tag === "CANVAS" || tag === "SVG")) {
+            const isFrameWrapper = hiddenByLevel4.has(t);
+            if (modifiedElements.has(t) && shown && (hasPh || isFrameWrapper || tag === "IMG" || tag === "VIDEO" || tag === "CANVAS" || tag === "SVG")) {
               if (allowBudget(reapplyBudgets, t)) {
-                const bucket = tag === "IMG" ? (features.imageRemove ? hiddenByLevel4 : hiddenByLevel2)
-                  : ((tag === "VIDEO" || tag === "CANVAS") ? hiddenByLevel3 : hiddenByLevel4);
+                const bucket = isFrameWrapper ? hiddenByLevel4 : (tag === "IMG" ? (features.imageRemove ? hiddenByLevel4 : hiddenByLevel2)
+                  : ((tag === "VIDEO" || tag === "CANVAS") ? hiddenByLevel3 : hiddenByLevel4));
                 hideElement(t, bucket);
                 if (curLevel > 0) markProcessed(t, curLevel);
+                if (tag === "IMG" && features.imageRemove) hideImageFrameAncestors(t);
               }
             }
             continue;
@@ -2416,6 +2479,9 @@
       styleReAdds: styleReAdds,
       placeholders: createdPlaceholders.size,
       readingMode: readingMode,
+      readingReason: readingDecision ? readingDecision.reason : "",
+      readingDecision: readingDecision,
+      readingRetryAttempts: readingRetryAttempts,
       maxAppliedLevel: maxAppliedLevel,
       storageError: storageLastError,
       monoDiagnosis: lastMonoDiagnosis,
@@ -2799,7 +2865,6 @@
       if (html2 && html2.classList) {
         if (!features.imageRemove) html2.classList.remove("db-max");
         if (!features.animStop) html2.classList.remove("db-no-anim");
-        if (!features.badgeHide) html2.classList.remove("db-hide-badges");
         if (!features.shortsHide) html2.classList.remove("db-hide-shorts");
       }
       // Kept placeholders must never intercept clicks, even if db-style is gone.
@@ -2884,7 +2949,7 @@
   }
 
   function deriveFeatures(effectiveLevel) {
-    const f = { mono:false, favicon:false, animStop:false, imageFrame:false, imageRemove:false, mediaMute:false, shortsBlock:false, videoCanvasBlock:false, webglDisable:false, badgeHide:false, scrollStop:false, shortsHide:false };
+    const f = { mono:false, favicon:false, animStop:false, imageFrame:false, imageRemove:false, mediaMute:false, shortsBlock:false, videoCanvasBlock:false, webglDisable:false, scrollStop:false, shortsHide:false };
     if (!enabled || effectivePath === "off") { features = f; return; }
     if (effectivePath === "siteCustom") {
       const cs = normalizeCustomSettings(siteCustomFeatures);
@@ -2894,7 +2959,7 @@
       for (const k of Object.keys(f)) f[k] = !!cs[k];
     } else {
       const lvl = clampLevel(effectiveLevel, 0);
-      if (lvl >= 1) { f.mono = true; f.animStop = true; } // favicon/badgeHide/scrollStop/shortsHide: default OFF (custom only)
+      if (lvl >= 1) { f.mono = true; f.animStop = true; } // favicon/scrollStop/shortsHide: default OFF (custom only)
       if (lvl >= 2) { f.imageFrame = true; f.mediaMute = true; f.shortsBlock = true; }
       if (lvl >= 3) { f.imageRemove = true; f.videoCanvasBlock = true; f.webglDisable = true; }
     }
@@ -2932,7 +2997,7 @@
     } else if (!maxActive) {
       exitReadingMode(false);
     }
-    if (!maxActive) readingAttemptKey = "";
+    if (!maxActive) { readingAttemptKey = ""; clearReadingRetry(); }
 
     // Detect feature changes. Only removed features are torn down; added
     // features are applied on top without a full restore (no flicker).
@@ -2972,42 +3037,14 @@
     if (appliedEffectiveLevel < 3) readingDismissedUrl = "";
 
     // MAX on an article page: try reading view only after Readability succeeds.
-    // Do not restoreTo(0) before trying; on failure keep MAX effects and retry later.
+    // Do not restoreTo(0) before trying; on failure keep MAX effects and retry
+    // with growing delays until the page has enough article text.
     if (maxActive && !readingMode && readingDismissedUrl !== location.href) {
       const attemptKey = location.href + "\n" + readingMediaMode();
       if (readingAttemptKey !== attemptKey) {
         readingAttemptKey = attemptKey;
-        const ok = enterReadingMode(true);
-        if (!ok) {
-          readingAttemptKey = "";
-          const retryUrl = location.href;
-          const retryDelays = [1500, 3000, 6000];
-          const scheduleRetry = (attempt, delayOverride) => {
-            if (attempt >= retryDelays.length) return;
-            const delay = (typeof delayOverride === "number") ? delayOverride : retryDelays[attempt];
-            setTimeout(() => {
-              try {
-                if (gen !== activeApplyGen || !enabled || !levelDrivenPath() || appliedEffectiveLevel < 3 || location.href !== retryUrl || readingMode || readingDismissedUrl === location.href) return;
-                // Do not switch to reading view while the user is interacting.
-                if (Date.now() - lastUserInteractionAt < 2500) {
-                  readingAttemptKey = "";
-                  const wait = Math.max(0, 2500 - (Date.now() - lastUserInteractionAt)) + 50;
-                  setTimeout(() => { try { scheduleRetry(attempt, 0); } catch (e) {} }, wait);
-                  return;
-                }
-                const k2 = retryUrl + "\n" + readingMediaMode();
-                if (readingAttemptKey === k2) return;
-                readingAttemptKey = k2;
-                const ok2 = enterReadingMode(true);
-                if (!ok2) {
-                  readingAttemptKey = "";
-                  scheduleRetry(attempt + 1);
-                }
-              } catch (e) {}
-            }, delay);
-          };
-          scheduleRetry(0);
-        }
+        clearReadingRetry();
+        attemptReadingEntry(true, "apply");
       }
     }
 
@@ -3346,32 +3383,80 @@
   function readingMediaMode() {
     return features.imageRemove ? "remove" : (features.imageFrame ? "frame" : "show");
   }
+  function clearReadingRetry() {
+    if (readingRetryTimer) { try { clearTimeout(readingRetryTimer); } catch (e) {} readingRetryTimer = null; }
+    readingRetryAttempts = 0;
+  }
+  function failReading(reason, extra, retryable, silent) {
+    const d = Object.assign({ reason: String(reason || "unknown"), retryable: !!retryable }, extra || {});
+    lastReadingFailReason = d.reason;
+    lastReadingFailRetryable = !!retryable;
+    readingDecision = { ok: false, at: Date.now(), url: location.href, reason: d.reason, retryable: !!retryable };
+    logReading("fail", d.reason, Object.assign({}, extra || {}, { retryable: !!retryable }));
+    if (!silent) showReadingToast("記事が見つかりません");
+    return false;
+  }
+  const READING_BLOCKED_HOSTS = ["x.com", "twitter.com", "facebook.com", "instagram.com", "threads.net", "tiktok.com", "pinterest.com", "reddit.com"];
+  const READING_SEARCH_HOSTS = ["google.com", "bing.com", "duckduckgo.com", "search.yahoo.co.jp", "yahoo.co.jp", "baidu.com", "naver.com"];
+  function hostMatchesAny(host, list) {
+    return list.some((d) => host === d || host.endsWith("." + d));
+  }
+  // Non-article pages are rejected at once, with a reason. Retrying them would
+  // only waste CPU and could show reading view on a feed after later loads.
+  function readingExclusionReason() {
+    try {
+      const url = String(location.href || "");
+      const host = String(location.hostname || "").toLowerCase().replace(/^www\./, "");
+      const path = String(location.pathname || "/");
+      const search = String(location.search || "");
+      if (/youtube\.com\/(watch|shorts|embed|live|clip)|youtu\.be\//i.test(url)) return "youtube url";
+      if (host === "youtube.com" || host.endsWith(".youtube.com")) {
+        if (path === "/" || path === "" || /^\/(results|feed|channel|c\/|@|playlist)/i.test(path)) return "youtube feed page";
+      }
+      if (hostMatchesAny(host, READING_SEARCH_HOSTS) && (/^\/(search|web|news\/search|imgres|webhp)/i.test(path) || /[?&](q|query|p|wd)=/.test(search))) return "search results page";
+      if (hostMatchesAny(host, READING_BLOCKED_HOSTS)) return "excluded domain";
+      if (/^\/(search|results|explore|trends)(\/|$)/i.test(path)) return "search results page";
+    } catch (e) {}
+    return "";
+  }
+  function readerableEstimate() {
+    let totalChars = 0, paragraphChars = 0, longParagraphs = 0, linkChars = 0;
+    try {
+      const body = document.body;
+      const text = body ? String(body.innerText || body.textContent || "") : "";
+      totalChars = text.replace(/\s+/g, " ").trim().length;
+      const ps = (body && body.querySelectorAll) ? body.querySelectorAll("p") : [];
+      for (const p of ps) {
+        const t = String(p.textContent || "").replace(/\s+/g, " ").trim();
+        paragraphChars += t.length;
+        if (t.length >= 100) longParagraphs++;
+      }
+      const links = (body && body.querySelectorAll) ? body.querySelectorAll("a") : [];
+      for (const a of links) linkChars += String(a.textContent || "").replace(/\s+/g, " ").trim().length;
+    } catch (e) {}
+    return { totalChars, paragraphChars, longParagraphs, linkChars };
+  }
   function enterReadingMode(silent) {
     if (!guardAlive()) return false;
     if (readingMode) return true;
     try {
-      if (!document.body) { if (!silent) showReadingToast("記事が見つかりません"); logReading("fail", "no body"); return false; }
-      if (typeof Readability === "undefined") { if (!silent) showReadingToast("記事が見つかりません"); logReading("fail", "readability missing"); return false; }
+      if (!document.body) return failReading("no body", { stage: "precheck" }, false, silent);
+      if (typeof Readability === "undefined") return failReading("readability missing", { stage: "precheck" }, false, silent);
       // Reject non-article pages before cloning/parsing, so YouTube feeds do
       // not freeze the tab.
+      const excluded = readingExclusionReason();
+      if (excluded) return failReading(excluded, { stage: "exclude" }, false, silent);
+      // Article text loads late on many sites (SPA hydration, lazy fetch).
+      // A short body is "not ready" and gets retried, not a final rejection.
+      const est = readerableEstimate();
+      if (est.totalChars < 120) {
+        return failReading("not ready", { stage: "precheck", chars: est.totalChars, paragraphChars: est.paragraphChars }, true, silent);
+      }
       try {
-        const url = location.href || "";
-        if (/youtube\.com\/(watch|shorts|embed|live|clip)|youtu\.be\//i.test(url)) { if (!silent) showReadingToast("記事が見つかりません"); logReading("fail", "youtube url"); return false; }
-        try {
-          const host = (location.hostname || "").toLowerCase().replace(/^www\./, "");
-          if (host === "youtube.com" || host.endsWith(".youtube.com")) {
-            const path = location.pathname || "/";
-            if (path === "/" || path === "" || /^\/(results|feed|channel|c\/|@|playlist)/i.test(path)) {
-              if (!silent) showReadingToast("記事が見つかりません"); logReading("fail", "youtube feed page"); return false;
-            }
-          }
-        } catch (e) {}
-        try {
-          const thumbCount = document.querySelectorAll('a[href*="/watch"], ytd-thumbnail, a#thumbnail').length;
-          if (thumbCount >= 8) { if (!silent) showReadingToast("記事が見つかりません"); logReading("fail", "many thumbnails"); return false; }
-          const ytImgs = document.querySelectorAll('img[src*="ytimg.com"], img[src*="youtube.com"]').length;
-          if (ytImgs >= 12) { if (!silent) showReadingToast("記事が見つかりません"); logReading("fail", "many youtube images"); return false; }
-        } catch (e) {}
+        const thumbCount = document.querySelectorAll('a[href*="/watch?v="], ytd-thumbnail, a#thumbnail').length;
+        if (thumbCount >= 8) return failReading("many thumbnails", { stage: "exclude", thumbnails: thumbCount }, false, silent);
+        const ytImgs = document.querySelectorAll('img[src*="ytimg.com"], img[src*="youtube.com"]').length;
+        if (ytImgs >= 12) return failReading("many youtube images", { stage: "exclude", images: ytImgs }, false, silent);
       } catch (e) {}
       const clone = document.cloneNode(true);
       // Restore images hidden by Level 2 so reading view can show them.
@@ -3381,21 +3466,21 @@
       try { clone.querySelectorAll('[data-db-text-hidden="1"]').forEach((n) => { try { n.removeAttribute("data-db-text-hidden"); } catch (e) {} }); } catch (e) {}
       const reader = new Readability(clone);
       const article = reader.parse();
-      if (!article || !article.content) { if (!silent) showReadingToast("記事が見つかりません"); logReading("fail", "no article content"); return false; }
+      if (!article || !article.content) return failReading("no article content", { stage: "parse", bodyChars: est.totalChars }, true, silent);
       // Non-article pages (video sites, SNS feeds, search results) often give a
       // tiny or empty parse. Treat only real body text as an article.
       let plain = "";
       try {
         plain = String(article.textContent || String(article.content).replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
       } catch (e) { plain = ""; }
-      if (plain.length < 200) { if (!silent) showReadingToast("記事が見つかりません"); logReading("fail", "article too short"); return false; }
+      if (plain.length < 200) return failReading("article too short", { stage: "parse", chars: plain.length }, true, silent);
       // Reject non-article pages (video sites, feeds, search results).
       try {
         const videoCount = document.querySelectorAll("video").length;
-        if (videoCount > 0 && plain.length < 1000) { if (!silent) showReadingToast("記事が見つかりません"); logReading("fail", "video page"); return false; }
-        const bodyText = ((document.body && document.body.innerText) || "").replace(/\s+/g, " ").trim();
+        if (videoCount > 0 && plain.length < 500) return failReading("video page", { stage: "parse", videos: videoCount, chars: plain.length }, true, silent);
+        const bodyText = ((document.body && (document.body.innerText || document.body.textContent)) || "").replace(/\s+/g, " ").trim();
         const ratio = bodyText.length ? (plain.length / bodyText.length) : 0;
-        if (bodyText.length > 500 && ratio < 0.15) { if (!silent) showReadingToast("記事が見つかりません"); logReading("fail", "low article ratio"); return false; }
+        if (bodyText.length > 1200 && ratio < 0.08) return failReading("low article ratio", { stage: "parse", ratio: Math.round(ratio * 100) / 100, chars: plain.length, bodyChars: bodyText.length }, true, silent);
       } catch (e) {}
       const container = document.createElement("div");
       pendingReadingContainer = container;
@@ -3414,6 +3499,8 @@
             e.preventDefault();
             if (!guardAlive()) return;
             readingDismissedUrl = location.href;
+            readingAttemptKey = "";
+            clearReadingRetry();
             exitReadingMode(false);
           } catch (err) {}
         });
@@ -3480,7 +3567,10 @@
       readingMediaModeApplied = mediaMode;
       readingUrl = location.href;
       window.scrollTo(0, 0);
-      logReading("start", "ok");
+      lastReadingFailReason = "";
+      lastReadingFailRetryable = false;
+      readingDecision = { ok: true, at: Date.now(), url: location.href, reason: "ok" };
+      logReading("start", "ok", { chars: plain.length, mediaMode: mediaMode, retryAttempts: readingRetryAttempts });
       return true;
     } catch (e) {
       // Never leave flag/container/class desynced after a failed entry: a
@@ -3491,9 +3581,7 @@
       readingMode = false;
       readingUrl = "";
       try { document.documentElement.classList.remove("db-reading-mode"); } catch (e2) {}
-      if (!silent) showReadingToast("記事が見つかりません");
-      logReading("fail", "exception: " + (e && e.message ? e.message : e));
-      return false;
+      return failReading("exception: " + (e && e.message ? e.message : e), { stage: "exception" }, false, silent);
     }
   }
 
@@ -3552,6 +3640,48 @@
     logReading("end", discard ? "discard" : "restore");
     readingAttemptKey = "";
     try { if (!discard) window.scrollTo(0, readingScrollY); } catch (e) {}
+  }
+
+  // Try reading view once for the current URL/media mode. Failures with a
+  // retryable reason (content still loading) schedule the next attempt.
+  function attemptReadingEntry(activeNow, source) {
+    if (!guardAlive()) return false;
+    if (!activeNow && !(enabled && levelDrivenPath() && appliedEffectiveLevel >= 3)) return false;
+    if (readingMode || readingDismissedUrl === location.href) return false;
+    const ok = enterReadingMode(true);
+    if (ok) { clearReadingRetry(); return true; }
+    const reason = lastReadingFailReason || "unknown";
+    const retryable = !!lastReadingFailRetryable;
+    logReading("attempt", reason, { source: source || "apply", attempt: readingRetryAttempts + 1, retryable: retryable });
+    if (!retryable) { clearReadingRetry(); return false; }
+    if (readingRetryAttempts >= READING_RETRY_DELAYS.length) {
+      logReading("give_up", reason, { attempts: readingRetryAttempts });
+      return false;
+    }
+    const delay = READING_RETRY_DELAYS[readingRetryAttempts];
+    readingRetryAttempts++;
+    scheduleReadingRetry(delay, location.href);
+    return false;
+  }
+  function scheduleReadingRetry(delay, url) {
+    if (readingRetryTimer) { try { clearTimeout(readingRetryTimer); } catch (e) {} }
+    readingRetryTimer = setTimeout(() => {
+      readingRetryTimer = null;
+      try {
+        if (!guardAlive()) return;
+        if (!enabled || !levelDrivenPath() || appliedEffectiveLevel < 3) return;
+        if (readingMode || readingDismissedUrl === location.href) return;
+        if (location.href !== url) return;
+        // A newer apply (level/media change) owns its own attempts.
+        if (readingAttemptKey !== url + "\n" + readingMediaMode()) return;
+        // Do not switch to reading view while the user is interacting.
+        if (Date.now() - lastUserInteractionAt < 2500) {
+          scheduleReadingRetry(Math.max(0, 2500 - (Date.now() - lastUserInteractionAt)) + 50, url);
+          return;
+        }
+        attemptReadingEntry(false, "retry");
+      } catch (e) {}
+    }, delay);
   }
 
   // Flag/DOM desync in either direction leaves the page covered or blank:
@@ -3666,20 +3796,15 @@
         return;
       }
       if (msg.type === "db-apply-settings") {
-        // Ack at once, apply behind it. Waiting for the whole apply chain
-        // (storage read + classifier invalidation + DOM pass, possibly
-        // queued behind storage-event applies) regularly exceeded the
-        // popup's timeout, which then reported "not applied" for a tab
-        // that was merely busy. The popup re-reads debug state after.
-        // The promise resolves after the storage read and baseline apply (the
-        // classifier request is not awaited), so answering on it keeps the ack
-        // fast while the tab is already in its new state when the popup asks.
-        let applied;
-        try { applied = applySettings({ invalidateClassifier: true, fromUser: true, immediate: true }); } catch (e) { applied = Promise.resolve(); }
-        Promise.resolve(applied).then(
-          () => { try { sendResponse({ ok: true, build: DB_BUILD, queued: true, readingMode: readingMode }); } catch (e) {} },
-          () => { try { sendResponse({ ok: true, build: DB_BUILD, queued: true, readingMode: readingMode }); } catch (e) {} }
-        );
+        // Ack synchronously, then apply behind it. Chrome closes the message
+        // channel as soon as the listener returns without calling
+        // sendResponse or returning true: answering later from a promise
+        // dropped the reply, so the popup treated a live tab as dead,
+        // re-injected content.js and finally tore the instance down with
+        // emergencyCleanup -- leaving the tab with no active effects at all.
+        // The popup re-reads debug state after this ack.
+        try { sendResponse({ ok: true, build: DB_BUILD, queued: true, readingMode: readingMode }); } catch (e) {}
+        try { applySettings({ invalidateClassifier: true, fromUser: true, immediate: true }).catch(() => {}); } catch (e) {}
         return;
       }
       if (msg.type === "db-reading-state") {

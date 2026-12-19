@@ -53,7 +53,7 @@
   // fails an emergency DOM cleanup strips everything of ours that could
   // cover the page, so the tab stays clickable without being closed.
   // Bump DB_BUILD together with content.js on every content-side fix.
-  const DB_BUILD = S.DB_BUILD || "2026-12-19-primport2";
+  const DB_BUILD = S.DB_BUILD || "2026-12-19-xmedia1";
   const CONTENT_FILES = ["shared.js", "early.js", "readability.js", "classifier.js", "text-filter.js", "content.js"];
 
   function sendToTab(tabId, msg, timeoutMs) {
@@ -267,7 +267,7 @@
     return res && res.ok && res.info ? res.info : null;
   }
 
-  const FEATURES = S.CUSTOM_FEATURES || ["mono","favicon","animStop","imageFrame","imageRemove","mediaMute","shortsBlock","videoCanvasBlock","webglDisable","badgeHide","scrollStop","shortsHide"];
+  const FEATURES = S.CUSTOM_FEATURES || ["mono","favicon","animStop","imageFrame","imageRemove","mediaMute","shortsBlock","videoCanvasBlock","webglDisable","scrollStop","shortsHide"];
   const LEVEL_NAMES = ["なし", "弱め", "強め", "MAX"];
   const LEVEL_EFFECTS = [
     "レベル0：画面はそのままです",

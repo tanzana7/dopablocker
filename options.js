@@ -11,7 +11,7 @@
   const normalizeDisabledSites = (m) => (S.normalizeDisabledSites ? S.normalizeDisabledSites(m) : (m && typeof m === "object" ? m : {}));
   const normalizeCustomSettings = (o) => (S.normalizeCustomSettings ? S.normalizeCustomSettings(o) : (o || {}));
   const CUSTOM_FEATURES = S.CUSTOM_FEATURES || [];
-  const FEATURE_LABELS = { mono: "画面を白黒にする", favicon: "タブのサイトアイコンを消す", animStop: "アニメーションを止める", imageFrame: "画像を文字だけの枠にする", imageRemove: "画像を消す", mediaMute: "動画の自動再生と音を止める", shortsBlock: "Shortsへの移動を止める", videoCanvasBlock: "動画とCanvasを止める", webglDisable: "WebGLを止める", badgeHide: "通知の赤い数字を消す", scrollStop: "無限スクロールを止める", shortsHide: "Shorts・Reelsを見えなくする" };
+  const FEATURE_LABELS = { mono: "画面を白黒にする", favicon: "タブのサイトアイコンを消す", animStop: "アニメーションを止める", imageFrame: "画像を文字だけの枠にする", imageRemove: "画像を消す", mediaMute: "動画の自動再生と音を止める", shortsBlock: "Shortsへの移動を止める", videoCanvasBlock: "動画とCanvasを止める", webglDisable: "WebGLを止める", scrollStop: "無限スクロールを止める", shortsHide: "Shorts・Reelsを見えなくする" };
 
   // Cross-context lock (popup/options/background share one name) so a
   // read-modify-write in one context cannot be overwritten by another.

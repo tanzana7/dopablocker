@@ -40,7 +40,7 @@ importScripts("shared.js", "llm-text-filter.js");
     const cs = normalizeCustomSettings(o);
     if (cs.imageRemove || cs.videoCanvasBlock || cs.webglDisable) return 3;
     if (cs.imageFrame || cs.mediaMute) return 2;
-    if (cs.mono || cs.favicon || cs.animStop || cs.shortsBlock || cs.badgeHide || cs.scrollStop || cs.shortsHide) return 1;
+    if (cs.mono || cs.favicon || cs.animStop || cs.shortsBlock || cs.scrollStop || cs.shortsHide) return 1;
     return 0;
   });
 
@@ -491,7 +491,7 @@ importScripts("shared.js", "llm-text-filter.js");
   // fails an emergency DOM cleanup strips everything of ours that could
   // cover the page, so the tab stays clickable without being closed.
   // Bump DB_BUILD together with content.js on every content-side fix.
-  const DB_BUILD = S.DB_BUILD || "2026-12-19-primport2";
+  const DB_BUILD = S.DB_BUILD || "2026-12-19-xmedia1";
   const CONTENT_FILES = ["shared.js", "early.js", "readability.js", "classifier.js", "text-filter.js", "content.js"];
 
   function sendToTab(tabId, msg, timeoutMs) {
