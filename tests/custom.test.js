@@ -28,7 +28,12 @@ class El {
   get className() { return [...this._classes].join(" "); }
   set className(v) { this._classes = new Set(String(v).split(/\s+/).filter(Boolean)); }
   get parentElement() { return this.parentNode && this.parentNode.nodeType === 1 ? this.parentNode : null; }
-  get isConnected() { let n = this; while (n.parentNode) n = n.parentNode; return n._isRoot === true; }
+  get isConnected() {
+    let n = this;
+    while (n.parentNode) n = n.parentNode;
+    if (n._isRoot === true) return true;
+    return !!(n.host && n.host.isConnected);
+  }
   get firstChild() { return this.children[0] || null; }
   get firstElementChild() { return this.children[0] || null; }
   get textContent() { return this._text + this.children.map((c) => c.textContent).join(""); }
@@ -52,9 +57,9 @@ class El {
   contains(o) { let n = o; while (n) { if (n === this) return true; n = n.parentNode; } return false; }
   cloneNode(deep) { const c = new El(this.tagName); c.attributes = { ...this.attributes }; c.id = this.id; c._classes = new Set(this._classes); c._text = this._text; if (deep) this.children.forEach((ch) => c.appendChild(ch.cloneNode(true))); return c; }
   getBoundingClientRect() { return { width: 200, height: 100, top: 0, left: 0, right: 200, bottom: 100 }; }
+  getRootNode() { let n = this; while (n.parentNode) n = n.parentNode; return n; }
   attachShadow() {
-    const sr = new El("shadow-root");
-    sr.nodeType = 11; sr.host = this; sr.parentNode = this; sr._isRoot = false; sr.children = [];
+    const sr = new ShadowRoot(this);
     this.shadowRoot = sr;
     return sr;
   }
@@ -66,6 +71,14 @@ class El {
   querySelectorAll(sel) { const out = []; const walk = (n) => { for (const c of n.children) { if (c.matches(sel)) out.push(c); walk(c); } }; walk(this); return out; }
   querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
   closest(sel) { let n = this; while (n && n.nodeType === 1) { if (n.matches(sel)) return n; n = n.parentNode; } return null; }
+}
+class ShadowRoot extends El {
+  constructor(host) {
+    super("shadow-root");
+    // Real ShadowRoot is a separate tree: its host is not parentNode and
+    // host.contains(shadowChild) is false.
+    this.nodeType = 11; this.host = host; this.parentNode = null; this._isRoot = false;
+  }
 }
 function matchSimple(el, s) {
   if (!s) return false;
@@ -174,11 +187,13 @@ function makeWorld(store, setup) {
       const finish = (v) => { if (!done) { done = true; resolve(v); } };
       let ret;
       try { ret = listeners.message[0](msg, {}, finish); } catch (e) {}
-      if (done) return;
-      // Chrome only keeps the async message channel open when the listener
-      // returns true. A listener that replies later without returning true is
-      // exactly the missing-port bug that triggered popup recovery.
-      setTimeout(() => finish(null), ret === true ? 250 : 30);
+      // Chrome closes the message port when the listener returns unless it
+      // returned true. A later sendResponse from a promise must be ignored.
+      if (ret !== true) {
+        if (!done) { done = true; resolve(null); }
+        return;
+      }
+      if (!done) setTimeout(() => finish(null), 250);
     });
   }
   function teardown() { try { ctx.__dbContentInstance.teardown(); } catch (e) {} }
@@ -190,7 +205,6 @@ function snap(w) {
     monoOverlay: !!w.html.querySelector(".db-mono-overlay"),
     dbMono: w.html.classList.contains("db-mono"), dbMax: w.html.classList.contains("db-max"),
     dbNoAnim: w.html.classList.contains("db-no-anim"),
-    dbHideBadges: w.html.classList.contains("db-hide-badges"),
     dbHideShorts: w.html.classList.contains("db-hide-shorts"),
     faviconBlank: w.head.querySelectorAll('link[rel*="icon"]').every((l) => (l.getAttribute("href") || "").startsWith("data:")),
     faviconOrig: w.head.querySelectorAll('link[rel*="icon"]').some((l) => (l.getAttribute("href") || "").includes("favicon.ico")),
@@ -202,7 +216,7 @@ function snap(w) {
     shortsPrevented: w.clickShorts(),
   };
 }
-const CLEAN = { monoOverlay: false, dbMono: false, dbMax: false, dbNoAnim: false, dbHideBadges: false, dbHideShorts: false,
+const CLEAN = { monoOverlay: false, dbMono: false, dbMax: false, dbNoAnim: false, dbHideShorts: false,
   faviconBlank: false, faviconOrig: true, placeholders: 0, imgHidden: false, vidMuted: false, vidHidden: false,
   audMuted: false, canvasHidden: false, webgl: "0", level: "0", shortsPrevented: false };
 
@@ -217,7 +231,6 @@ const CASES = {
   shortsBlock: [1, { shortsPrevented: true }],
   videoCanvasBlock: [3, { placeholders: 2, vidHidden: true, canvasHidden: true, vidMuted: true }],
   webglDisable: [3, { webgl: "1" }],
-  badgeHide: [1, { dbHideBadges: true }],
   scrollStop: [1, {}],
   shortsHide: [1, { dbHideShorts: true }],
 };
@@ -240,7 +253,7 @@ test("shared: custom features resolve, level paths never enable custom-only ones
     assert.equal(site.features[f], true, f + " site");
     assert.equal(site.features.mono, true, f + " site merges global");
   }
-  for (const f of ["favicon", "badgeHide", "scrollStop", "shortsHide"]) {
+  for (const f of ["favicon", "scrollStop", "shortsHide"]) {
     assert.equal(S.levelFeatures(3)[f], false, f + " stays off at MAX");
   }
   // saved set round-trips through normalize (save/restore shape)
@@ -284,14 +297,14 @@ for (const [feature, [level, checks]] of Object.entries(CASES)) {
 test("site custom works and turning it off restores the global level", async () => {
   const store = JSON.parse(JSON.stringify(BASE));
   store.siteCustomModes = { "example.com": true };
-  store.siteCustomSettings = { "example.com": { mono: true, imageFrame: true, badgeHide: true } };
+  store.siteCustomSettings = { "example.com": { mono: true, imageFrame: true, shortsHide: true } };
   const w = makeWorld(store);
   try {
     await w.tick(180);
     const on = snap(w);
     assert.equal(on.monoOverlay, true);
     assert.equal(on.placeholders, 1);
-    assert.equal(on.dbHideBadges, true);
+    assert.equal(on.dbHideShorts, true);
     await w.setStore({ siteCustomModes: {} });
     assert.deepEqual(snap(w), CLEAN);
   } finally { w.teardown(); }
@@ -364,8 +377,8 @@ test("shared: exclusivity, host collision merge, proto safety, migration key cle
   const merged = S.mergeCustomSettings({ imageRemove: true }, { imageFrame: true });
   assert.equal(merged.imageFrame, true); assert.equal(merged.imageRemove, false);
   // www / bare host partial sets merge instead of replacing
-  const site = S.normalizeSiteCustomSettings({ "www.example.com": { mono: true }, "example.com": { badgeHide: true } });
-  assert.deepEqual(site["example.com"], { mono: true, badgeHide: true });
+  const site = S.normalizeSiteCustomSettings({ "www.example.com": { mono: true }, "example.com": { shortsHide: true } });
+  assert.deepEqual(site["example.com"], { mono: true, shortsHide: true });
   // __proto__ host does not pollute / vanish into prototype
   const weird = S.normalizeSiteCustomSettings(JSON.parse('{"__proto__":{"mono":true}}'));
   assert.equal({}.mono, undefined);
@@ -384,7 +397,6 @@ test("shared: exclusivity, host collision merge, proto safety, migration key cle
 test("content CSS covers animStop broadly and badge/shorts selectors", () => {
   const content = fs.readFileSync(path.join(dir, "content.js"), "utf8");
   assert.match(content, /html\.db-no-anim \*, html\.db-no-anim \*::before/);
-  assert.match(content, /yt-spec-icon-badge-shape__badge/);
   assert.match(content, /ytd-compact-video-renderer:has/);
   assert.match(content, /auxclick/);
   assert.match(content, /html\.db-max yt-img-shadow/);
@@ -412,18 +424,23 @@ test("db-apply-settings acknowledges immediately and applies a level change", as
 });
 
 test("MAX hides open-shadow-root images and restores them at level 0", async () => {
-  let shadowImg = null;
+  let host = null, shadowRoot = null, shadowImg = null;
   const store = JSON.parse(JSON.stringify(BASE));
   store.globalLevel = 3;
   const w = makeWorld(store, ({ body }) => {
-    const host = new El("div");
+    host = new El("div");
     body.appendChild(host);
     const sr = host.attachShadow({ mode: "open" });
+    shadowRoot = sr;
     shadowImg = new El("img");
     shadowImg.setAttribute("src", "https://example.com/shadow.png");
     sr.appendChild(shadowImg);
   });
   try {
+    // ShadowRoot is a separate tree: host.contains() does not cross the boundary.
+    assert.equal(host.contains(shadowImg), false);
+    assert.equal(shadowImg.getRootNode(), shadowRoot);
+    assert.equal(shadowImg.isConnected, true);
     await w.tick(180);
     assert.equal(w.html.classList.contains("db-max"), true);
     assert.equal(shadowImg.style.display, "none");
