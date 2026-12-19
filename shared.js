@@ -171,7 +171,7 @@
     return clampLevel(globalLevel, 0);
   }
 
-  const CUSTOM_FEATURES = ["mono", "favicon", "animStop", "imageFrame", "imageRemove", "mediaMute", "shortsBlock", "videoCanvasBlock", "webglDisable"];
+  const CUSTOM_FEATURES = ["mono", "favicon", "animStop", "imageFrame", "imageRemove", "mediaMute", "shortsBlock", "videoCanvasBlock", "webglDisable", "badgeHide", "scrollStop", "shortsHide"];
 
   function mergeCustomSettings(globalObj, siteObj) {
     const base = normalizeCustomSettings(globalObj);
@@ -211,14 +211,14 @@
     const cs = normalizeCustomSettings(obj);
     if (cs.imageRemove || cs.videoCanvasBlock || cs.webglDisable) return 3;
     if (cs.imageFrame || cs.mediaMute) return 2;
-    if (cs.mono || cs.favicon || cs.animStop || cs.shortsBlock) return 1;
+    if (cs.mono || cs.favicon || cs.animStop || cs.shortsBlock || cs.badgeHide || cs.scrollStop || cs.shortsHide) return 1;
     return 0;
   }
 
   function levelFeatures(level) {
     const lvl = clampLevel(level || 0, 0);
     const f = normalizeCustomSettings({});
-    if (lvl >= 1) { f.mono = true; f.animStop = true; } // favicon: default OFF (custom only)
+    if (lvl >= 1) { f.mono = true; f.animStop = true; } // favicon/badgeHide/scrollStop/shortsHide: default OFF (custom only)
     if (lvl >= 2) { f.imageFrame = true; f.mediaMute = true; f.shortsBlock = true; }
     if (lvl >= 3) { f.imageRemove = true; f.videoCanvasBlock = true; f.webglDisable = true; }
     return f;

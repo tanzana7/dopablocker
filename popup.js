@@ -53,7 +53,7 @@
   // fails an emergency DOM cleanup strips everything of ours that could
   // cover the page, so the tab stays clickable without being closed.
   // Bump DB_BUILD together with content.js on every content-side fix.
-  const DB_BUILD = "2026-12-19-classifierfix2";
+  const DB_BUILD = "2026-12-19-customfix1";
   const CONTENT_FILES = ["shared.js", "early.js", "readability.js", "classifier.js", "text-filter.js", "content.js"];
 
   function sendToTab(tabId, msg, timeoutMs) {
@@ -267,7 +267,7 @@
     return res && res.ok && res.info ? res.info : null;
   }
 
-  const FEATURES = S.CUSTOM_FEATURES || ["mono","favicon","animStop","imageFrame","imageRemove","mediaMute","shortsBlock","videoCanvasBlock","webglDisable"];
+  const FEATURES = S.CUSTOM_FEATURES || ["mono","favicon","animStop","imageFrame","imageRemove","mediaMute","shortsBlock","videoCanvasBlock","webglDisable","badgeHide","scrollStop","shortsHide"];
   const LEVEL_NAMES = ["なし", "弱め", "強め", "MAX"];
   const LEVEL_EFFECTS = [
     "レベル0：画面はそのままです",
@@ -1100,7 +1100,11 @@
     if (idx === SITE_CUSTOM_INDEX) {
       toCustom = true;
       const needSeed = !escPrevMeaningful && !siteCustomSettingsOf(findSiteCustomSettingsForHost(siteCustomSettings, host));
-      const seedLevel = needSeed ? effectiveNow().level : null;
+      // Seed from the features actually in effect, not from their synthetic
+      // level: entering site custom from global custom (e.g. favicon only)
+      // used to turn into levelFeatures(1) = mono+animStop, dropping the
+      // chosen features and adding ones never picked.
+      const seedFeatures = needSeed ? effectiveNow().features : null;
       delete overrides[host];
       siteCustomModes[host] = true;
       if (escPrevMeaningful) {
@@ -1110,7 +1114,7 @@
         // mode-only prev keeps merging with the global custom set.
         if (escPrev.settings) siteCustomSettings[host] = escPrev.settings; else delete siteCustomSettings[host];
       } else if (needSeed) {
-        const seeded = (S.levelFeatures ? S.levelFeatures(seedLevel) : normalizeCustomSettings({}));
+        const seeded = normalizeCustomSettings(seedFeatures);
         if (seeded && seeded.imageRemove) seeded.imageFrame = false;
         siteCustomSettings[host] = Object.assign({}, normalizeCustomSettings(seeded));
       }

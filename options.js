@@ -396,7 +396,24 @@
   const customModeToggleEl = $("customModeToggle");
   if (customModeToggleEl) customModeToggleEl.addEventListener("change", async (e) => {
     const on = e.target.checked;
-    const ok = await setStorageSerialized({ mode: on ? "custom" : "level" });
+    let patch = { mode: on ? "custom" : "level" };
+    if (on) {
+      // Same seeding as the popup: with no saved custom set, start from the
+      // current level's features instead of an all-off set that silently
+      // drops the page to zero.
+      const data = await getStorage(["customSettings", "globalLevel"]);
+      const saved = data.customSettings && typeof data.customSettings === "object" &&
+        CUSTOM_FEATURES.some((f) => Object.prototype.hasOwnProperty.call(data.customSettings, f));
+      if (!saved) {
+        const seeded = normalizeCustomSettings(S.levelFeatures ? S.levelFeatures(clampLevel(data.globalLevel, 0)) : {});
+        if (seeded.imageRemove) seeded.imageFrame = false;
+        patch = { mode: "custom", customSettings: seeded };
+      }
+    }
+    const ok = await setStorageSerialized(patch);
+    if (ok && patch.customSettings) {
+      document.querySelectorAll("[data-feat]").forEach((cb) => { cb.checked = !!patch.customSettings[cb.getAttribute("data-feat")]; });
+    }
     if (!ok) { e.target.checked = !on; syncCustomModeToggle(on ? "level" : "custom"); setText("customStatus", "保存できませんでした"); return; }
     syncCustomModeToggle(on ? "custom" : "level");
     setText("customStatus", on ? "カスタムモードをオンにしました" : "カスタムモードをオフにしました");
@@ -646,6 +663,10 @@
       if (changes.disabledSites) renderDisabledSites();
       if (changes.dnrError) refreshDnrError();
       if (changes.siteCustomSettings || changes.siteOverrideExpiry || changes.siteCustomModes || changes.escapeOverrides) renderSiteCustomSettings();
+      if (changes.customSettings) {
+        const cs = normalizeCustomSettings(changes.customSettings.newValue);
+        document.querySelectorAll("[data-feat]").forEach((cb) => { cb.checked = !!cs[cb.getAttribute("data-feat")]; });
+      }
       if (changes.adaptionApiKey || changes.textFilterInvalidKey || changes.textFilterEnabled || changes.classifierMode) refreshKeyWarnings();
     });
   } catch (e) {}

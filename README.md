@@ -55,7 +55,7 @@ MAX でもレイアウト・検索欄・入力欄・リンク・ボタンは通�
 
 レベルとは別に、機能単位で ON/OFF を選べます（ポップアップのカスタム、または設定ページ）。
 
-対象の機能: モノクロ (`mono`)、ファビコン排除 (`favicon`、既定OFF・カスタムでのみ有効)、アニメーション停止 (`animStop`)、画像テキスト枠 (`imageFrame`)、画像削除 (`imageRemove`)、自動再生停止＋ミュート (`mediaMute`)、Shorts 遷移阻止 (`shortsBlock`)、動画・Canvas ブロック (`videoCanvasBlock`)、WebGL 無効化 (`webglDisable`)。
+対象の機能: モノクロ (`mono`)、ファビコン排除 (`favicon`、既定OFF・カスタムでのみ有効)、アニメーション停止 (`animStop`)、画像テキスト枠 (`imageFrame`)、画像削除 (`imageRemove`)、自動再生停止＋ミュート (`mediaMute`)、Shorts 遷移阻止 (`shortsBlock`)、動画・Canvas ブロック (`videoCanvasBlock`)、WebGL 無効化 (`webglDisable`)、通知の赤い数字を消す (`badgeHide`、既定OFF・カスタムでのみ有効)、無限スクロールを止める (`scrollStop`、既定OFF・カスタムでのみ有効。オンにした位置から2画面分だけ進めて止めます)、Shorts・Reels を見えなくする (`shortsHide`、既定OFF・カスタムでのみ有効)。
 
 「画像テキスト枠」と「画像削除」は同時に使いません。両方オンにしようとすると、後から選んだほうだけがオンになります。
 

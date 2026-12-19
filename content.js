@@ -8,7 +8,7 @@
   // Build handshake: popup/background compare this against their own copy
   // and re-inject (take over) when a tab still runs older code, instead of
   // leaving the stale instance in charge. Bump on every content-side fix.
-  const DB_BUILD = "2026-12-19-classifierfix2";
+  const DB_BUILD = "2026-12-19-customfix1";
   // Single-instance takeover: re-injecting content.js into a tab that
   // already has a copy (orphaned or merely stale) used to stack a second
   // full instance -- duplicate MutationObservers, capture listeners and
@@ -45,7 +45,7 @@
     const cs = normalizeCustomSettings(o);
     if (cs.imageRemove || cs.videoCanvasBlock || cs.webglDisable) return 3;
     if (cs.imageFrame || cs.mediaMute) return 2;
-    if (cs.mono || cs.favicon || cs.animStop || cs.shortsBlock) return 1;
+    if (cs.mono || cs.favicon || cs.animStop || cs.shortsBlock || cs.badgeHide || cs.scrollStop || cs.shortsHide) return 1;
     return 0;
   })());
   const DBLog = (self.DBLog && typeof self.DBLog.log === "function") ? self.DBLog : { log: function () {} };
@@ -97,7 +97,7 @@
   let mode = "level"; // "level" | "custom"
   let customSettings = {};
   let siteCustomSettings = {};
-  let features = { mono:false, favicon:false, animStop:false, imageFrame:false, imageRemove:false, mediaMute:false, shortsBlock:false, videoCanvasBlock:false, webglDisable:false };
+  let features = { mono:false, favicon:false, animStop:false, imageFrame:false, imageRemove:false, mediaMute:false, shortsBlock:false, videoCanvasBlock:false, webglDisable:false, badgeHide:false, scrollStop:false, shortsHide:false };
   let effectivePath = "level";
   let siteCustomFeatures = null;
   let resolvedPathFeatures = null;
@@ -113,7 +113,7 @@
   // the user is working in it.
   let lastUserInteractionAt = 0;
   let textFilterSnapshot = null;
-  let lastFeatures = { mono:false, favicon:false, animStop:false, imageFrame:false, imageRemove:false, mediaMute:false, shortsBlock:false, videoCanvasBlock:false, webglDisable:false };
+  let lastFeatures = { mono:false, favicon:false, animStop:false, imageFrame:false, imageRemove:false, mediaMute:false, shortsBlock:false, videoCanvasBlock:false, webglDisable:false, badgeHide:false, scrollStop:false, shortsHide:false };
 
   let currentLevel = 0;
   let userLevel = 0;
@@ -339,6 +339,23 @@
       html.db-max.db-reading-images-on #db-reading svg {
         display: inline-block !important;
       }
+      /* Custom only (default OFF): hide notification badges / red counts. */
+      html.db-hide-badges [class*="badge" i],
+      html.db-hide-badges [class*="notification-count" i],
+      html.db-hide-badges [class*="unread-count" i],
+      html.db-hide-badges [data-testid*="badge" i] {
+        display: none !important;
+      }
+      /* Custom only (default OFF): hide Shorts / Reels shelves and links. */
+      html.db-hide-shorts a[href^="/shorts"],
+      html.db-hide-shorts a[href*="/shorts/"],
+      html.db-hide-shorts a[href*="/reels/"],
+      html.db-hide-shorts ytd-reel-shelf-renderer,
+      html.db-hide-shorts ytd-rich-shelf-renderer[is-shorts],
+      html.db-hide-shorts ytd-rich-item-renderer:has(a[href*="/shorts/"]),
+      html.db-hide-shorts ytd-video-renderer:has(a[href*="/shorts/"]) {
+        display: none !important;
+      }
     `;
     (document.head || document.documentElement).appendChild(s);
   }
@@ -359,8 +376,13 @@
     html.classList.toggle("db-mono", !!features.mono);
     html.classList.toggle("db-max", !!features.imageRemove);
     html.classList.toggle("db-mono-root", !!features.mono && !backdropFilterSupported());
-    const lvl = features.webglDisable ? 3 : (features.imageRemove ? 3 : (features.imageFrame || features.mediaMute ? 2 : (features.mono ? 1 : 0)));
-    setLevelAttr(lvl);
+    html.classList.toggle("db-hide-badges", !!features.badgeHide);
+    html.classList.toggle("db-hide-shorts", !!features.shortsHide);
+    // The level attribute must agree with the synthetic level for every
+    // feature set (favicon/animStop/shortsBlock-only custom used to report
+    // 0 here, videoCanvasBlock-only reported 0 instead of 3).
+    setLevelAttr(currentLevelSynthetic());
+    syncScrollStop();
     updateMonoOverlay(features.mono ? 1 : 0);
     try {
       document.documentElement.setAttribute("data-dopamine-webgl", features.webglDisable ? "1" : "0");
@@ -547,10 +569,11 @@
     // Membrane, placeholders, stylesheet, classes, level attributes.
     try { document.querySelectorAll(".db-mono-overlay").forEach((n) => { try { n.remove(); } catch (e) {} }); } catch (e) {}
     try { document.querySelectorAll(".db-placeholder").forEach((n) => { try { n.remove(); } catch (e) {} }); } catch (e) {}
+    try { scrollStopCapY = null; const st2 = document.getElementById("db-scroll-stop-toast"); if (st2) st2.remove(); } catch (e) {}
     try { const st = document.getElementById("db-style"); if (st) st.remove(); } catch (e) {}
     try {
       const html = document.documentElement;
-      if (html && html.classList) html.classList.remove("db-mono", "db-mono-root", "db-max", "db-no-anim", "db-reading-mode", "db-reading-images-on");
+      if (html && html.classList) html.classList.remove("db-mono", "db-mono-root", "db-max", "db-no-anim", "db-reading-mode", "db-reading-images-on", "db-hide-badges", "db-hide-shorts");
       if (html) { html.setAttribute("data-dopamine-level", "0"); html.setAttribute("data-dopamine-webgl", "0"); }
     } catch (e) {}
     // Restore every element we hid (modifiedElements is the superset of the
@@ -1533,7 +1556,7 @@
       healReadingDesync();
 
 
-      const anyFeature = features.mono || features.favicon || features.animStop || features.imageFrame || features.imageRemove || features.mediaMute || features.shortsBlock || features.videoCanvasBlock || features.webglDisable;
+      const anyFeature = features.mono || features.favicon || features.animStop || features.imageFrame || features.imageRemove || features.mediaMute || features.shortsBlock || features.videoCanvasBlock || features.webglDisable || features.badgeHide || features.scrollStop || features.shortsHide;
       const hasResiduals = createdPlaceholders.size > 0 || hiddenByLevel2.size > 0 || hiddenByLevel3.size > 0 || hiddenByLevel4.size > 0 || modifiedElements.size > 0;
       if (!anyFeature && !enabled && !hasResiduals && pendingRoots.size === 0 && pendingCandidates.length === 0 && dirtyPlaceholders.size === 0) {
         isProcessing = false;
@@ -1890,7 +1913,7 @@
     if (observer) return;
     observer = new MutationObserver((mutations) => {
       if (!guardAlive()) return;
-      const anyFeatureNow = features.mono || features.favicon || features.animStop || features.imageFrame || features.imageRemove || features.mediaMute || features.videoCanvasBlock || features.webglDisable || (window.DBTextFilter && window.DBTextFilter.getStats().active);
+      const anyFeatureNow = features.mono || features.favicon || features.animStop || features.imageFrame || features.imageRemove || features.mediaMute || features.shortsBlock || features.videoCanvasBlock || features.webglDisable || features.badgeHide || features.scrollStop || features.shortsHide || (window.DBTextFilter && window.DBTextFilter.getStats().active);
       if (!anyFeatureNow) {
         // Even with every feature off, reconnected elements that were hidden at a
         // higher level still need their restore pass.
@@ -2538,6 +2561,8 @@
       if (html2 && html2.classList) {
         if (!features.imageRemove) html2.classList.remove("db-max");
         if (!features.animStop) html2.classList.remove("db-no-anim");
+        if (!features.badgeHide) html2.classList.remove("db-hide-badges");
+        if (!features.shortsHide) html2.classList.remove("db-hide-shorts");
       }
       // Kept placeholders must never intercept clicks, even if db-style is gone.
       for (const ph of Array.from(createdPlaceholders)) {
@@ -2621,7 +2646,7 @@
   }
 
   function deriveFeatures(effectiveLevel) {
-    const f = { mono:false, favicon:false, animStop:false, imageFrame:false, imageRemove:false, mediaMute:false, shortsBlock:false, videoCanvasBlock:false, webglDisable:false };
+    const f = { mono:false, favicon:false, animStop:false, imageFrame:false, imageRemove:false, mediaMute:false, shortsBlock:false, videoCanvasBlock:false, webglDisable:false, badgeHide:false, scrollStop:false, shortsHide:false };
     if (!enabled || effectivePath === "off") { features = f; return; }
     if (effectivePath === "siteCustom") {
       const cs = normalizeCustomSettings(siteCustomFeatures);
@@ -2631,7 +2656,7 @@
       for (const k of Object.keys(f)) f[k] = !!cs[k];
     } else {
       const lvl = clampLevel(effectiveLevel, 0);
-      if (lvl >= 1) { f.mono = true; f.animStop = true; } // favicon: default OFF (custom only)
+      if (lvl >= 1) { f.mono = true; f.animStop = true; } // favicon/badgeHide/scrollStop/shortsHide: default OFF (custom only)
       if (lvl >= 2) { f.imageFrame = true; f.mediaMute = true; f.shortsBlock = true; }
       if (lvl >= 3) { f.imageRemove = true; f.videoCanvasBlock = true; f.webglDisable = true; }
     }
@@ -2997,6 +3022,54 @@
     }, true);
   }
 
+  // ---------- Infinite-scroll stop (custom only, default OFF) ----------
+  // When switched on, the user may scroll two more screens from where they
+  // are; past that the page is pulled back and a small note is shown, so a
+  // feed cannot keep loading forever. Turning it off removes the cap.
+  let scrollStopCapY = null;
+  let scrollStopToastAt = 0;
+  function syncScrollStop() {
+    try {
+      if (features.scrollStop && enabled) {
+        if (scrollStopCapY === null) {
+          const y = (typeof window.scrollY === "number" ? window.scrollY : 0);
+          const vh = (typeof window.innerHeight === "number" && window.innerHeight > 0 ? window.innerHeight : 800);
+          scrollStopCapY = y + vh * 2;
+        }
+      } else if (scrollStopCapY !== null) {
+        scrollStopCapY = null;
+        const t = document.getElementById("db-scroll-stop-toast");
+        if (t) { try { t.remove(); } catch (e) {} }
+      }
+    } catch (e) {}
+  }
+  function setupScrollStop() {
+    try {
+      window.addEventListener("scroll", () => {
+        if (!guardAlive()) return;
+        if (!features.scrollStop || scrollStopCapY === null) return;
+        const y = (typeof window.scrollY === "number" ? window.scrollY : 0);
+        if (y <= scrollStopCapY) return;
+        try { window.scrollTo(0, scrollStopCapY); } catch (e) {}
+        const now = Date.now();
+        if (now - scrollStopToastAt < 3000) return;
+        scrollStopToastAt = now;
+        try {
+          let t = document.getElementById("db-scroll-stop-toast");
+          if (!t) {
+            t = document.createElement("div");
+            t.id = "db-scroll-stop-toast";
+            t.setAttribute("data-db-internal", "1");
+            t.textContent = "ここまで（無限スクロールを止めています）";
+            t.style.cssText = "position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#333;color:#fff;padding:8px 14px;border-radius:6px;z-index:2147483647;font-size:13px;pointer-events:none;";
+            document.documentElement.appendChild(t);
+          }
+          setTimeout(() => { try { t.remove(); } catch (e) {} }, 2500);
+        } catch (e) {}
+      }, true, { passive: true });
+    } catch (e) {}
+  }
+
   // ---------- Reading mode ----------
   // The original body children are detached and put back later. We do not
   // rewrite body.innerHTML, so SPA nodes, listeners and state stay intact.
@@ -3266,6 +3339,7 @@
   setupMediaInteraction();
   setupScrollTracking();
   setupShortsBlock();
+  setupScrollStop();
 
   // SPA navigation: re-classify (debounced) when the URL or title changes.
   let spaTimer = null;
