@@ -621,12 +621,13 @@
   // nothing". Every entry point therefore checks guardAlive() first; the
   // first failed check tears this instance down completely, exactly once.
   let orphanTeardownDone = false;
-  const shadowObservers = [];
   // Open shadow roots are tracked per instance (re-injection must observe them
   // again). shadowHosts lets collectCandidates reach roots hosted anywhere in
   // the scope being scanned.
   const shadowHosts = new Set();
   const observedShadowRoots = new WeakSet();
+  const shadowHostObservers = new Map();
+  let pendingShadowDiscovery = true;
   let titleObserver = null;
   let htmlObserver = null;
   let hrefPollTimer = null;
@@ -659,7 +660,11 @@
     try { if (self.__dbContentNavHook === contentNavHook) self.__dbContentNavHook = null; } catch (e) {}
     try { if (self.__dbContentShadowHook === contentShadowHook) self.__dbContentShadowHook = null; } catch (e) {}
     try { for (const t of placeholderRetryTimers) { clearTimeout(t); } placeholderRetryTimers.clear(); } catch (e) {}
-    try { for (const o of shadowObservers) { try { o.disconnect(); } catch (e) {} } shadowObservers.length = 0; shadowHosts.clear(); } catch (e) {}
+    try {
+      for (const rec of shadowHostObservers.values()) { try { rec.observer.disconnect(); } catch (e) {} }
+      shadowHostObservers.clear();
+      shadowHosts.clear();
+    } catch (e) {}
     try { if (hrefPollTimer) { clearInterval(hrefPollTimer); hrefPollTimer = null; } } catch (e) {}
     try { if (orphanPollTimer) { clearInterval(orphanPollTimer); orphanPollTimer = null; } } catch (e) {}
     try { if (faviconWatchTimer) { clearInterval(faviconWatchTimer); faviconWatchTimer = null; } } catch (e) {}
@@ -1201,7 +1206,20 @@
   }
 
   function insideReading(el) {
-    return !!(readingMode && readingContainer && el && readingContainer.contains(el));
+    if (!(readingMode && readingContainer && el)) return false;
+    try {
+      // contains() does not cross shadow boundaries. Walk from the element's
+      // root host up to the light DOM so shadow descendants of the reading
+      // container are excluded too.
+      let node = el;
+      for (let depth = 0; node && depth < 32; depth++) {
+        if (readingContainer.contains(node)) return true;
+        const root = node.getRootNode ? node.getRootNode() : null;
+        if (root && root.nodeType === 11 && root.host) node = root.host;
+        else break;
+      }
+    } catch (e) {}
+    return false;
   }
 
   function collectCandidates(root, limit, deadline) {
@@ -1559,6 +1577,7 @@
 
   function pruneAll() {
     try {
+      pruneDisconnectedShadowHosts();
       // Keep restore info (hiddenBy*, mutedElements, modifiedElements,
       // transformedElements, mediaOriginal*, faviconOriginals) for disconnected
       // elements until they reconnect. Only drop pending roots here.
@@ -2207,12 +2226,14 @@
       // Site re-showed an element we hid: re-hide only that element,
       // with a budget and cooldown so a site that keeps undoing us
       // cannot spin the observer.
-      if (modifiedElements.has(t) && shown && (hasPh || tag === "IMG" || tag === "VIDEO" || tag === "CANVAS" || tag === "SVG")) {
+      const isFrameWrapper = hiddenByLevel4.has(t);
+      if (modifiedElements.has(t) && shown && (hasPh || isFrameWrapper || tag === "IMG" || tag === "VIDEO" || tag === "CANVAS" || tag === "SVG")) {
         if (allowBudget(reapplyBudgets, t)) {
-          const bucket = tag === "IMG" ? (features.imageRemove ? hiddenByLevel4 : hiddenByLevel2)
-            : ((tag === "VIDEO" || tag === "CANVAS") ? hiddenByLevel3 : hiddenByLevel4);
+          const bucket = isFrameWrapper ? hiddenByLevel4 : (tag === "IMG" ? (features.imageRemove ? hiddenByLevel4 : hiddenByLevel2)
+            : ((tag === "VIDEO" || tag === "CANVAS") ? hiddenByLevel3 : hiddenByLevel4));
           hideElement(t, bucket);
           if (curLevel > 0) markProcessed(t, curLevel);
+          if (tag === "IMG" && features.imageRemove) hideImageFrameAncestors(t);
         }
       }
       return false;
@@ -2236,37 +2257,90 @@
     return false;
   }
 
+  function removedNodeNeedsPlaceholderCleanup(n) {
+    if (!n || n.nodeType !== 1) return false;
+    try {
+      if (placeholderOf.has(n) || placeholderOwner.has(n)) return true;
+      return !!(n.querySelector && n.querySelector(".db-placeholder"));
+    } catch (e) { return false; }
+  }
+
+  // Disconnect observers and drop strong refs for hosts removed by an SPA.
+  // Re-insertion runs discoverShadowRoots() again and re-registers the root.
+  function pruneDisconnectedShadowHosts() {
+    if (shadowHosts.size === 0) return;
+    for (const host of Array.from(shadowHosts)) {
+      let connected = false;
+      try { connected = !!(host && host.isConnected); } catch (e) {}
+      if (connected) continue;
+      const rec = shadowHostObservers.get(host);
+      if (rec) {
+        try { rec.observer.disconnect(); } catch (e) {}
+        try { observedShadowRoots.delete(rec.root); } catch (e) {}
+        shadowHostObservers.delete(host);
+      }
+      shadowHosts.delete(host);
+    }
+  }
+
   // Observe open shadow roots, including ones that existed before this
-  // instance loaded (discoverShadowRoots registers those).
+  // instance loaded (discoverShadowRoots registers those). Returns true when a
+  // new observer was installed so callers can recurse into nested pre-built
+  // roots without rescanning every already-tracked root.
   function observeShadowRoot(root) {
-    if (instanceDead || !extensionAlive()) return;
-    if (!root || observedShadowRoots.has(root)) return;
+    if (instanceDead || !extensionAlive()) return false;
+    if (!root) return false;
+    let host = null;
+    try { host = (root.host && root.host.nodeType === 1) ? root.host : null; } catch (e) {}
+    if (observedShadowRoots.has(root)) {
+      if (host) shadowHosts.add(host);
+      return false;
+    }
     observedShadowRoots.add(root);
-    try { if (root.host && root.host.nodeType === 1) shadowHosts.add(root.host); } catch (e) {}
+    if (host) shadowHosts.add(host);
     try {
       const o = new MutationObserver((mutations) => {
         if (!guardAlive()) return;
+        if (shadowHosts.size > 0) {
+          for (const m of mutations) {
+            if (m.type === "childList" && m.removedNodes && m.removedNodes.length) {
+              pruneDisconnectedShadowHosts();
+              break;
+            }
+          }
+        }
         const scanFeatureNow = features.imageFrame || features.imageRemove || features.mediaMute || features.videoCanvasBlock;
+        let addedShadowNeedsScan = false;
+        for (const m of mutations) {
+          if (m.type !== "childList" || !m.addedNodes || !m.addedNodes.length) continue;
+          for (const n of m.addedNodes) {
+            if (n.nodeType !== 1 || isInternal(n)) continue;
+            try {
+              if (discoverShadowRoots(n, true) && scanFeatureNow) {
+                pendingRoots.add(n);
+                addedShadowNeedsScan = true;
+              }
+            } catch (e) {}
+          }
+        }
         if (!scanFeatureNow) return;
         const curLevel = currentLevelSynthetic();
         const sel = selectorFor();
-        let has = false;
+        let has = addedShadowNeedsScan;
+        let placeholderCleanup = false;
         for (const m of mutations) {
           if (m.type === "attributes") {
             if (handleObservedAttributeMutation(m.target, m.attributeName || "", curLevel, sel)) has = true;
             continue;
           }
           if (m.type !== "childList") continue;
+          if (createdPlaceholders.size > 0 && m.removedNodes && m.removedNodes.length) {
+            for (const rn of m.removedNodes) {
+              if (removedNodeNeedsPlaceholderCleanup(rn)) { placeholderCleanup = true; break; }
+            }
+          }
           for (const n of m.addedNodes) {
             if (n.nodeType !== 1 || isInternal(n)) continue;
-            if (n.shadowRoot) {
-              try {
-                observeShadowRoot(n.shadowRoot);
-                discoverShadowRoots(n.shadowRoot);
-                pendingRoots.add(n);
-                has = true;
-              } catch (e) {}
-            }
             if (!sel) continue;
             let relevant = false;
             try {
@@ -2276,30 +2350,51 @@
             if (relevant) { pendingRoots.add(n); has = true; }
           }
         }
+        if (placeholderCleanup) {
+          try { prunePlaceholders(); } catch (e) {}
+          has = true;
+        }
         if (has) { trimPendingRoots(); scheduleProcess(); }
       });
-      shadowObservers.push(o);
       o.observe(root, {
         childList: true,
         subtree: true,
         attributes: true,
         attributeFilter: ["src", "alt", "aria-label", "title", "width", "height", "class", "style"],
       });
-    } catch (e) {}
+      if (host) shadowHostObservers.set(host, { root: root, observer: o });
+    } catch (e) {
+      observedShadowRoots.delete(root);
+      if (host) shadowHosts.delete(host);
+      return false;
+    }
+    return true;
   }
 
-  function discoverShadowRoots(scope) {
-    if (!scope || !scope.querySelectorAll) return;
-    let els = [];
-    try { els = scope.querySelectorAll("*"); } catch (e) { return; }
-    for (let i = 0; i < els.length; i++) {
-      const el = els[i];
+  // Register open shadow roots on scope itself (when includeSelf) and anywhere
+  // in its subtree, including hosts already built before being wrapped and
+  // inserted dynamically. Returns true when any open shadow root was found.
+  function discoverShadowRoots(scope, includeSelf) {
+    if (!scope) return false;
+    let found = false;
+    const consider = (el) => {
+      if (!el || el.nodeType !== 1) return;
       let sr = null;
-      try { sr = el && el.shadowRoot; } catch (e) {}
-      if (!sr) continue;
-      observeShadowRoot(sr);
-      discoverShadowRoots(sr);
-    }
+      try { sr = el.shadowRoot; } catch (e) {}
+      if (!sr) return;
+      found = true;
+      if (observeShadowRoot(sr)) {
+        // A newly observed root may itself contain pre-built nested shadow hosts.
+        try { discoverShadowRoots(sr, false); } catch (e) {}
+      }
+    };
+    if (includeSelf) consider(scope);
+    if (!scope.querySelectorAll) return found;
+    if (scope.nodeType === 1 && !scope.firstElementChild) return found;
+    let els = [];
+    try { els = scope.querySelectorAll("*"); } catch (e) { return found; }
+    for (let i = 0; i < els.length; i++) consider(els[i]);
+    return found;
   }
   // Single-instance wrapper: re-injection must not stack attachShadow/history
   // wrappers. The wrapper stays installed once and calls the newest instance's
@@ -2342,6 +2437,41 @@
     startHtmlObserver();
     observer = new MutationObserver((mutations) => {
       if (!guardAlive()) return;
+      if (shadowHosts.size > 0) {
+        for (const m of mutations) {
+          if (m.type === "childList" && m.removedNodes && m.removedNodes.length) {
+            pruneDisconnectedShadowHosts();
+            break;
+          }
+        }
+      }
+      const scanFeatureNow = features.imageFrame || features.imageRemove || features.mediaMute || features.videoCanvasBlock;
+      let addedShadowNeedsScan = false;
+      if (scanFeatureNow) {
+        for (const m of mutations) {
+          if (m.type !== "childList" || !m.addedNodes || !m.addedNodes.length) continue;
+          for (const n of m.addedNodes) {
+            if (n.nodeType !== 1 || isInternal(n)) continue;
+            try {
+              if (discoverShadowRoots(n, true)) {
+                pendingRoots.add(n);
+                addedShadowNeedsScan = true;
+              }
+            } catch (e) {}
+          }
+        }
+      } else {
+        // Level 0/1 must stay cheap on huge SPAs: remember that a later scan
+        // needs one full discovery instead of walking every added subtree now.
+        for (const m of mutations) {
+          if (m.type !== "childList" || !m.addedNodes || !m.addedNodes.length) continue;
+          for (const n of m.addedNodes) {
+            if (n.nodeType !== 1 || isInternal(n)) continue;
+            pendingShadowDiscovery = true;
+            try { if (n.shadowRoot) observeShadowRoot(n.shadowRoot); } catch (e) {}
+          }
+        }
+      }
       const anyFeatureNow = features.mono || features.favicon || features.animStop || features.imageFrame || features.imageRemove || features.mediaMute || features.shortsBlock || features.videoCanvasBlock || features.webglDisable || features.scrollStop || features.shortsHide || (window.DBTextFilter && window.DBTextFilter.getStats().active);
       if (!anyFeatureNow) {
         // Even with every feature off, reconnected elements that were hidden at a
@@ -2358,7 +2488,6 @@
       // Text filter has its own observer; letting it count as a scan feature
       // here kept this queue churning (and processPending clearing it) on
       // every mutation even at Level 0/1.
-      const scanFeatureNow = features.imageFrame || features.imageRemove || features.mediaMute || features.videoCanvasBlock;
       if (!scanFeatureNow) {
         for (const m of mutations) {
           if (m.type !== "childList") continue;
@@ -2370,7 +2499,7 @@
       }
       const curLevel = currentLevelSynthetic();
       const sel = selectorFor();
-      let hasRelevant = false;
+      let hasRelevant = addedShadowNeedsScan;
       let selfHealNeeded = false;
       for (const m of mutations) {
         if (m.type === "attributes") {
@@ -2380,16 +2509,6 @@
         if (m.type !== "childList") continue;
         for (const n of m.addedNodes) {
           if (n.nodeType !== 1 || isInternal(n)) continue;
-          // A detached custom element may have built its open shadow tree
-          // before being inserted; queue the host so that tree is scanned too.
-          if (n.shadowRoot) {
-            try {
-              observeShadowRoot(n.shadowRoot);
-              discoverShadowRoots(n.shadowRoot);
-              pendingRoots.add(n);
-              hasRelevant = true;
-            } catch (e) {}
-          }
           // Only queue subtrees that actually contain a candidate. Busy SPAs
           // add thousands of media-free nodes (chat, counters, menus); each
           // queued root used to cost a subtree scan on the next pass.
@@ -2424,9 +2543,6 @@
         attributeFilter: ["src", "alt", "aria-label", "title", "width", "height", "class", "style"],
       });
     } catch (e) {}
-    // Open shadow roots that already existed (before document_idle / before a
-    // re-injection) are not announced by attachShadow, so register them now.
-    try { discoverShadowRoots(document); } catch (e) {}
   }
 
   // ---------- Classifier ----------
@@ -3060,6 +3176,10 @@
     // At Level 0/1 the selector is empty, and queueing the whole document
     // after MAX kept re-scanning a huge SPA for nothing.
     if (features.imageFrame || features.imageRemove || features.mediaMute || features.videoCanvasBlock) {
+      if (pendingShadowDiscovery) {
+        pendingShadowDiscovery = false;
+        try { discoverShadowRoots(document, false); } catch (e) {}
+      }
       pendingRoots.add(document.body || document.documentElement);
     }
     if (immediate) forceProcessNow = true;
