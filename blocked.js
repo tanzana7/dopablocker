@@ -10,17 +10,88 @@
   // Ignore any ?url= parameter: it could be attacker-supplied. Always ask
   // the background for the stored original URL.
   const el = document.getElementById("orig");
+  const lowerBtn = document.getElementById("lower");
+  const reasonEl = document.getElementById("reason");
+  const expiryEl = document.getElementById("expiry");
 
   function show(url) {
-    el.textContent = "対象: " + url;
+    let display = url;
+    try {
+      const u = new URL(url);
+      display = u.hostname + (u.pathname && u.pathname !== "/" ? u.pathname : "");
+    } catch (e) {}
+    el.textContent = "対象: " + display;
+    if (lowerBtn) lowerBtn.disabled = false;
+    renderInfo(url);
   }
 
   function showUnknown() {
     el.textContent = "元のURLを取得できませんでした。ブラウザの戻るボタンで戻ってください。";
+    if (reasonEl) reasonEl.textContent = "原因: 元のURLを取得できませんでした。";
   }
 
   function hostOf(url) {
     try { return normalizeHost(new URL(url).hostname); } catch (e) { return ""; }
+  }
+
+  function formatTime(t) {
+    try {
+      const d = new Date(t);
+      const pad = (n) => String(n).padStart(2, "0");
+      return d.getFullYear() + "/" + pad(d.getMonth() + 1) + "/" + pad(d.getDate()) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
+    } catch (e) { return ""; }
+  }
+
+  function renderInfo(url) {
+    const host = hostOf(url);
+    if (!host) return;
+    chrome.storage.local.get(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "escapeOverrides", "siteCustomSettings", "siteCustomModes", "disabledSites", "blockedDomains", "siteBlockerEnabled", "mode", "customSettings", "expiredEscapeNotices"], function (data) {
+      if (chrome.runtime.lastError || !data) return;
+      const now = Date.now();
+      const escMap = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : {};
+      const esc = escMap[host] || null;
+      const expiryMap = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
+      const expAt = (esc && typeof esc.expiresAt === "number") ? esc.expiresAt : expiryMap[host];
+      const reasons = [];
+      if (esc && typeof esc.expiresAt === "number" && now > esc.expiresAt) {
+        reasons.push("24時間の脱出期限（" + formatTime(esc.expiresAt) + "）が切れたため、元のブロック設定に戻りました。");
+      }
+      const rawNotices = (data.expiredEscapeNotices && typeof data.expiredEscapeNotices === "object") ? data.expiredEscapeNotices : {};
+      const maxAge = 7 * 24 * 60 * 60 * 1000;
+      const notices = {};
+      for (const k of Object.keys(rawNotices)) {
+        const n = rawNotices[k];
+        const at = (n && typeof n.at === "number") ? n.at : (n && typeof n.expiresAt === "number" ? n.expiresAt : 0);
+        if (n && typeof n.expiresAt === "number" && Date.now() - at <= maxAge) notices[k] = n;
+      }
+      const notice = notices[host];
+      if (notice && typeof notice.expiresAt === "number") {
+        reasons.push("期限切れで戻った（" + formatTime(notice.expiresAt) + "）。");
+        try {
+          const nextNotices = Object.assign({}, notices);
+          delete nextNotices[host];
+          chrome.storage.local.set({ expiredEscapeNotices: nextNotices }, () => { void chrome.runtime.lastError; });
+        } catch (e) {}
+      } else if (Object.keys(notices).length !== Object.keys(rawNotices).length) {
+        try { chrome.storage.local.set({ expiredEscapeNotices: notices }, () => { void chrome.runtime.lastError; }); } catch (e) {}
+      }
+      const domains = (S.normalizeDomains ? S.normalizeDomains(data.blockedDomains || []) : (data.blockedDomains || []));
+      const matched = domains.find((d) => (S.hostMatchesDomain ? S.hostMatchesDomain(host, d) : host === d));
+      if (matched) reasons.push("ブロック対象ドメイン「" + matched + "」が登録されていて、");
+      const eff = S.resolveEffective ? S.resolveEffective(data, host, now) : null;
+      if (reasonEl) {
+        const lvl = eff ? eff.level : null;
+        const cause = (lvl === null) ? "有効レベルを取得できませんでした。" : (lvl >= 3 ? "有効レベルが MAX のためブロックしています。" : ("有効レベルが " + lvl + " のためブロックしています。"));
+        let text = reasons.length ? reasons.join("") + cause : cause;
+        if (eff) text += "（現在の有効レベル: " + eff.level + "）";
+        reasonEl.textContent = "原因: " + text;
+      }
+      if (expiryEl) {
+        if (typeof expAt === "number" && expAt > now) expiryEl.textContent = "解除の期限: " + formatTime(expAt) + "（この時刻に元の設定へ戻ります）";
+        else if (typeof expAt === "number" && expAt <= now) expiryEl.textContent = "解除の期限: " + formatTime(expAt) + "（期限切れ）";
+        else expiryEl.textContent = "解除の期限: なし（解除すると 24 時間後に元へ戻ります）";
+      }
+    });
   }
 
   let orig = "";
@@ -49,37 +120,51 @@
     setTimeout(() => ask(triesLeft - 1), 300);
   }
 
+  if (reasonEl) reasonEl.textContent = "原因: URL取得中…";
   ask(8);
   try {
     chrome.storage.local.get(["dnrError"], (data) => {
       const el = document.getElementById("dnrError");
-      if (el && data && data.dnrError) { el.textContent = "DNRエラー: " + data.dnrError; el.style.display = "block"; }
+      if (el && data && data.dnrError) {
+        el.textContent = "サイトブロックのルール更新に失敗しました。拡張を再読み込みしてください。";
+        el.style.display = "block";
+      }
     });
   } catch (e) {}
 
   // Escape the blocked page for this site only, regardless of the cause.
-  // Only a time-limited cap is written: siteOverrides, siteCustomModes,
-  // siteCustomSettings and siteOverrideExpiry stay untouched, so a site custom
-  // MAX or a per-site override MAX is restored when the escape expires or the
-  // user clears it from the popup.
-  document.getElementById("lower").addEventListener("click", function () {
+  // This writes the escape layer alone: a timed cap that resolveEffective
+  // applies on top of whatever setting caused the block. siteOverrides,
+  // siteCustomModes, siteCustomSettings and siteOverrideExpiry are left
+  // untouched, so there is nothing to back up or restore.
+  if (lowerBtn) lowerBtn.addEventListener("click", function () {
+    if (lowerBtn.disabled) return;
+    lowerBtn.disabled = true;
     const host = hostOf(orig);
-    // If orig is not known yet, try to derive from the page's referrer? No:
-    // without a host we cannot scope the change, so just go back.
     if (!host) {
       el.textContent = "元のURLが分からないため、このサイトだけの設定を変更できません。ブラウザの戻るボタンで戻ってください。";
+      if (lowerBtn) lowerBtn.disabled = false;
       return;
     }
     chrome.storage.local.get(["escapeOverrides"], function (data) {
       if (chrome.runtime.lastError) {
-        el.textContent = "保存できませんでした: " + (chrome.runtime.lastError.message || chrome.runtime.lastError);
+        el.textContent = "保存できませんでした。拡張を再読み込みしてからやり直してください。";
+        lowerBtn.disabled = false;
+        return;
+      }
+      const now = Date.now();
+      const existingEscape = (data && data.escapeOverrides && data.escapeOverrides[host]) ? data.escapeOverrides[host] : null;
+      if (existingEscape && typeof existingEscape.expiresAt === "number" && now < existingEscape.expiresAt) {
+        el.textContent = "すでに解除中です。";
+        if (lowerBtn) lowerBtn.disabled = false;
         return;
       }
       const escapeOverrides = (data && data.escapeOverrides && typeof data.escapeOverrides === "object") ? Object.assign({}, data.escapeOverrides) : {};
-      escapeOverrides[host] = { maxLevel: 2, expiresAt: Date.now() + 24 * 60 * 60 * 1000 };
+      escapeOverrides[host] = { maxLevel: 2, expiresAt: now + 24 * 60 * 60 * 1000 };
       chrome.storage.local.set({ escapeOverrides: escapeOverrides }, function () {
         if (chrome.runtime.lastError) {
-          el.textContent = "保存できませんでした: " + (chrome.runtime.lastError.message || chrome.runtime.lastError);
+          el.textContent = "保存できませんでした。拡張を再読み込みしてからやり直してください。";
+          lowerBtn.disabled = false;
           return;
         }
         finishEscape();

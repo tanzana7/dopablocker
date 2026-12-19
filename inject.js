@@ -5,6 +5,9 @@
 // alone does not block WebGL.
 (function () {
   try {
+    // Wrap once per page, however many times this file is injected.
+    if (window.__dbWebglHookInstalled) return;
+    window.__dbWebglHookInstalled = true;
     const orig = HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext = function (type, attrs) {
       try {

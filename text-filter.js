@@ -22,6 +22,37 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
   let checkedCount = 0;
   let errorCount = 0;
   let lastError = "";
+  let invalidKey = false;
+  let creditLimitUntil = 0;
+  let currentLevel = null;
+  let lastReadingMode = false;
+  // Failed texts back off (5s, 10s, ... up to 5 min) so a failing candidate
+  // is not resent on every scan.
+  const failures = new Map();
+  function noteFailure(text) {
+    if (!text) return;
+    pruneFailures();
+    const prev = failures.get(text);
+    const count = prev ? Math.min(prev.count + 1, 7) : 1;
+    const delay = Math.min(300000, 5000 * Math.pow(2, count - 1));
+    failures.set(text, { count: count, until: Date.now() + delay });
+    if (failures.size > 1000) {
+      const oldest = Array.from(failures.keys())[0];
+      failures.delete(oldest);
+    }
+  }
+  function inBackoff(text) {
+    pruneFailures();
+    const f = failures.get(text);
+    return !!(f && Date.now() < f.until);
+  }
+  function pruneFailures() {
+    const now = Date.now();
+    for (const [text, f] of Array.from(failures.entries())) {
+      if (!f || typeof f.count !== "number") failures.delete(text);
+      else if (f.until > 0 && f.until <= now) f.until = 0;
+    }
+  }
   let styleNode = null;
   let mutationObserver = null;
 
@@ -125,6 +156,7 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
   }
   function enqueue(el, text) {
     text = candidateText(text);
+    if (inBackoff(text)) return;
     const priorSourceText = sourceTexts.get(el);
     if (priorSourceText === text) return;
     const target = resolveHideTarget(el);
@@ -243,7 +275,12 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
   }
 
   async function flush() {
+    if (timer) clearTimeout(timer);
     timer = null;
+    if (Date.now() < creditLimitUntil) {
+      timer = setTimeout(flush, Math.max(100, creditLimitUntil - Date.now()));
+      return;
+    }
     if (!active || !root.chrome || !root.chrome.runtime) return;
     const batch = Array.from(queued).sort((a, b) => priority(a) - priority(b)).slice(0, 10);
     batch.forEach((item) => queued.delete(item));
@@ -255,12 +292,25 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
         root.chrome.runtime.sendMessage({ type: "classifyTexts", texts: batch.map((item) => item.text), preset }, resolve);
       });
       if (requestGen !== gen || !active) return;
+      const creditLimit = !!(response && (response.reason === "credit limit" ||
+        (Array.isArray(response.results) && response.results.some((r) => r && r.label == null && r.error === "credit limit"))));
+      if (creditLimit) creditLimitUntil = Date.now() + 60000;
       if (!response || !response.ok || !Array.isArray(response.results)) {
         errorCount += batch.length;
         lastError = response && response.reason ? response.reason : "request failed";
-        batch.forEach((item) => { processed.delete(item.target); if (item && item.source) sourceTexts.delete(item.source); });
+        if (creditLimit) {
+          // No per-text backoff: the 60s suppression above is the throttle,
+          // and the batch is retried once it lifts.
+          batch.forEach((item) => { if (!queued.has(item)) queued.add(item); });
+        } else {
+          batch.forEach((item) => { noteFailure(item.text); });
+          batch.forEach((item) => { processed.delete(item.target); if (item && item.source) sourceTexts.delete(item.source); });
+        }
         return;
       }
+      errorCount = 0;
+      lastError = "";
+      invalidKey = response.invalidKey === true;
       response.results.forEach((result, index) => {
         const item = batch[index];
         const state = item && targetStates.get(item.target);
@@ -268,13 +318,22 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
         if (!result || result.label == null) {
           errorCount++;
           lastError = result && result.error ? result.error : "invalid model output";
-          processed.delete(item.target);
-          if (item && item.source) sourceTexts.delete(item.source);
+          if (result && result.error === "credit limit") {
+            // 60s suppression (set above) replaces the 5s failure backoff;
+            // keep the item queued so it is retried after the suppression.
+            if (!queued.has(item)) queued.add(item);
+          } else {
+            noteFailure(item.text);
+            processed.delete(item.target);
+            if (item && item.source) sourceTexts.delete(item.source);
+          }
         } else if (result.label === 1) {
+          failures.delete(item.text);
           item.target.setAttribute("data-db-text-hidden", "1");
           state.status = "classified";
           state.hidden = true;
         } else {
+          failures.delete(item.text);
           state.status = "classified";
         }
       });
@@ -282,14 +341,14 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
       if (requestGen === gen) {
         errorCount += batch.length;
         lastError = String(error && error.message || error);
-        batch.forEach((item) => { processed.delete(item.target); if (item && item.source) sourceTexts.delete(item.source); });
+        batch.forEach((item) => { noteFailure(item.text); processed.delete(item.target); if (item && item.source) sourceTexts.delete(item.source); });
       }
     } finally {
       if (requestGen === gen) {
         pendingCount = Math.max(0, pendingCount - batch.length);
         checkedCount += batch.length;
       }
-      if (active && queued.size) timer = setTimeout(flush, 0);
+      if (active && queued.size) { if (timer) clearTimeout(timer); timer = setTimeout(flush, 0); }
     }
   }
 
@@ -300,12 +359,19 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
     const nextKey = !!config.hasApiKey;
     const nextUrl = config.url || (root.location && root.location.href) || "";
     const nextKeyTag = String(config.apiKeyTag || "");
-    const changed = nextEnabled !== enabled || nextPreset !== preset || nextKey !== hasApiKey || nextKeyTag !== apiKeyTag || nextUrl !== currentUrl;
+    const nextLevel = typeof config.level === "number" ? config.level :
+      (typeof config.baseLevel === "number" ? config.baseLevel :
+      (typeof config.effectiveLevel === "number" ? config.effectiveLevel : currentLevel));
+    const nextReadingMode = !!config.readingMode;
+    const changed = nextEnabled !== enabled || nextPreset !== preset || nextKey !== hasApiKey || nextKeyTag !== apiKeyTag || nextUrl !== currentUrl || nextLevel !== currentLevel;
     enabled = nextEnabled;
     preset = nextPreset;
     hasApiKey = nextKey;
     apiKeyTag = nextKeyTag;
     currentUrl = nextUrl;
+    currentLevel = nextLevel;
+    if (nextReadingMode !== lastReadingMode) creditLimitUntil = 0;
+    lastReadingMode = nextReadingMode;
     if (changed) {
       gen++;
       if (timer) clearTimeout(timer);
@@ -318,6 +384,9 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
       checkedCount = 0;
       errorCount = 0;
       lastError = "";
+      invalidKey = false;
+      creditLimitUntil = 0;
+      failures.clear();
     }
     active = enabled && hasApiKey && !config.readingMode;
     if (active) {
@@ -367,10 +436,31 @@ const CARD = "article,[role='article'],li,[data-testid='tweet'],[data-testid='ce
       pendingCount,
       errorCount,
       lastError,
+      invalidKey,
     };
   }
 
-  const api = { DEFAULT_PRESET, isClassifiableText, resolveHideTarget, configure, observeNodes, getStats, flush };
+  // Single-instance takeover, same reason as content.js: a re-injected
+  // copy must stop the previous copy's observer/timer and restore what
+  // it hid, instead of stacking a second observer on the page.
+  function teardown() {
+    try {
+      enabled = false;
+      active = false;
+      gen++;
+      if (timer) { clearTimeout(timer); timer = null; }
+      if (mutationObserver) { try { mutationObserver.disconnect(); } catch (e) {} mutationObserver = null; }
+      restore();
+      queued.clear();
+      pendingCount = 0;
+    } catch (e) {}
+  }
+  const api = { DEFAULT_PRESET, isClassifiableText, resolveHideTarget, configure, observeNodes, getStats, flush, noteFailure, inBackoff, pruneFailures, teardown };
+  try {
+    const prev = root.__dbTextFilterInstance;
+    if (prev && typeof prev.teardown === "function") { try { prev.teardown(); } catch (e) {} }
+    root.__dbTextFilterInstance = { teardown: teardown };
+  } catch (e) {}
   root.DBTextFilter = api;
   if (typeof globalThis !== "undefined") globalThis.DBTextFilter = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;

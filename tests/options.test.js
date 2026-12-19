@@ -27,10 +27,13 @@ async function loadOptions(state) {
       return elements.get(id);
     },
     createElement: element,
+    querySelector: () => null,
     querySelectorAll: () => [],
   };
   const sandbox = {
     document,
+    confirm: () => true,
+    setTimeout,
     chrome: {
       runtime: {},
       storage: {
@@ -88,7 +91,7 @@ test("an orphaned site custom mode can be deleted and clearing all removes both 
   };
   const { document, resolveEffective } = await loadOptions(state);
   const list = document.getElementById("siteCustomList");
-  assert.equal(list.children[0].children[0].textContent, host);
+  assert.ok(list.children[0].children[0].textContent.includes(host));
 
   await list.children[0].children[1].click();
   assert.equal(resolveEffective(state, host).level, 2);

@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "Dopamine Blocker",
-  "version": "0.2.0",
+  "version": "0.2.3",
   "description": "Webの刺激的な要素を段階的に減らし、ページを静かにするChrome拡張機能。",
-  "permissions": ["storage", "declarativeNetRequest", "webNavigation", "tabs", "downloads", "alarms"],
+  "permissions": ["storage", "declarativeNetRequest", "webNavigation", "tabs", "downloads", "alarms", "scripting"],
   "host_permissions": ["<all_urls>"],
   "background": {
     "service_worker": "background.js"

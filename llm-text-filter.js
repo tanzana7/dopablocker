@@ -137,6 +137,11 @@
     }
   }
 
+  // Set when the API rejects the key (401/403). The service worker reads and
+  // clears it so the UI can show "キーが無効" without changing result shapes.
+  let authErrorFlag = false;
+  function consumeAuthError() { const v = authErrorFlag; authErrorFlag = false; return v; }
+
   async function callResponsesApi(apiKey, body, opts) {
     opts = opts || {};
     const fetchFn = opts.fetch || root.fetch || (typeof fetch === "function" && fetch);
@@ -163,6 +168,7 @@
         }
         const error = new Error("HTTP " + response.status);
         error.status = response.status;
+        if (response.status === 401 || response.status === 403) authErrorFlag = true;
         if (response.status !== 429 && response.status < 500) return { error, requestFailed: true };
         lastError = error;
         if (attempt + 1 >= attempts) break;
@@ -250,7 +256,7 @@
     return results;
   }
 
-  const api = { DEFAULT_PRESET, LAB_V6, JA_V3, SCORE_BATCH_SUFFIX, TEXT_FILTER_PRESETS, sanitizeText, buildScoreSchema, extractOutputText, parseScoreOutput, Pacer, callResponsesApi, judgeBatch, classifyTextBatch };
+  const api = { DEFAULT_PRESET, LAB_V6, JA_V3, SCORE_BATCH_SUFFIX, TEXT_FILTER_PRESETS, sanitizeText, buildScoreSchema, extractOutputText, parseScoreOutput, Pacer, callResponsesApi, judgeBatch, classifyTextBatch, consumeAuthError };
   root.DBLLMTextFilter = api;
   if (typeof globalThis !== "undefined") globalThis.DBLLMTextFilter = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;

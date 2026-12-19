@@ -105,13 +105,38 @@
     }
 
     /* power: switches this site only */
+    .power-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 10px 12px 2px;
+      text-align: center;
+    }
+    .power-label {
+      margin-top: 4px;
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--strong);
+    }
+    .power-help {
+      margin-top: 2px;
+      font-size: 10px;
+      line-height: 1.4;
+      color: var(--muted);
+    }
+    .level-caption {
+      margin-bottom: 2px;
+      font-size: 10px;
+      font-weight: 600;
+      color: var(--muted);
+    }
     #powerBtn {
       display: flex;
       align-items: center;
       justify-content: center;
       width: 64px;
       height: 64px;
-      margin: 12px auto 10px;
+      margin: 0 auto;
       padding: 0;
       border: 1px solid var(--line);
       border-radius: 50%;
@@ -210,10 +235,9 @@
     }
     .track-dots i.is-on { background: var(--dot-on); }
     .track-dots i:nth-child(1) { left: 0; }
-    .track-dots i:nth-child(2) { left: 25%; }
-    .track-dots i:nth-child(3) { left: 50%; }
-    .track-dots i:nth-child(4) { left: 75%; }
-    .track-dots i:nth-child(5) { left: 100%; }
+    .track-dots i:nth-child(2) { left: 33.333%; }
+    .track-dots i:nth-child(3) { left: 66.666%; }
+    .track-dots i:nth-child(4) { left: 100%; }
     .thumb {
       position: absolute;
       top: 50%;
@@ -278,10 +302,14 @@
       cursor: pointer;
     }
     .track-labels button:nth-child(1) { left: 0; }
-    .track-labels button:nth-child(2) { left: 25%; }
-    .track-labels button:nth-child(3) { left: 50%; }
-    .track-labels button:nth-child(4) { left: 75%; }
-    .track-labels button:nth-child(5) { left: 100%; }
+    .track-labels button:nth-child(2) { left: 33.333%; }
+    .track-labels button:nth-child(3) { left: 66.666%; }
+    .track-labels button:nth-child(4) { left: 100%; }
+    /* Custom mode greys the level bar out: the bar stays visible (it is the
+       level you return to) but cannot be operated until custom is off. */
+    .track.is-disabled { opacity: 0.4; filter: grayscale(1); }
+    .track-labels.is-disabled { opacity: 0.4; }
+    .custom-toggle-row { margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--line); }
     .track-labels button:hover { color: var(--text); }
     .track-labels button.active { color: var(--accent); font-weight: 600; }
     .track-labels button:disabled { cursor: default; }
@@ -289,20 +317,18 @@
     .track-labels button:disabled.active:hover { color: var(--accent); }
 
     /* The site-override slider carries one step more than the level slider
-       (its last step is the site's own custom feature set), so it spreads the
-       dots and labels over six positions. */
+       (its first step follows the global value), so it spreads the dots and
+       labels over five positions. Custom is a switch under the bar. */
     #siteOverrideTrack .track-dots i:nth-child(1) { left: 0; }
-    #siteOverrideTrack .track-dots i:nth-child(2) { left: 20%; }
-    #siteOverrideTrack .track-dots i:nth-child(3) { left: 40%; }
-    #siteOverrideTrack .track-dots i:nth-child(4) { left: 60%; }
-    #siteOverrideTrack .track-dots i:nth-child(5) { left: 80%; }
-    #siteOverrideTrack .track-dots i:nth-child(6) { left: 100%; }
+    #siteOverrideTrack .track-dots i:nth-child(2) { left: 25%; }
+    #siteOverrideTrack .track-dots i:nth-child(3) { left: 50%; }
+    #siteOverrideTrack .track-dots i:nth-child(4) { left: 75%; }
+    #siteOverrideTrack .track-dots i:nth-child(5) { left: 100%; }
     #siteOverrideLabels button:nth-child(1) { left: 0; }
-    #siteOverrideLabels button:nth-child(2) { left: 20%; }
-    #siteOverrideLabels button:nth-child(3) { left: 40%; }
-    #siteOverrideLabels button:nth-child(4) { left: 60%; }
-    #siteOverrideLabels button:nth-child(5) { left: 80%; }
-    #siteOverrideLabels button:nth-child(6) { left: 100%; }
+    #siteOverrideLabels button:nth-child(2) { left: 25%; }
+    #siteOverrideLabels button:nth-child(3) { left: 50%; }
+    #siteOverrideLabels button:nth-child(4) { left: 75%; }
+    #siteOverrideLabels button:nth-child(5) { left: 100%; }
 
     /* toggle switch: label on the left, pill on the right */
     .switch {
@@ -380,7 +406,7 @@
     /* labeled toolbar */
     .toolbar {
       display: grid;
-      grid-template-columns: repeat(2, 1fr);
+      grid-template-columns: 1fr;
       margin-top: 10px;
       border-top: 1px solid var(--line);
       border-bottom: 1px solid var(--line);
@@ -463,28 +489,36 @@
 <body>
   <header class="topbar">
     <span id="siteHost">—</span>
-    <span id="blockBadge" hidden>ブロック対象</span>
+    <span id="blockBadge" hidden>開けなくする対象</span>
   </header>
 
-  <button type="button" id="powerBtn" aria-pressed="true" aria-label="このサイトでの有効/無効">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-      <path d="M12 3v9" />
-      <path d="M7.5 6.4a7.5 7.5 0 1 0 9 0" />
-    </svg>
-  </button>
+  <div class="power-wrap">
+    <button type="button" id="powerBtn" aria-pressed="true" aria-label="このサイトの抑制は現在ONです。押すと切り替わります" title="このサイトだけ、抑制を止めたり再開したりできます">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+        <path d="M12 3v9" />
+        <path d="M7.5 6.4a7.5 7.5 0 1 0 9 0" />
+      </svg>
+    </button>
+    <div class="power-label" id="powerLabel">このサイトの抑制：ON</div>
+    <div class="power-help">ボタンで、このサイトだけ抑制を止めたり再開したりできます。ほかのサイトには影響しません。</div>
+    <button type="button" class="link-btn" id="enableAllBtn" hidden>拡張機能を再開する</button>
+  </div>
 
   <div class="main-controls" id="mainControls">
     <section class="card">
+      <div class="level-caption">すべてのサイトに使う強さ</div>
       <div class="card-head">
-        <div class="level-name" id="levelName">オフ</div>
-        <div class="level-sub" id="levelSub">全サイト</div>
+        <div class="level-name" id="levelName">読み込み中…</div>
+        <div class="level-sub" id="levelSub"></div>
+        <div class="level-sub" id="levelEffects"></div>
       </div>
+      <div class="hint" id="scopeHint"></div>
 
       <div class="track" id="levelTrack">
-        <div class="track-dots" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+        <div class="track-dots" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
         <div class="track-fill"></div>
         <div class="thumb" aria-hidden="true"></div>
-        <input type="range" id="levelSlider" min="0" max="4" step="1" value="0" aria-label="レベル" />
+        <input type="range" id="levelSlider" min="0" max="3" step="1" value="0" aria-label="すべてのサイトに使う強さ" />
       </div>
 
       <div class="track-labels" id="levelLabels">
@@ -492,21 +526,28 @@
         <button type="button" data-level="1">1</button>
         <button type="button" data-level="2">2</button>
         <button type="button" data-level="3">MAX</button>
-        <button type="button" data-level="4">カスタム</button>
       </div>
+      <div class="custom-toggle-row">
+        <label class="switch"><span class="switch-label">カスタム（機能を自分で選ぶ）</span><input type="checkbox" id="customModeToggle" /><span class="switch-track" aria-hidden="true"></span></label>
+      </div>
+      <div class="hint" id="levelLockReason" hidden></div>
 
       <div class="collapsible" id="customPanel" inert aria-hidden="true">
         <div class="collapsible-inner">
           <div class="custom-panel-body">
             <label class="switch"><span class="switch-label">モノクロ</span><input type="checkbox" data-feat="mono" /><span class="switch-track" aria-hidden="true"></span></label>
-            <label class="switch"><span class="switch-label">ファビコン排除</span><input type="checkbox" data-feat="favicon" /><span class="switch-track" aria-hidden="true"></span></label>
-            <label class="switch"><span class="switch-label">アニメーション停止</span><input type="checkbox" data-feat="animStop" /><span class="switch-track" aria-hidden="true"></span></label>
-            <label class="switch"><span class="switch-label">画像テキスト枠</span><input type="checkbox" data-feat="imageFrame" /><span class="switch-track" aria-hidden="true"></span></label>
-            <label class="switch"><span class="switch-label">画像削除</span><input type="checkbox" data-feat="imageRemove" /><span class="switch-track" aria-hidden="true"></span></label>
-            <label class="switch"><span class="switch-label">自動再生停止＋ミュート</span><input type="checkbox" data-feat="mediaMute" /><span class="switch-track" aria-hidden="true"></span></label>
-            <label class="switch"><span class="switch-label">Shorts遷移阻止</span><input type="checkbox" data-feat="shortsBlock" /><span class="switch-track" aria-hidden="true"></span></label>
-            <label class="switch"><span class="switch-label">動画・Canvasブロック</span><input type="checkbox" data-feat="videoCanvasBlock" /><span class="switch-track" aria-hidden="true"></span></label>
-            <label class="switch"><span class="switch-label">WebGL無効化</span><input type="checkbox" data-feat="webglDisable" /><span class="switch-track" aria-hidden="true"></span></label>
+            <label class="switch"><span class="switch-label">サイトアイコンを消す</span><input type="checkbox" data-feat="favicon" /><span class="switch-track" aria-hidden="true"></span></label>
+            <label class="switch"><span class="switch-label">アニメーションを止める</span><input type="checkbox" data-feat="animStop" /><span class="switch-track" aria-hidden="true"></span></label>
+            <label class="switch"><span class="switch-label">画像を文字だけの枠にする</span><input type="checkbox" data-feat="imageFrame" /><span class="switch-track" aria-hidden="true"></span></label>
+            <label class="switch"><span class="switch-label">画像を消す</span><input type="checkbox" data-feat="imageRemove" /><span class="switch-track" aria-hidden="true"></span></label>
+            <label class="switch"><span class="switch-label">動画の自動再生と音を止める</span><input type="checkbox" data-feat="mediaMute" /><span class="switch-track" aria-hidden="true"></span></label>
+            <label class="switch"><span class="switch-label">Shortsを開けなくする</span><input type="checkbox" data-feat="shortsBlock" /><span class="switch-track" aria-hidden="true"></span></label>
+            <label class="switch"><span class="switch-label">動画とCanvasを止める</span><input type="checkbox" data-feat="videoCanvasBlock" /><span class="switch-track" aria-hidden="true"></span></label>
+            <label class="switch"><span class="switch-label">WebGLを止める</span><input type="checkbox" data-feat="webglDisable" /><span class="switch-track" aria-hidden="true"></span></label>
+            <label class="switch"><span class="switch-label">通知の赤い数字を消す</span><input type="checkbox" data-feat="badgeHide" /><span class="switch-track" aria-hidden="true"></span></label>
+            <label class="switch"><span class="switch-label">無限スクロールを止める</span><input type="checkbox" data-feat="scrollStop" /><span class="switch-track" aria-hidden="true"></span></label>
+            <label class="switch"><span class="switch-label">Shorts・Reelsを見えなくする</span><input type="checkbox" data-feat="shortsHide" /><span class="switch-track" aria-hidden="true"></span></label>
+            <div class="hint">「画像を文字だけの枠にする」と「画像を消す」は、どちらか一方だけ選べます。</div>
           </div>
         </div>
       </div>
@@ -515,29 +556,27 @@
     <section class="card text-filter">
       <label class="switch"><span class="switch-label">文章フィルター</span><input type="checkbox" id="textFilterEnabled" /><span class="switch-track" aria-hidden="true"></span></label>
       <div class="hint" id="textFilterStatus"></div>
-      <div class="hint">本文は送信先 Adaption API に送信します。Level 0 またはこのサイトがオフのときは送信しません。</div>
+      <button type="button" class="link-btn" id="textFilterOptionsLink" hidden>設定を開く（APIキーを入力）</button>
+      <div class="hint">見出しやリンクの文字などをAdaption APIへ送って判定します。強さが0のときと、このサイトで無効のときは送りません。</div>
     </section>
 
     <div class="status">
       <div class="status-line">
-        <span class="status-strong" id="statusLevel">有効レベル 0</span>
+        <span class="status-strong" id="statusLevel">読み込み中…</span>
         <span id="statusSource"></span>
+      </div>
+      <div class="warn" id="reloadNeeded" hidden>
+        <span id="reloadNeededText"></span>
+        <button type="button" class="link-btn" id="reloadTabBtnInline" aria-label="このタブを再読み込み">このタブを再読み込み</button>
       </div>
       <div class="hint" id="levelHint" hidden></div>
       <div class="warn" id="overrideResidual" hidden></div>
-      <button type="button" class="link-btn" id="clearOverrideResidualBtn" hidden>脱出設定を解除</button>
+      <button type="button" class="link-btn" id="clearOverrideResidualBtn" hidden>一時的な弱い設定をやめる（このサイト専用の設定も消えます）</button>
       <div class="error" id="dnrError" hidden></div>
     </div>
   </div>
 
   <nav class="toolbar">
-    <button type="button" id="reloadTabBtn" aria-label="このタブをリロード" title="このタブをリロード">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M20.5 12a8.5 8.5 0 1 1-2.5-6" />
-        <path d="M20.5 3.5V8h-4.5" />
-      </svg>
-      <span>このタブをリロード</span>
-    </button>
     <button type="button" id="optionsBtn" aria-label="設定を開く" title="設定を開く">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <circle cx="12" cy="12" r="3.1" />
@@ -557,47 +596,55 @@
   <div class="more-panel collapsible" id="morePanel" inert aria-hidden="true">
     <div class="collapsible-inner">
       <div class="more-panel-body">
+        <button type="button" class="link-btn" id="reloadTabBtn" aria-label="このタブを再読み込み" title="このタブを再読み込み">このタブを再読み込み</button>
         <div class="field" id="siteOverrideField">
           <div class="field-head">
-            <label class="field-label" for="siteOverrideSlider">このサイトの上書き</label>
-            <span class="field-value" id="siteOverrideValue">グローバルに従う</span>
+            <label class="field-label" for="siteOverrideSlider">このサイトだけの強さ</label>
+            <span class="field-value" id="siteOverrideValue">共通設定を使う</span>
           </div>
           <div class="track" id="siteOverrideTrack">
-            <div class="track-dots" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+            <div class="track-dots" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
             <div class="track-fill"></div>
             <div class="thumb" aria-hidden="true"></div>
-            <input type="range" id="siteOverrideSlider" min="0" max="5" step="1" value="0" aria-label="このサイトの上書き" />
+            <input type="range" id="siteOverrideSlider" min="0" max="4" step="1" value="0" aria-label="このサイトだけの強さ" />
           </div>
           <div class="track-labels" id="siteOverrideLabels">
-            <button type="button" data-override="0">自動</button>
+            <button type="button" data-override="0">共通</button>
             <button type="button" data-override="1">0</button>
             <button type="button" data-override="2">1</button>
             <button type="button" data-override="3">2</button>
             <button type="button" data-override="4">MAX</button>
-            <button type="button" data-override="5">カスタム</button>
+          </div>
+          <div class="custom-toggle-row">
+            <label class="switch"><span class="switch-label">このサイトだけカスタム</span><input type="checkbox" id="siteCustomToggle" /><span class="switch-track" aria-hidden="true"></span></label>
           </div>
 
           <div class="site-custom-panel collapsible" id="siteCustomPanel" inert aria-hidden="true">
             <div class="collapsible-inner">
               <div class="site-custom-panel-body">
                 <label class="switch"><span class="switch-label">モノクロ</span><input type="checkbox" data-site-feat="mono" /><span class="switch-track" aria-hidden="true"></span></label>
-                <label class="switch"><span class="switch-label">ファビコン排除</span><input type="checkbox" data-site-feat="favicon" /><span class="switch-track" aria-hidden="true"></span></label>
-                <label class="switch"><span class="switch-label">アニメーション停止</span><input type="checkbox" data-site-feat="animStop" /><span class="switch-track" aria-hidden="true"></span></label>
-                <label class="switch"><span class="switch-label">画像テキスト枠</span><input type="checkbox" data-site-feat="imageFrame" /><span class="switch-track" aria-hidden="true"></span></label>
-                <label class="switch"><span class="switch-label">画像削除</span><input type="checkbox" data-site-feat="imageRemove" /><span class="switch-track" aria-hidden="true"></span></label>
-                <label class="switch"><span class="switch-label">自動再生停止＋ミュート</span><input type="checkbox" data-site-feat="mediaMute" /><span class="switch-track" aria-hidden="true"></span></label>
-                <label class="switch"><span class="switch-label">Shorts遷移阻止</span><input type="checkbox" data-site-feat="shortsBlock" /><span class="switch-track" aria-hidden="true"></span></label>
-                <label class="switch"><span class="switch-label">動画・Canvasブロック</span><input type="checkbox" data-site-feat="videoCanvasBlock" /><span class="switch-track" aria-hidden="true"></span></label>
-                <label class="switch"><span class="switch-label">WebGL無効化</span><input type="checkbox" data-site-feat="webglDisable" /><span class="switch-track" aria-hidden="true"></span></label>
+                <label class="switch"><span class="switch-label">サイトアイコンを消す</span><input type="checkbox" data-site-feat="favicon" /><span class="switch-track" aria-hidden="true"></span></label>
+                <label class="switch"><span class="switch-label">アニメーションを止める</span><input type="checkbox" data-site-feat="animStop" /><span class="switch-track" aria-hidden="true"></span></label>
+                <label class="switch"><span class="switch-label">画像を文字だけの枠にする</span><input type="checkbox" data-site-feat="imageFrame" /><span class="switch-track" aria-hidden="true"></span></label>
+                <label class="switch"><span class="switch-label">画像を消す</span><input type="checkbox" data-site-feat="imageRemove" /><span class="switch-track" aria-hidden="true"></span></label>
+                <label class="switch"><span class="switch-label">動画の自動再生と音を止める</span><input type="checkbox" data-site-feat="mediaMute" /><span class="switch-track" aria-hidden="true"></span></label>
+                <label class="switch"><span class="switch-label">Shortsを開けなくする</span><input type="checkbox" data-site-feat="shortsBlock" /><span class="switch-track" aria-hidden="true"></span></label>
+                <label class="switch"><span class="switch-label">動画とCanvasを止める</span><input type="checkbox" data-site-feat="videoCanvasBlock" /><span class="switch-track" aria-hidden="true"></span></label>
+                <label class="switch"><span class="switch-label">WebGLを止める</span><input type="checkbox" data-site-feat="webglDisable" /><span class="switch-track" aria-hidden="true"></span></label>
+                <label class="switch"><span class="switch-label">通知の赤い数字を消す</span><input type="checkbox" data-site-feat="badgeHide" /><span class="switch-track" aria-hidden="true"></span></label>
+                <label class="switch"><span class="switch-label">無限スクロールを止める</span><input type="checkbox" data-site-feat="scrollStop" /><span class="switch-track" aria-hidden="true"></span></label>
+                <label class="switch"><span class="switch-label">Shorts・Reelsを見えなくする</span><input type="checkbox" data-site-feat="shortsHide" /><span class="switch-track" aria-hidden="true"></span></label>
+                <div class="hint">「画像を文字だけの枠にする」と「画像を消す」は、どちらか一方だけ選べます。</div>
               </div>
             </div>
           </div>
         </div>
         <div class="hint" id="overrideHint"></div>
 
-        <label class="switch"><span class="switch-label">サイトブロッカー</span><input type="checkbox" id="siteBlocker" /><span class="switch-track" aria-hidden="true"></span></label>
+        <label class="switch"><span class="switch-label">指定したサイトを開けなくする</span><input type="checkbox" id="siteBlocker" /><span class="switch-track" aria-hidden="true"></span></label>
 
-        <label class="switch"><span class="switch-label">リーディング表示で画像を表示</span><input type="checkbox" id="readingImages" checked /><span class="switch-track" aria-hidden="true"></span></label>
+        <label class="switch"><span class="switch-label">読みやすい表示（MAX）でも画像を見せる</span><input type="checkbox" id="readingImages" /><span class="switch-track" aria-hidden="true"></span></label>
+        <div class="hint">初期設定はオフです。オフの間、MAXの読みやすい表示では画像を文字の枠に置き換えます（2より弱くなりません）。</div>
 
         <div class="diag">
           <div id="siteState"></div>
