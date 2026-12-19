@@ -8,7 +8,7 @@
   // Build handshake: popup/background compare this against their own copy
   // and re-inject (take over) when a tab still runs older code, instead of
   // leaving the stale instance in charge. Bump on every content-side fix.
-  const DB_BUILD = "2026-12-19-customfix2";
+  const DB_BUILD = "2026-12-19-observerfix1";
   // Single-instance takeover: re-injecting content.js into a tab that
   // already has a copy (orphaned or merely stale) used to stack a second
   // full instance -- duplicate MutationObservers, capture listeners and
@@ -402,6 +402,27 @@
     try {
       document.documentElement.setAttribute("data-dopamine-webgl", features.webglDisable ? "1" : "0");
     } catch (e) {}
+  }
+  // The MutationObserver watches html class/style/data-dopamine-webgl. Only
+  // reapply when the expected state is actually missing; calling applyClasses
+  // unconditionally from its own attribute mutations causes an endless loop.
+  function htmlClassesNeedReapply() {
+    try {
+      const html = document.documentElement;
+      if (!html) return false;
+      const expected = {
+        "db-no-anim": !!features.animStop,
+        "db-mono": !!features.mono,
+        "db-max": !!features.imageRemove,
+        "db-mono-root": !!features.mono && !backdropFilterSupported(),
+        "db-hide-badges": !!features.badgeHide,
+        "db-hide-shorts": !!features.shortsHide,
+      };
+      for (const name of Object.keys(expected)) {
+        if (html.classList.contains(name) !== expected[name]) return true;
+      }
+      return html.getAttribute("data-dopamine-webgl") !== (features.webglDisable ? "1" : "0");
+    } catch (e) { return false; }
   }
 
   // ---------- Favicon replacement ----------
@@ -1974,7 +1995,7 @@
       const scanFeatureNow = features.imageFrame || features.imageRemove || features.mediaMute || features.videoCanvasBlock;
       if (!scanFeatureNow) {
         for (const m of mutations) {
-          if (m.type === "attributes" && m.target === document.documentElement) { applyClasses(); continue; }
+          if (m.type === "attributes" && m.target === document.documentElement) { if (htmlClassesNeedReapply()) applyClasses(); continue; }
           if (m.type !== "childList") continue;
           for (const n of m.removedNodes) {
             if (n.nodeType === 1 && (n.id === "db-mono-overlay" || n.id === "db-style")) { scheduleProcess(); return; }
@@ -1991,7 +2012,7 @@
       for (const m of mutations) {
         if (m.type === "attributes") {
           const t = m.target;
-          if (t === document.documentElement) { applyClasses(); continue; }
+          if (t === document.documentElement) { if (htmlClassesNeedReapply()) applyClasses(); continue; }
           if (t && t.nodeType === 1 && !isInternal(t)) {
             const hasPh = !!placeholderOf.get(t);
             // Only re-scan for elements that actually need work.
