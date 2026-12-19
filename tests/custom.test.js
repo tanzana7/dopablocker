@@ -222,7 +222,8 @@ test("shared: custom features resolve, level paths never enable custom-only ones
   }
   // saved set round-trips through normalize (save/restore shape)
   const all = {}; for (const f of S.CUSTOM_FEATURES) all[f] = true;
-  assert.deepEqual(S.normalizeCustomSettings(JSON.parse(JSON.stringify(all))), all);
+  // imageFrame/imageRemove are exclusive: imageRemove wins in normalize.
+  assert.deepEqual(S.normalizeCustomSettings(JSON.parse(JSON.stringify(all))), { ...all, imageFrame: false });
   assert.deepEqual(S.normalizeCustomSettings({}), Object.fromEntries(S.CUSTOM_FEATURES.map((f) => [f, false])));
 });
 
@@ -328,4 +329,39 @@ test("scrollStop caps scrolling two screens past switch-on, off removes the cap"
     await w.setStore({ customSettings: {} });
     assert.equal(w.dispatchScroll(5000), 5000);
   } finally { w.teardown(); }
+});
+
+test("shared: exclusivity, host collision merge, proto safety, migration key cleanup", () => {
+  const ctx = { console }; ctx.self = ctx; ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(dir, "shared.js"), "utf8"), ctx);
+  const S = ctx.DBShared;
+  // normalize: imageRemove wins; merge: explicit site imageFrame wins
+  assert.equal(S.normalizeCustomSettings({ imageFrame: true, imageRemove: true }).imageFrame, false);
+  const merged = S.mergeCustomSettings({ imageRemove: true }, { imageFrame: true });
+  assert.equal(merged.imageFrame, true); assert.equal(merged.imageRemove, false);
+  // www / bare host partial sets merge instead of replacing
+  const site = S.normalizeSiteCustomSettings({ "www.example.com": { mono: true }, "example.com": { badgeHide: true } });
+  assert.deepEqual(site["example.com"], { mono: true, badgeHide: true });
+  // __proto__ host does not pollute / vanish into prototype
+  const weird = S.normalizeSiteCustomSettings(JSON.parse('{"__proto__":{"mono":true}}'));
+  assert.equal({}.mono, undefined);
+  assert.equal(weird["__proto__"].mono, true);
+  // migration removes the un-normalised original key and marks restored
+  const mig = S.migrateLegacyEscapes({
+    escapeOverrides: { "www.example.com": { expiresAt: Date.now() + 60000, prev: { has: true, mode: true, settings: { mono: true } } } },
+    siteCustomModes: {}, siteCustomSettings: {}, siteOverrides: {}, siteOverrideExpiry: {},
+  }, Date.now());
+  assert.equal(mig.changed, true);
+  assert.equal(mig.patch.escapeOverrides["www.example.com"], undefined);
+  assert.equal(mig.patch.escapeOverrides["example.com"].restored, true);
+  assert.equal(mig.patch.siteCustomModes["example.com"], true);
+});
+
+test("content CSS covers animStop broadly and badge/shorts selectors", () => {
+  const content = fs.readFileSync(path.join(dir, "content.js"), "utf8");
+  assert.match(content, /html\.db-no-anim \*, html\.db-no-anim \*::before/);
+  assert.match(content, /yt-spec-icon-badge-shape__badge/);
+  assert.match(content, /ytd-compact-video-renderer:has/);
+  assert.match(content, /auxclick/);
 });

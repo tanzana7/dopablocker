@@ -536,7 +536,7 @@ test("#1: サイト別カスタムのあるホストは除外しても、その�
     assert.equal(entry(state.siteCustomSettings, "example.com"), undefined);
     assert.equal(entry(state.siteOverrideExpiry, "example.com"), undefined);
     assert.equal(entry(state.siteOverrides, "example.com"), 3, "siteOverrides は据え置き");
-    assert.deepEqual({ ...entry(state.escapeOverrides, "example.com") }, { maxLevel: 2, expiresAt: NOW + 60000 });
+    assert.deepEqual({ ...entry(state.escapeOverrides, "example.com") }, { maxLevel: 2, expiresAt: NOW + 60000, restored: true });
 
     const during = resolve(state, "example.com", NOW);
     assert.equal(during.escaped, true);
@@ -589,7 +589,7 @@ test("#1: サイト別カスタムのあるホストは除外しても、その�
 
     assert.equal(migrateLegacy(state, NOW), true, "移行が走ること");
     assert.equal(entry(state.siteCustomSettings, "example.com").imageRemove, true, "prev の設定を復元する");
-    assert.deepEqual({ ...entry(state.escapeOverrides, "example.com") }, { maxLevel: 2, expiresAt: NOW + 60000 });
+    assert.deepEqual({ ...entry(state.escapeOverrides, "example.com") }, { maxLevel: 2, expiresAt: NOW + 60000, restored: true });
 
     const during = resolve(state, "example.com", NOW);
     assert.equal(during.escaped, true);

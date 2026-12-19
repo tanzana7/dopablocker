@@ -425,7 +425,7 @@
           <option value="2">2 強め（画像は文字の枠）</option>
           <option value="3">MAX（画像を消す・記事は読みやすい表示）</option>
         </select>
-        <div class="hint">ポップアップのスライダーと同じ設定です。カスタムモード中は選べません（詳細設定のカスタムをオフにすると戻ります）。</div>
+        <div class="hint">ポップアップのスライダーと同じ設定です。カスタムモード中は選べません（下のカスタムモードをオフにすると戻ります）。</div>
       </div>
       <div class="row">
         <label class="switch"><span class="switch-label">抑制を有効にする</span><input disabled type="checkbox" id="enabled" /><span class="switch-track" aria-hidden="true"></span></label>
@@ -490,30 +490,30 @@
       </details>
     </section>
     <section class="card">
-      <details class="advanced">
+      <details class="advanced" id="customDetails">
         <summary>カスタムモード<span class="summary-note">機能ごとにオン／オフ</span></summary>
       <div class="row">
         <label class="switch"><span class="switch-label">カスタムモードを使う（オンの間、強さのスライダーは使えません）</span><input disabled type="checkbox" id="customModeToggle" /><span class="switch-track" aria-hidden="true"></span></label>
         <div class="hint">レベルとは別に、機能単位でON/OFFを選べます。カスタム設定は保存され、レベルモードと切り替えても保持されます。</div>
         <div class="feat-grid">
-          <label class="switch toggle"><span class="switch-label">モノクロ</span><input disabled type="checkbox" data-feat="mono" /><span class="switch-track" aria-hidden="true"></span></label>
-          <label class="switch toggle"><span class="switch-label">サイトアイコンを消す</span><input disabled type="checkbox" data-feat="favicon" /><span class="switch-track" aria-hidden="true"></span></label>
+          <label class="switch toggle"><span class="switch-label">画面を白黒にする</span><input disabled type="checkbox" data-feat="mono" /><span class="switch-track" aria-hidden="true"></span></label>
+          <label class="switch toggle"><span class="switch-label">タブのサイトアイコンを消す</span><input disabled type="checkbox" data-feat="favicon" /><span class="switch-track" aria-hidden="true"></span></label>
           <label class="switch toggle"><span class="switch-label">アニメーションを止める</span><input disabled type="checkbox" data-feat="animStop" /><span class="switch-track" aria-hidden="true"></span></label>
           <label class="switch toggle"><span class="switch-label">画像を文字だけの枠にする</span><input disabled type="checkbox" data-feat="imageFrame" /><span class="switch-track" aria-hidden="true"></span></label>
           <label class="switch toggle"><span class="switch-label">画像を消す</span><input disabled type="checkbox" data-feat="imageRemove" /><span class="switch-track" aria-hidden="true"></span></label>
           <label class="switch toggle"><span class="switch-label">動画の自動再生と音を止める</span><input disabled type="checkbox" data-feat="mediaMute" /><span class="switch-track" aria-hidden="true"></span></label>
-          <label class="switch toggle"><span class="switch-label">Shortsを開けなくする</span><input disabled type="checkbox" data-feat="shortsBlock" /><span class="switch-track" aria-hidden="true"></span></label>
+          <label class="switch toggle"><span class="switch-label">Shortsへの移動を止める</span><input disabled type="checkbox" data-feat="shortsBlock" /><span class="switch-track" aria-hidden="true"></span></label>
           <label class="switch toggle"><span class="switch-label">動画とCanvasを止める</span><input disabled type="checkbox" data-feat="videoCanvasBlock" /><span class="switch-track" aria-hidden="true"></span></label>
           <label class="switch toggle"><span class="switch-label">WebGLを止める</span><input disabled type="checkbox" data-feat="webglDisable" /><span class="switch-track" aria-hidden="true"></span></label>
           <label class="switch toggle"><span class="switch-label">通知の赤い数字を消す</span><input disabled type="checkbox" data-feat="badgeHide" /><span class="switch-track" aria-hidden="true"></span></label>
           <label class="switch toggle"><span class="switch-label">無限スクロールを止める</span><input disabled type="checkbox" data-feat="scrollStop" /><span class="switch-track" aria-hidden="true"></span></label>
           <label class="switch toggle"><span class="switch-label">Shorts・Reelsを見えなくする</span><input disabled type="checkbox" data-feat="shortsHide" /><span class="switch-track" aria-hidden="true"></span></label>
         </div>
-        <div class="hint">保存ボタンを押すまでチェックは反映されません。通知の赤い数字・無限スクロール・Shorts/Reels非表示はカスタムでオンにしたときだけ効きます。</div>
+        <div class="hint">保存ボタンを押すまでチェックは反映されません。「画像を文字だけの枠にする」と「画像を消す」はどちらか一方だけです。通知の赤い数字とShorts・Reels非表示はサイトの作り次第で効かないことがあります。通知の赤い数字・無限スクロール・Shorts/Reels非表示はカスタムでオンにしたときだけ効きます。</div>
         <div class="actions">
-          <button disabled id="saveCustom" class="btn-primary">カスタム設定を保存</button>
+          <button disabled id="saveCustom" class="btn-primary">保存してカスタムを有効にする</button>
           <button disabled id="disableCustom">カスタムモードをオフにする</button>
-          <span id="customStatus" class="status"></span>
+          <span id="customStatus" class="status" aria-live="polite"></span>
         </div>
       </div>
       </details>

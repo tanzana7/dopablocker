@@ -53,7 +53,7 @@
   // fails an emergency DOM cleanup strips everything of ours that could
   // cover the page, so the tab stays clickable without being closed.
   // Bump DB_BUILD together with content.js on every content-side fix.
-  const DB_BUILD = "2026-12-19-customfix1";
+  const DB_BUILD = "2026-12-19-customfix2";
   const CONTENT_FILES = ["shared.js", "early.js", "readability.js", "classifier.js", "text-filter.js", "content.js"];
 
   function sendToTab(tabId, msg, timeoutMs) {
@@ -330,11 +330,24 @@
     el.hidden = !msg;
   }
 
+  // Cross-context lock (popup/options/background share one name) so a
+  // read-modify-write in one context cannot be overwritten by another.
+  let __dbLockDepth = 0;
+  async function withStorageLock(fn) {
+    if (__dbLockDepth > 0) return fn();
+    const run = async () => { __dbLockDepth++; try { return await fn(); } finally { __dbLockDepth--; } };
+    try {
+      if (typeof navigator !== "undefined" && navigator.locks && navigator.locks.request) {
+        return await navigator.locks.request("dopamine-blocker-storage", run);
+      }
+    } catch (e) {}
+    return run();
+  }
   // Every write goes through here so a failed save is reported once.
   let saveChain = Promise.resolve();
   async function save(patch) {
     const run = async () => {
-      const ok = await setStorage(patch);
+      const ok = await withStorageLock(() => setStorage(patch));
       if (!ok) { setHint("保存できませんでした。"); return false; }
       setHint("");
       return true;
@@ -517,7 +530,10 @@
       return;
     }
     const shown = typeof lastEffectiveLevel === "number" ? lastEffectiveLevel : fallbackLevel();
-    if (levelEl) levelEl.textContent = "今の強さ " + shown;
+    const effNow = effectiveNow();
+    if (levelEl) levelEl.textContent = (effNow.path === "custom" || effNow.path === "siteCustom")
+      ? "カスタム " + FEATURES.filter((f) => effNow.features[f]).length + "個ON"
+      : "今の強さ " + shown;
     if (sourceEl) sourceEl.textContent = sourceLabel();
   }
 
@@ -533,16 +549,21 @@
     } else if (!isHttpPage) {
       msg = "このページでは使えません。下のスライダーは、ほかのサイト用に変更できます。";
     } else if (siteDisabled) {
-      msg = "このサイトでは止めているため、下のスライダーは効きません。上のボタンで再開できます。";
+      msg = "このサイトでは止めています。下の変更はほかのサイトに効きます。上のボタンでこのサイトも再開できます。";
     } else if (eff.path === "siteCustom") {
-      msg = "このサイト専用の設定が優先されています。共通の強さに戻すには「詳細を表示」から変更してください。";
+      msg = "このサイト専用の設定が優先されています。共通の強さに戻すには「サイト別の設定・詳細」から変更してください。";
     } else if (eff.path === "override") {
       const found = inheritedOverride();
       if (found && found.key !== host) {
         msg = "親ドメイン（" + found.key + "）の設定が優先されています。変更するには、そのサイトで設定してください。";
       } else {
-        msg = "このサイト専用の強さが優先されています。共通の強さに戻すには「詳細を表示」で「共通」を選んでください。";
+        msg = "このサイト専用の強さが優先されています。共通の強さに戻すには「サイト別の設定・詳細」で「共通」を選んでください。";
       }
+    } else if (currentMode === "custom") {
+      const n = FEATURES.filter((f) => customSettings[f]).length;
+      msg = n === 0
+        ? "カスタム中はバーは使えません。機能が1つも選ばれていないため、今は何も効いていません。OFFで強さ" + currentLevel + "に戻ります。"
+        : "カスタム中はバーは使えません（" + n + "個の機能がON）。OFFで強さ" + currentLevel + "に戻ります。";
     } else if (currentClassifierMode === "model" && hasAdaptionKey) {
       msg = "AI判定により、強さが自動的に下がることがあります。";
     }
@@ -559,16 +580,33 @@
     paintLevelLockReason();
     paintOverride(overrideIndex());
     paintStatus();
+    paintGlobalFeats();
+    paintSiteFeats();
   }
 
   function paintGlobalFeats() {
     document.querySelectorAll("[data-feat]").forEach((cb) => { cb.checked = !!customSettings[cb.getAttribute("data-feat")]; });
+    const head = $("customPanelHead");
+    if (head) {
+      const eff = effectiveNow();
+      const n = FEATURES.filter((f) => customSettings[f]).length;
+      head.textContent = (eff.path === "siteCustom" || eff.path === "override")
+        ? "すべてのサイト用（" + n + "個ON）。このサイトではサイト別設定が優先されるため、ここを変えてもこのサイトには効かず、ほかのサイト用に変わります。"
+        : "すべてのサイト用（" + n + "個ON・触るとすぐ保存・反映されます）";
+    }
   }
 
   function paintSiteFeats() {
     const found = siteCustomSettingsOf(findSiteCustomSettingsForHost(siteCustomSettings, host));
     const settings = S.mergeCustomSettings ? S.mergeCustomSettings(customSettings, found) : normalizeCustomSettings(found);
     document.querySelectorAll("[data-site-feat]").forEach((cb) => { cb.checked = !!settings[cb.getAttribute("data-site-feat")]; });
+    const head = $("siteCustomPanelHead");
+    if (head) {
+      const n = FEATURES.filter((f) => settings[f]).length;
+      head.textContent = found
+        ? "このサイト（" + host + "）だけ用（" + n + "個ON・共通の変更は反映されません）"
+        : "このサイト（" + host + "）だけ用（共通設定を引き継ぎ中。ここで変えるとこのサイト専用になります）";
+    }
   }
 
   function syncDisabled() {
@@ -1015,6 +1053,7 @@
   }
 
   async function commitCustomMode(on) {
+    if (__dbLockDepth === 0) return withStorageLock(() => commitCustomMode(on));
     if (levelLocked()) { syncDisabled(); paintAll(); return; }
     if (on && currentMode !== "custom") {
       // Seed the custom set from the current level so switching does not
@@ -1043,6 +1082,7 @@
   // Step 0 drops the override, 1-4 store level 0-MAX, 5 enables the site's own
   // custom feature set (seeded from the global one on first use).
   async function commitOverride(step, force) {
+    if (__dbLockDepth === 0) return withStorageLock(() => commitOverride(step, force));
     const idx = Math.max(0, Math.min(SITE_CUSTOM_INDEX, step));
     // Not usable: repaint from the stored state and drop the attempted step.
     // force is the site-custom switch: entering/leaving site custom stays
@@ -1104,15 +1144,33 @@
       // level: entering site custom from global custom (e.g. favicon only)
       // used to turn into levelFeatures(1) = mono+animStop, dropping the
       // chosen features and adding ones never picked.
-      const seedFeatures = needSeed ? effectiveNow().features : null;
-      delete overrides[host];
+      // Seed from fresh storage, ignoring site power-off and the escape cap:
+      // effectiveNow() is all-off while powered off and capped during an
+      // escape, and seeding from it permanently saved that weakened set.
+      let seedFeatures = null;
+      if (needSeed) {
+        const freshModes = Object.assign({}, storedModes); delete freshModes[host];
+        const eff = resolveEffective({
+          enabled: true, globalLevel: data.globalLevel, mode: data.mode,
+          customSettings: data.customSettings, siteOverrides: storedOverrides,
+          siteOverrideExpiry: {}, escapeOverrides: {}, disabledSites: {},
+          siteCustomModes: freshModes, siteCustomSettings: storedSiteCustom,
+        }, host, nowTs);
+        seedFeatures = eff.features;
+        // Keep popup memory in step with the fresh snapshot used for seeding.
+        customSettings = normalizeCustomSettings(data.customSettings);
+        customSettingsSaved = isSavedCustomSettings(data.customSettings);
+        currentLevel = clampLevel(data.globalLevel, 0);
+      }
+      // The site level override stays dormant under site custom (custom
+      // outranks it) and returns when custom is switched off.
       siteCustomModes[host] = true;
       if (escPrevMeaningful) {
         // Entering site custom ends the escape below (escapeOverrides is
         // cleared in this same patch). Restore the backed-up previous set
         // as the site custom set instead of silently discarding it; a
         // mode-only prev keeps merging with the global custom set.
-        if (escPrev.settings) siteCustomSettings[host] = escPrev.settings; else delete siteCustomSettings[host];
+        if (escPrev.settings) siteCustomSettings[host] = normalizeCustomSettings(escPrev.settings); else delete siteCustomSettings[host];
       } else if (needSeed) {
         const seeded = normalizeCustomSettings(seedFeatures);
         if (seeded && seeded.imageRemove) seeded.imageFrame = false;
@@ -1121,7 +1179,9 @@
       patch = { siteOverrides: overrides, siteCustomModes: siteCustomModes, siteCustomSettings: siteCustomSettings };
     } else {
       const level = OVERRIDE_STEPS[idx];
-      if (level === null) delete overrides[host]; else overrides[host] = level;
+      // force+0 is the site-custom switch turning off: restore whatever was
+      // dormant (site override or common), do not delete the override.
+      if (level === null) { if (!force) delete overrides[host]; } else overrides[host] = level;
       if (!(escPrev && escPrev.has)) delete siteCustomModes[host];
       patch = { siteOverrides: overrides, siteCustomModes: siteCustomModes, siteCustomSettings: siteCustomSettings };
     }
@@ -1132,7 +1192,7 @@
     delete nextEscape[host];
     // When leaving an escape, restore the backed-up previous custom set.
     if (escPrev && escPrev.has && idx !== SITE_CUSTOM_INDEX) {
-      if (escPrev.settings) siteCustomSettings[host] = escPrev.settings; else delete siteCustomSettings[host];
+      if (escPrev.settings) siteCustomSettings[host] = normalizeCustomSettings(escPrev.settings); else delete siteCustomSettings[host];
       if (escPrev.mode) siteCustomModes[host] = true; else delete siteCustomModes[host];
     }
     patch.siteOverrideExpiry = nextExpiry;
@@ -1156,7 +1216,7 @@
     siteCustomSettings = (patch.siteCustomSettings !== undefined) ? patch.siteCustomSettings : siteCustomSettings;
     siteCustomModes = (patch.siteCustomModes !== undefined) ? patch.siteCustomModes : siteCustomModes;
     try { updateOverrideResidual({ escapeOverrides: escapeOverrides }, host); } catch (e) {}
-    siteCustomMode = toCustom;
+    siteCustomMode = isSiteCustomMode(siteCustomModes, host);
     // This slider owns the per-site settings only; currentMode tracks the
     // global mode, which stays whichever the settings page last stored.
     currentMode = data.mode === "custom" ? "custom" : "level";
@@ -1521,7 +1581,7 @@
       setCollapsible($("morePanel"), open);
       toggleMoreBtn.setAttribute("aria-expanded", open ? "true" : "false");
       const text = $("toggleMoreText");
-      if (text) text.textContent = open ? "折りたたむ" : "詳細を表示";
+      if (text) text.textContent = open ? "折りたたむ" : "サイト別の設定・詳細";
     });
   }
 
@@ -1578,6 +1638,13 @@
         customSettings = normalizeCustomSettings(changes.customSettings.newValue);
         customSettingsSaved = isSavedCustomSettings(changes.customSettings.newValue);
         paintGlobalFeats();
+        paintSiteFeats();
+        renderOverrideHint(currentLevel);
+        paintAll();
+      }
+      if (changes.siteOverrides) {
+        overrides = normalizeOverrides(changes.siteOverrides.newValue);
+        renderOverrideHint(currentLevel);
         paintAll();
       }
       if (changes.mode || changes.globalLevel) {
@@ -1586,6 +1653,7 @@
           currentLevel = clampLevel(d.globalLevel, 0);
           syncCustomPanel();
           syncDisabled();
+          renderOverrideHint(currentLevel);
           paintAll();
         });
       }

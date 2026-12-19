@@ -145,6 +145,19 @@ importScripts("shared.js", "llm-text-filter.js");
     return effectiveLevelForHost(data, host, caps);
   }
 
+  // Cross-context lock (popup/options/background share one name) so a
+  // read-modify-write in one context cannot be overwritten by another.
+  let __dbLockDepth = 0;
+  async function withStorageLock(fn) {
+    if (__dbLockDepth > 0) return fn();
+    const run = async () => { __dbLockDepth++; try { return await fn(); } finally { __dbLockDepth--; } };
+    try {
+      if (typeof navigator !== "undefined" && navigator.locks && navigator.locks.request) {
+        return await navigator.locks.request("dopamine-blocker-storage", run);
+      }
+    } catch (e) {}
+    return run();
+  }
   async function getStorage(keys) {
     return new Promise((resolve) => {
       try {
@@ -164,6 +177,7 @@ importScripts("shared.js", "llm-text-filter.js");
   }
 
   async function setDefaults() {
+    if (__dbLockDepth === 0) return withStorageLock(setDefaults);
     const data = await getStorage(Object.keys(DEFAULTS));
     const patch = {};
     for (const k of Object.keys(DEFAULTS)) {
@@ -397,6 +411,7 @@ importScripts("shared.js", "llm-text-filter.js");
     return restoreEscapesChain;
   }
   async function restoreExpiredEscapesOnce() {
+    if (__dbLockDepth === 0) return withStorageLock(restoreExpiredEscapesOnce);
     try {
       const data = await getStorage(["escapeOverrides", "siteOverrideExpiry", "siteOverrides", "siteCustomSettings", "siteCustomModes", "expiredEscapeNotices"]);
       const now = Date.now();
@@ -431,14 +446,14 @@ importScripts("shared.js", "llm-text-filter.js");
         const e = current[k];
         if (!e || typeof e.expiresAt !== "number" || now <= e.expiresAt) continue;
         if (e.prev && e.prev.has) {
-          if (e.prev.settings && typeof e.prev.settings === "object") nextCustom[k] = e.prev.settings; else delete nextCustom[k];
+          if (e.prev.settings && typeof e.prev.settings === "object") nextCustom[k] = normalizeCustomSettings(e.prev.settings); else delete nextCustom[k];
           if (e.prev.mode) nextModes[k] = true; else delete nextModes[k];
-        } else {
-          delete nextCustom[k];
-          delete nextModes[k];
+          customDirty = true;
+          modesDirty = true;
         }
-        customDirty = true;
-        modesDirty = true;
+        // A prev-less (current-format) escape is an independent cap layer:
+        // expiring it must not delete the site's own custom set/mode, which
+        // may predate the escape. Legacy shapes were migrated above.
         delete nextEscapes[k];
         expiredHosts.push({ host: k, expiresAt: e.expiresAt });
         escapesChanged = true;
@@ -481,7 +496,7 @@ importScripts("shared.js", "llm-text-filter.js");
   // fails an emergency DOM cleanup strips everything of ours that could
   // cover the page, so the tab stays clickable without being closed.
   // Bump DB_BUILD together with content.js on every content-side fix.
-  const DB_BUILD = "2026-12-19-customfix1";
+  const DB_BUILD = "2026-12-19-customfix2";
   const CONTENT_FILES = ["shared.js", "early.js", "readability.js", "classifier.js", "text-filter.js", "content.js"];
 
   function sendToTab(tabId, msg, timeoutMs) {
