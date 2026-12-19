@@ -15,6 +15,8 @@ function element() {
     set innerHTML(value) { assert.equal(value, ""); this.children = []; },
     appendChild(child) { this.children.push(child); },
     addEventListener(type, listener) { listeners[type] = listener; },
+    setAttribute() {},
+    getAttribute() { return null; },
     click() { return listeners.click(); },
   };
 }

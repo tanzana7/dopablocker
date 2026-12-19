@@ -43,8 +43,9 @@
 
   function apply(data) {
     const wd = webglDisabled(data);
+    // Only the webgl attribute is ours. data-dopamine-level belongs to
+    // content.js (synthetic custom level); writing 3/0 here stomped it.
     try {
-      document.documentElement.setAttribute("data-dopamine-level", wd ? "3" : "0");
       document.documentElement.setAttribute("data-dopamine-webgl", wd ? "1" : "0");
     } catch (e) {}
   }
@@ -83,17 +84,19 @@
     } catch (e) { cb({}); }
   }
 
+  let loadGen = 0;
   function load() {
     if (instanceDead) return;
+    const gen = ++loadGen;
     try {
       chrome.storage.local.get(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "siteCustomSettings", "disabledSites", "siteCustomModes", "mode", "customSettings", "escapeOverrides", "powerDefaultOnV2", "classifierMode"], (data) => {
-        if (instanceDead) return;
+        if (instanceDead || gen !== loadGen) return;
         // Before the one-time default-ON migration runs, stale saved OFF
         // entries must not switch a never-configured site off.
         if (data && data.powerDefaultOnV2 !== true) { data = Object.assign({}, data, { enabled: true, disabledSites: {} }); }
         if (!data || data.classifierMode !== "model") { apply(data); return; }
         readModelCaps((modelCaps) => {
-          if (instanceDead) return;
+          if (instanceDead || gen !== loadGen) return;
           apply(Object.assign({}, data, { modelCaps: modelCaps }));
         });
       });

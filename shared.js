@@ -100,6 +100,7 @@
       out[host] = {
         maxLevel: clampLevel(entry.maxLevel, 2),
         expiresAt: typeof entry.expiresAt === "number" ? entry.expiresAt : null,
+        restored: entry.restored === true,
       };
     }
     return out;
@@ -179,29 +180,39 @@
     for (const f of CUSTOM_FEATURES) {
       if (Object.prototype.hasOwnProperty.call(site, f)) base[f] = !!site[f];
     }
+    // imageFrame/imageRemove are exclusive. An explicit site choice wins
+    // over the inherited global one; otherwise imageRemove wins.
+    if (base.imageFrame && base.imageRemove) {
+      if (site.imageFrame === true && site.imageRemove !== true) base.imageRemove = false;
+      else base.imageFrame = false;
+    }
     return base;
   }
 
   function normalizeSiteCustomSettings(map) {
-    const out = {};
-    if (!map || typeof map !== "object") return out;
+    const byHost = new Map();
+    if (!map || typeof map !== "object") return {};
     for (const key of Object.keys(map)) {
       const host = normalizeHost(key);
       if (!host) continue;
       const v = map[key];
       if (!v || typeof v !== "object") continue;
-      const partial = {};
+      // Keys that normalise to the same host (www.x / x) merge instead of
+      // the later one silently replacing the earlier partial set.
+      const partial = byHost.get(host) || {};
       for (const f of CUSTOM_FEATURES) {
         if (Object.prototype.hasOwnProperty.call(v, f)) partial[f] = !!v[f];
       }
-      if (Object.keys(partial).length) out[host] = partial;
+      if (partial.imageFrame && partial.imageRemove) partial.imageFrame = false;
+      if (Object.keys(partial).length) byHost.set(host, partial);
     }
-    return out;
+    return Object.fromEntries(byHost);
   }
 
   function normalizeCustomSettings(obj) {
     const out = {};
     for (const f of CUSTOM_FEATURES) out[f] = !!(obj && obj[f]);
+    if (out.imageFrame && out.imageRemove) out.imageFrame = false;
     return out;
   }
 
@@ -466,6 +477,7 @@
       const entry = src[key];
       const h = normalizeHost(key);
       if (!h) continue;
+      if (key !== h) delete escapes[key];
       const exp = typeof entry.expiresAt === "number" ? entry.expiresAt : null;
       const stillActive = exp === null || ts <= exp;
       if (entry.prev && typeof entry.prev === "object" && entry.prev.has) {
@@ -501,7 +513,7 @@
           dropExpiry(h, exp);
         }
       }
-      if (stillActive) escapes[h] = { maxLevel: 2, expiresAt: exp };
+      if (stillActive) escapes[h] = { maxLevel: 2, expiresAt: exp, restored: true };
       else {
         delete escapes[h];
         if (typeof exp === "number") result.expiredHosts.push({ host: h, expiresAt: exp });
@@ -533,15 +545,15 @@
   // switch and site custom mode are keyed by exact host, so a subdomain never
   // silently inherits the parent's switch.
   function normalizeTruthyHostMap(map) {
-    const out = {};
-    if (!map || typeof map !== "object") return out;
+    const byHost = new Map();
+    if (!map || typeof map !== "object") return {};
     for (const key of Object.keys(map)) {
       const host = normalizeHost(key);
       if (!host) continue;
       if (!map[key]) continue;
-      out[host] = true;
+      byHost.set(host, true);
     }
-    return out;
+    return Object.fromEntries(byHost);
   }
 
   function normalizeDisabledSites(map) {

@@ -8,7 +8,7 @@
   // Build handshake: popup/background compare this against their own copy
   // and re-inject (take over) when a tab still runs older code, instead of
   // leaving the stale instance in charge. Bump on every content-side fix.
-  const DB_BUILD = "2026-12-19-customfix1";
+  const DB_BUILD = "2026-12-19-customfix2";
   // Single-instance takeover: re-injecting content.js into a tab that
   // already has a copy (orphaned or merely stale) used to stack a second
   // full instance -- duplicate MutationObservers, capture listeners and
@@ -247,20 +247,26 @@
   }
 
   // ---------- CSS injection ----------
+  let lastStyleReAddAt = 0;
   function ensureStyle() {
-    if (document.getElementById("db-style")) return;
+    const existing = document.getElementById("db-style");
+    if (existing) {
+      try { if (existing.disabled) existing.disabled = false; } catch (e) {}
+      if (existing.textContent && existing.textContent.indexOf("db-hide-badges") !== -1) return;
+      try { existing.remove(); } catch (e) {}
+    }
+    if (Date.now() - lastStyleReAddAt > 5000) styleReAdds = 0;
     if (styleReAdds >= MAX_STYLE_READDS) return;
     styleReAdds++;
+    lastStyleReAddAt = Date.now();
     const s = document.createElement("style");
     s.id = "db-style";
     s.setAttribute("data-db-internal", "1");
     s.textContent = `
-      html.db-no-anim img, html.db-no-anim video, html.db-no-anim canvas,
-      html.db-no-anim svg, html.db-no-anim picture {
+      html.db-no-anim *, html.db-no-anim *::before, html.db-no-anim *::after {
         animation: none !important;
-      }
-      html.db-no-anim [style*="animation"] {
-        animation: none !important;
+        transition: none !important;
+        scroll-behavior: auto !important;
       }
       .db-mono-overlay {
         position: fixed; inset: 0; z-index: 2147483647;
@@ -340,20 +346,29 @@
         display: inline-block !important;
       }
       /* Custom only (default OFF): hide notification badges / red counts. */
-      html.db-hide-badges [class*="badge" i],
+      html.db-hide-badges [class*="badge" i]:not([class*="verified" i]):not([class*="container" i]),
       html.db-hide-badges [class*="notification-count" i],
       html.db-hide-badges [class*="unread-count" i],
-      html.db-hide-badges [data-testid*="badge" i] {
+      html.db-hide-badges [data-testid*="badge" i],
+      html.db-hide-badges .yt-spec-icon-badge-shape__badge,
+      html.db-hide-badges [aria-label*="unread" i][class*="count" i],
+      html.db-hide-badges [data-testid="unread-count"],
+      html.db-hide-badges a[href*="notifications"] [aria-label*="unread" i] {
         display: none !important;
       }
       /* Custom only (default OFF): hide Shorts / Reels shelves and links. */
       html.db-hide-shorts a[href^="/shorts"],
       html.db-hide-shorts a[href*="/shorts/"],
+      html.db-hide-shorts a[href$="/shorts"],
       html.db-hide-shorts a[href*="/reels/"],
+      html.db-hide-shorts a[href$="/reels"],
       html.db-hide-shorts ytd-reel-shelf-renderer,
       html.db-hide-shorts ytd-rich-shelf-renderer[is-shorts],
       html.db-hide-shorts ytd-rich-item-renderer:has(a[href*="/shorts/"]),
-      html.db-hide-shorts ytd-video-renderer:has(a[href*="/shorts/"]) {
+      html.db-hide-shorts ytd-video-renderer:has(a[href*="/shorts/"]),
+      html.db-hide-shorts ytd-compact-video-renderer:has(a[href*="/shorts/"]),
+      html.db-hide-shorts ytd-grid-video-renderer:has(a[href*="/shorts/"]),
+      html.db-hide-shorts ytd-reel-item-renderer {
         display: none !important;
       }
     `;
@@ -843,7 +858,7 @@
       // The membrane must never eat clicks, even if our stylesheet was
       // removed or blocked: pin pointer-events inline on the live element
       // and drop any duplicate membranes.
-      try { el.style.pointerEvents = "none"; el.style.contain = "strict"; } catch (e) {}
+      try { el.style.cssText = "position:fixed;inset:0;z-index:2147483647;pointer-events:none;background:transparent;contain:strict;transform:translateZ(0);backdrop-filter:grayscale(100%);-webkit-backdrop-filter:grayscale(100%);display:block;visibility:visible;opacity:1;"; } catch (e) {}
       try {
         document.querySelectorAll(".db-mono-overlay").forEach((n) => { if (n !== el) { try { n.remove(); } catch (e) {} } });
       } catch (e) {}
@@ -856,8 +871,16 @@
     const now = Date.now();
     if (now - lastMonoReAddAt > 5000) monoReAdds = 0;
     if (monoReAdds > 0) {
-      if (monoReAdds >= MAX_MONO_READDS) return;
-      if (now - lastMonoReAddAt < MONO_READD_INTERVAL_MS) return;
+      if (monoReAdds >= MAX_MONO_READDS) {
+        // Budget refills after a quiet period; schedule the retry instead
+        // of waiting for an unrelated mutation that may never come.
+        setTimeout(() => { try { if (features.mono) updateMonoOverlay(1); } catch (e) {} }, 5100);
+        return;
+      }
+      if (now - lastMonoReAddAt < MONO_READD_INTERVAL_MS) {
+        setTimeout(() => { try { if (features.mono) updateMonoOverlay(1); } catch (e) {} }, MONO_READD_INTERVAL_MS + 50);
+        return;
+      }
     }
     monoReAdds++;
     lastMonoReAddAt = now;
@@ -996,10 +1019,19 @@
           const orig = mediaOriginalMuted.get(t);
           t.muted = (orig === undefined ? false : orig);
         } catch (err) {}
-        mutedElements.delete(t);
+        // Keep originals so turning the feature off can restore autoplay.
         return;
       }
       try { t.pause(); } catch (err) {}
+    }, true);
+    document.addEventListener("volumechange", function (e) {
+      if (!guardAlive() || !features.mediaMute) return;
+      const t = e.target;
+      if (!t || (t.tagName !== "VIDEO" && t.tagName !== "AUDIO")) return;
+      if (t.muted || t.paused) return;
+      if (isUserPlayback(t)) return;
+      // Site unmuted a playing element behind our back: re-mute.
+      if (mutedElements.has(t)) { try { t.muted = true; } catch (err) {} }
     }, true);
   }
 
@@ -1227,6 +1259,15 @@
     // orphaned even though they will be restored. Do not prune them then.
     if (readingMode) return;
     for (const ph of Array.from(createdPlaceholders)) {
+      const phOwner = placeholderOwner.get(ph);
+      if (ph.isConnected && phOwner && !phOwner.isConnected && !readingMode) {
+        try { ph.remove(); } catch (e) {}
+        createdPlaceholders.delete(ph);
+        placeholderOwner.delete(ph);
+        if (placeholderOf.get(phOwner) === ph) placeholderOf.delete(phOwner);
+        try { processedLevels.delete(phOwner); } catch (e) {}
+        continue;
+      }
       if (ph.isConnected) continue;
       const owner = placeholderOwner.get(ph);
       try { ph.remove(); } catch (e) {}
@@ -1335,7 +1376,8 @@
       // skip the rect read and use the saved / attribute fallback.
       const hidden = !!(el.style && el.style.display === "none");
       const rect = hidden ? null : el.getBoundingClientRect();
-      const label = imageLabel(el);
+      const tagU = (el.tagName || "").toUpperCase();
+      const label = tagU === "VIDEO" ? "[video blocked]" : (tagU === "CANVAS" ? "[canvas blocked]" : imageLabel(el));
       ph.textContent = label;
       ph.setAttribute("aria-label", label);
       try { ph.style.pointerEvents = "none"; } catch (e) {}
@@ -1932,9 +1974,13 @@
       const scanFeatureNow = features.imageFrame || features.imageRemove || features.mediaMute || features.videoCanvasBlock;
       if (!scanFeatureNow) {
         for (const m of mutations) {
+          if (m.type === "attributes" && m.target === document.documentElement) { applyClasses(); continue; }
           if (m.type !== "childList") continue;
           for (const n of m.removedNodes) {
             if (n.nodeType === 1 && (n.id === "db-mono-overlay" || n.id === "db-style")) { scheduleProcess(); return; }
+          }
+          for (const n of m.addedNodes) {
+            if (n.nodeType === 1 && (modifiedElements.has(n) || mutedElements.has(n))) { scheduleProcess(); return; }
           }
         }
         return;
@@ -1945,12 +1991,15 @@
       for (const m of mutations) {
         if (m.type === "attributes") {
           const t = m.target;
+          if (t === document.documentElement) { applyClasses(); continue; }
           if (t && t.nodeType === 1 && !isInternal(t)) {
             const hasPh = !!placeholderOf.get(t);
             // Only re-scan for elements that actually need work.
             const needsScan = hasPh || (typeof t.matches === "function" && (function () { try { return t.matches(selectorFor()); } catch (e) { return false; } })());
             if (!needsScan) continue;
-            // No placeholder and already done at this level: nothing to do.
+            if ((m.attributeName === "style" || m.attributeName === "class") && modifiedElements.has(t) && t.style && t.style.display !== "none" && (features.imageFrame || features.imageRemove || features.videoCanvasBlock)) {
+              try { processedLevels.delete(t); } catch (e) {}
+            }
             if (!hasPh && doneLevel(t) >= curLevel) continue;
             if (hasPh) dirtyPlaceholders.add(t);
             pendingRoots.add(t.parentNode || t);
@@ -1960,7 +2009,9 @@
         }
         if (m.type !== "childList") continue;
         for (const n of m.addedNodes) {
-          if (n.nodeType !== 1 || isInternal(n)) continue;
+          if (n.nodeType !== 1) continue;
+          if (modifiedElements.has(n) || mutedElements.has(n) || hiddenByLevel2.has(n) || hiddenByLevel3.has(n) || hiddenByLevel4.has(n)) { hasRelevant = true; pendingRoots.add(n.parentNode || n); continue; }
+          if (isInternal(n)) continue;
           // Only queue subtrees that actually contain a candidate. Busy SPAs
           // add thousands of media-free nodes (chat, counters, menus); each
           // queued root used to cost a subtree scan on the next pass.
@@ -1979,6 +2030,7 @@
           if (n.nodeType !== 1) continue;
           const nid = n.id || "";
           if (nid === "db-mono-overlay" || nid === "db-style") selfHealNeeded = true;
+          if (createdPlaceholders.has(n) || placeholderOf.has(n)) selfHealNeeded = true;
         }
       }
 
@@ -1993,7 +2045,7 @@
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ["src", "alt", "aria-label", "title", "width", "height"],
+        attributeFilter: ["src", "alt", "aria-label", "title", "width", "height", "class", "style", "data-dopamine-webgl"],
       });
     } catch (e) {}
   }
@@ -2261,7 +2313,7 @@
     removeBlankedFaviconLinks();
     faviconOriginals.clear();
     logEvent("favicon", hostname(), { action: "restore" });
-    pendingFaviconRestoreDescriptors = descriptors.length ? descriptors.slice() : pendingFaviconRestoreDescriptors;
+    pendingFaviconRestoreDescriptors = descriptors.length ? descriptors.slice() : null;
     cancelFaviconRestoreTimers();
     const restoreGen = ++faviconRestoreGen;
     faviconRestoreAttempts = 0;
@@ -2299,7 +2351,7 @@
       // The site had no icon link of its own (we inserted the blank one):
       // re-attach the conventional /favicon.ico so the tab does not keep
       // showing the blank icon from cache.
-      appendAll(restoreList && restoreList.length ? restoreList : [{ rel: "icon", href: "/favicon.ico", attrs: {} }]);
+      appendAll(restoreList && restoreList.length ? restoreList : []);
       try {
         if (hasBlankFaviconLink() && faviconRestoreAttempts < 3) {
           faviconRestoreAttempts++;
@@ -3004,22 +3056,22 @@
   // At Level 2+ (or when the Shorts feature is on), the placeholder sits inside
   // the card's link, so clicking it would open the video/short.
   function setupShortsBlock() {
-    document.addEventListener("click", (e) => {
+    const handler = (e) => {
       if (!guardAlive()) return;
       if (!features.shortsBlock) return;
-      let node = e && e.target;
-      for (let i = 0; node && i < 10; i++, node = node.parentElement) {
-        if (node.nodeType !== 1) continue;
-        if ((node.tagName || "").toUpperCase() === "A") {
-          const href = node.getAttribute("href") || "";
-          if (href.indexOf("/shorts") !== -1) {
-            try { e.preventDefault(); } catch (err) {}
-            try { e.stopPropagation(); } catch (err) {}
-          }
-          return;
+      if (e && (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey)) return;
+      const t = e && e.target;
+      const a = t && t.closest ? t.closest("a") : null;
+      if (!a) return;
+      try {
+        const u = new URL(a.getAttribute("href") || "", location.href);
+        if (u.origin === location.origin && /(^|\/)shorts(\/|$)/.test(u.pathname)) {
+          e.preventDefault(); e.stopPropagation();
         }
-      }
-    }, true);
+      } catch (err) {}
+    };
+    document.addEventListener("click", handler, true);
+    document.addEventListener("auxclick", handler, true);
   }
 
   // ---------- Infinite-scroll stop (custom only, default OFF) ----------
@@ -3027,10 +3079,12 @@
   // are; past that the page is pulled back and a small note is shown, so a
   // feed cannot keep loading forever. Turning it off removes the cap.
   let scrollStopCapY = null;
+  let scrollStopUrl = "";
   let scrollStopToastAt = 0;
   function syncScrollStop() {
     try {
       if (features.scrollStop && enabled) {
+        if (scrollStopUrl !== location.href) { scrollStopUrl = location.href; scrollStopCapY = null; }
         if (scrollStopCapY === null) {
           const y = (typeof window.scrollY === "number" ? window.scrollY : 0);
           const vh = (typeof window.innerHeight === "number" && window.innerHeight > 0 ? window.innerHeight : 800);
@@ -3047,7 +3101,9 @@
     try {
       window.addEventListener("scroll", () => {
         if (!guardAlive()) return;
-        if (!features.scrollStop || scrollStopCapY === null) return;
+        if (!features.scrollStop) return;
+        if (scrollStopUrl !== location.href) { syncScrollStop(); return; }
+        if (scrollStopCapY === null) return;
         const y = (typeof window.scrollY === "number" ? window.scrollY : 0);
         if (y <= scrollStopCapY) return;
         try { window.scrollTo(0, scrollStopCapY); } catch (e) {}
