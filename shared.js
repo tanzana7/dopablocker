@@ -10,6 +10,7 @@
   // Single source of the content build id. background.js, content.js and
   // popup.js compare this value for the re-injection handshake; a mismatch in
   // popup.js made the popup tear the tab's instance down on every open.
+
   const DB_BUILD = "2026-12-19-readingflat5";
 
   function clampLevel(value, fallback) {

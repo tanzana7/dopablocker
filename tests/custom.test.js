@@ -16,6 +16,7 @@ class El {
     this.parentNode = null; this.attributes = {}; this._classes = new Set();
     this.style = {}; this.dataset = {}; this._text = ""; this.id = "";
     this.muted = false; this.paused = true; this.autoplay = false; this._uid = ++uid;
+    this.shadowRoot = null;
     const self = this;
     this.classList = {
       add: (...c) => c.forEach((x) => self._classes.add(x)),
@@ -51,6 +52,12 @@ class El {
   contains(o) { let n = o; while (n) { if (n === this) return true; n = n.parentNode; } return false; }
   cloneNode(deep) { const c = new El(this.tagName); c.attributes = { ...this.attributes }; c.id = this.id; c._classes = new Set(this._classes); c._text = this._text; if (deep) this.children.forEach((ch) => c.appendChild(ch.cloneNode(true))); return c; }
   getBoundingClientRect() { return { width: 200, height: 100, top: 0, left: 0, right: 200, bottom: 100 }; }
+  attachShadow() {
+    const sr = new El("shadow-root");
+    sr.nodeType = 11; sr.host = this; sr.parentNode = this; sr._isRoot = false; sr.children = [];
+    this.shadowRoot = sr;
+    return sr;
+  }
   pause() { this.paused = true; }
   play() { this.paused = false; return Promise.resolve(); }
   addEventListener() {}
@@ -62,6 +69,7 @@ class El {
 }
 function matchSimple(el, s) {
   if (!s) return false;
+  if (s === "*") return true;
   const parts = s.match(/[^\s[]+(\[[^\]]*\])*/g) || [s];
   if (parts.length > 1) {
     if (!matchSimple(el, parts[parts.length - 1])) return false;
@@ -91,7 +99,7 @@ function matchSimple(el, s) {
 
 const BASE = { enabled: true, globalLevel: 0, mode: "level", customSettings: {}, siteOverrides: {}, siteCustomModes: {}, siteCustomSettings: {}, disabledSites: {}, powerDefaultOnV2: true, classifierMode: "rule" };
 
-function makeWorld(store) {
+function makeWorld(store, setup) {
   const html = new El("html"); html._isRoot = true;
   const head = new El("head"), body = new El("body");
   html.appendChild(head); html.appendChild(body);
@@ -103,6 +111,8 @@ function makeWorld(store) {
   const canvas = new El("canvas"); body.appendChild(canvas);
   const svg = new El("svg"); body.appendChild(svg);
   const shorts = new El("a"); shorts.setAttribute("href", "/shorts/abc"); shorts._text = "short"; body.appendChild(shorts);
+
+  if (typeof setup === "function") setup({ html, head, body, title, El });
 
   const listeners = { storage: [], message: [], doc: {}, win: {} };
   const document = {
@@ -158,8 +168,21 @@ function makeWorld(store) {
     for (const fn of (listeners.win.scroll || [])) fn({});
     return ctx.scrollY;
   }
+  function sendMessage(msg) {
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = (v) => { if (!done) { done = true; resolve(v); } };
+      let ret;
+      try { ret = listeners.message[0](msg, {}, finish); } catch (e) {}
+      if (done) return;
+      // Chrome only keeps the async message channel open when the listener
+      // returns true. A listener that replies later without returning true is
+      // exactly the missing-port bug that triggered popup recovery.
+      setTimeout(() => finish(null), ret === true ? 250 : 30);
+    });
+  }
   function teardown() { try { ctx.__dbContentInstance.teardown(); } catch (e) {} }
-  return { ctx, store, html, head, body, img, vid, aud, canvas, svg, shorts, tick, setStore, clickShorts, dispatchScroll, teardown };
+  return { ctx, store, html, head, body, img, vid, aud, canvas, svg, shorts, tick, setStore, clickShorts, dispatchScroll, sendMessage, teardown };
 }
 
 function snap(w) {
@@ -361,4 +384,48 @@ test("content CSS covers animStop and shorts selectors", () => {
   assert.match(content, /html\.db-no-anim \*, html\.db-no-anim \*::before/);
   assert.match(content, /ytd-compact-video-renderer:has/);
   assert.match(content, /auxclick/);
+  assert.match(content, /html\.db-max yt-img-shadow/);
+});
+
+test("db-apply-settings acknowledges immediately and applies a level change", async () => {
+  const store = JSON.parse(JSON.stringify(BASE));
+  const w = makeWorld(store);
+  try {
+    await w.tick(180);
+    w.store.globalLevel = 3;
+    const res = await w.sendMessage({ type: "db-apply-settings" });
+    assert.ok(res && res.ok, "the message port must receive a response");
+    assert.equal(res.build, w.ctx.DBShared.DB_BUILD);
+    await w.tick(140);
+    assert.equal(w.html.classList.contains("db-max"), true);
+    assert.equal(w.img.style.display, "none");
+    w.store.globalLevel = 0;
+    const back = await w.sendMessage({ type: "db-apply-settings" });
+    assert.ok(back && back.ok);
+    await w.tick(140);
+    assert.equal(w.html.classList.contains("db-max"), false);
+    assert.notEqual(w.img.style.display, "none");
+  } finally { w.teardown(); }
+});
+
+test("MAX hides open-shadow-root images and restores them at level 0", async () => {
+  let shadowImg = null;
+  const store = JSON.parse(JSON.stringify(BASE));
+  store.globalLevel = 3;
+  const w = makeWorld(store, ({ body }) => {
+    const host = new El("div");
+    body.appendChild(host);
+    const sr = host.attachShadow({ mode: "open" });
+    shadowImg = new El("img");
+    shadowImg.setAttribute("src", "https://example.com/shadow.png");
+    sr.appendChild(shadowImg);
+  });
+  try {
+    await w.tick(180);
+    assert.equal(w.html.classList.contains("db-max"), true);
+    assert.equal(shadowImg.style.display, "none");
+    await w.setStore({ globalLevel: 0 });
+    assert.equal(w.html.classList.contains("db-max"), false);
+    assert.notEqual(shadowImg.style.display, "none");
+  } finally { w.teardown(); }
 });
