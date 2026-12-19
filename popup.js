@@ -53,7 +53,7 @@
   // fails an emergency DOM cleanup strips everything of ours that could
   // cover the page, so the tab stays clickable without being closed.
   // Bump DB_BUILD together with content.js on every content-side fix.
-  const DB_BUILD = "2026-12-19-observerfix1";
+  const DB_BUILD = S.DB_BUILD || "2026-12-19-primport2";
   const CONTENT_FILES = ["shared.js", "early.js", "readability.js", "classifier.js", "text-filter.js", "content.js"];
 
   function sendToTab(tabId, msg, timeoutMs) {
@@ -655,13 +655,6 @@
       const row = siteBlocker.closest(".switch");
       if (row) row.classList.toggle("is-off", levelOff);
     }
-    const reading = $("readingImages");
-    if (reading) {
-      reading.disabled = levelOff;
-      const row = reading.closest(".switch");
-      if (row) row.classList.toggle("is-off", levelOff);
-    }
-
     // The text filter card sits inside .main-controls, which already dims it.
     const textFilter = $("textFilterEnabled");
     if (textFilter) textFilter.disabled = levelOff;
@@ -732,7 +725,7 @@
   async function init() {
     setControlsEnabled(false);
     try {
-    const data = await getStorage(["enabled","globalLevel","siteOverrides","siteOverrideExpiry","escapeOverrides","classifierMode","mode","customSettings","disabledSites","siteCustomModes","siteCustomSettings","readingImages","siteBlockerEnabled","blockedDomains","textFilterEnabled","textFilterPreset","adaptionApiKey","textFilterInvalidKey","powerDefaultOnV2","readingImagesDefaultOffV1"]);
+    const data = await getStorage(["enabled","globalLevel","siteOverrides","siteOverrideExpiry","escapeOverrides","classifierMode","mode","customSettings","disabledSites","siteCustomModes","siteCustomSettings","siteBlockerEnabled","blockedDomains","textFilterEnabled","textFilterPreset","adaptionApiKey","textFilterInvalidKey","powerDefaultOnV2"]);
     isEnabled = data.enabled !== false;
     // One-time default-ON migration, in case the popup opens before the
     // background worker runs it: stale saved OFF entries are cleared once,
@@ -777,14 +770,6 @@
       siteCustomSettings[k] = rawSiteCustom[k];
     }
 
-    const reading = $("readingImages");
-    // Default OFF (see background migration): a stored true from before the
-    // flag is the old default, not an opt-in.
-    if (data.readingImagesDefaultOffV1 !== true) {
-      data.readingImages = false;
-      save({ readingImages: false, readingImagesDefaultOffV1: true });
-    }
-    if (reading) reading.checked = (data.readingImages === true);
     const siteBlocker = $("siteBlocker");
     if (siteBlocker) siteBlocker.checked = data.siteBlockerEnabled !== false;
     const textFilter = $("textFilterEnabled");
@@ -1548,16 +1533,6 @@
       await updateBlockBadge();
       await applyToActiveTab();
       setTimeout(refreshDebug, 300);
-    });
-  }
-
-  const readingImages = $("readingImages");
-  if (readingImages) {
-    readingImages.addEventListener("change", async () => {
-      if (levelLocked()) { readingImages.checked = !readingImages.checked; return; }
-      const prev = !readingImages.checked;
-      if (!(await save({ readingImages: readingImages.checked, readingImagesDefaultOffV1: true }))) { readingImages.checked = prev; return; }
-      await applyToActiveTab();
     });
   }
 

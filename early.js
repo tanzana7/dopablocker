@@ -41,13 +41,23 @@
     return !!(eff && eff.enabled && eff.features && eff.features.webglDisable);
   }
 
+  // Write only when the value differs: same-value setAttribute still fires a
+  // mutation in Chrome and fed the html observer / content self-heal loop.
+  function setAttrIfChanged(name, value) {
+    try {
+      const html = document.documentElement;
+      if (!html) return false;
+      if (html.getAttribute(name) === value) return false;
+      html.setAttribute(name, value);
+      return true;
+    } catch (e) { return false; }
+  }
+
   function apply(data) {
     const wd = webglDisabled(data);
     // Only the webgl attribute is ours. data-dopamine-level belongs to
     // content.js (synthetic custom level); writing 3/0 here stomped it.
-    try {
-      document.documentElement.setAttribute("data-dopamine-webgl", wd ? "1" : "0");
-    } catch (e) {}
+    setAttrIfChanged("data-dopamine-webgl", wd ? "1" : "0");
   }
 
   // Single-instance takeover: a stale copy's storage listener would
@@ -107,6 +117,9 @@
   try {
     document.addEventListener("DOMContentLoaded", load, { once: true });
   } catch (e) {}
+  // Settings keys that affect the early attributes. Logs (dbLogs) and other
+  // unrelated keys must not trigger a storage re-read and attribute rewrite.
+  const EARLY_KEYS = ["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "siteCustomSettings", "disabledSites", "siteCustomModes", "mode", "customSettings", "escapeOverrides", "powerDefaultOnV2", "classifierMode"];
   try {
     chrome.storage.onChanged.addListener((changes, area) => {
       if (instanceDead) return;
@@ -114,7 +127,12 @@
         if (changes && changes.modelCaps) { try { load(); } catch (e) {} }
         return;
       }
-      if (area !== "local") return;
+      if (area !== "local" || !changes) return;
+      let relevant = false;
+      for (const k of EARLY_KEYS) {
+        if (Object.prototype.hasOwnProperty.call(changes, k)) { relevant = true; break; }
+      }
+      if (!relevant) return;
       try { load(); } catch (e) {}
     });
   } catch (e) {}

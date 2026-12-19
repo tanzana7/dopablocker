@@ -8,7 +8,7 @@
   // Build handshake: popup/background compare this against their own copy
   // and re-inject (take over) when a tab still runs older code, instead of
   // leaving the stale instance in charge. Bump on every content-side fix.
-  const DB_BUILD = "2026-12-19-observerfix1";
+  const DB_BUILD = (self.DBShared && self.DBShared.DB_BUILD) || "2026-12-19-primport2";
   // Single-instance takeover: re-injecting content.js into a tab that
   // already has a copy (orphaned or merely stale) used to stack a second
   // full instance -- duplicate MutationObservers, capture listeners and
@@ -19,6 +19,8 @@
   // teardownOrphan is a hoisted function declaration and is only invoked
   // later, after this instance's state exists.
   let instanceDead = false;
+  let contentNavHook = null;
+  let contentShadowHook = null;
   try {
     const prev = self.__dbContentInstance;
     if (prev && typeof prev.teardown === "function") { try { prev.teardown(); } catch (e) {} }
@@ -103,8 +105,7 @@
   let resolvedPathFeatures = null;
   let currentBaseUserLevel = 0;
   let readingMode = false;
-  let readingImages = false;
-  let readingImagesApplied = false;
+  let readingMediaModeApplied = "";
   let readingUrl = "";
   let readingAttemptKey = "";
   // User closed the reading view for this URL; do not reopen it automatically.
@@ -228,9 +229,97 @@
     });
   }
 
+  // Self-write tracking: every DOM write we make must be idempotent. A write
+  // with an unchanged value still produces a Chrome mutation record, which
+  // feeds the observer and becomes a loop. These helpers compare first and
+  // remember the value we wrote so the observer can ignore our own echo.
+  const selfWrittenAttrs = new WeakMap();
+  function markSelfWrite(el, name) {
+    if (!el || !el.getAttribute) return;
+    try {
+      let m = selfWrittenAttrs.get(el);
+      if (!m) { m = Object.create(null); selfWrittenAttrs.set(el, m); }
+      m[name] = el.getAttribute(name);
+    } catch (e) {}
+  }
+  function isSelfWrite(el, name) {
+    try {
+      const m = selfWrittenAttrs.get(el);
+      if (!m || !Object.prototype.hasOwnProperty.call(m, name)) return false;
+      const expected = m[name];
+      delete m[name];
+      return expected === el.getAttribute(name);
+    } catch (e) { return false; }
+  }
+  function setAttrIfChanged(el, name, value) {
+    if (!el || !el.getAttribute || !el.setAttribute) return false;
+    const str = String(value);
+    try {
+      if (el.getAttribute(name) === str) return false;
+      el.setAttribute(name, str);
+      markSelfWrite(el, name);
+      return true;
+    } catch (e) { return false; }
+  }
+  function removeAttrIfPresent(el, name) {
+    if (!el || !el.getAttribute || !el.removeAttribute) return false;
+    try {
+      if (el.getAttribute(name) === null) return false;
+      el.removeAttribute(name);
+      markSelfWrite(el, name);
+      return true;
+    } catch (e) { return false; }
+  }
+  function syncHtmlClass(cls, on) {
+    const html = document.documentElement;
+    if (!html || !html.classList) return false;
+    try {
+      const has = html.classList.contains(cls);
+      if (has === !!on) return false;
+      if (typeof html.classList.toggle === "function") html.classList.toggle(cls, !!on);
+      else if (on) html.classList.add(cls);
+      else html.classList.remove(cls);
+      return true;
+    } catch (e) { return false; }
+  }
+  function setStyleProp(el, prop, value) {
+    try {
+      if (!el || !el.style) return false;
+      if (el.style[prop] === value) return false;
+      el.style[prop] = value;
+      markSelfWrite(el, "style");
+      return true;
+    } catch (e) { return false; }
+  }
+  // Re-show / placeholder re-add budget: a site that removes our placeholder
+  // and shows the element again must not cause an endless fight. After the
+  // limit we stop for a cooldown, then allow another small burst.
+  const MAX_REAPPLY_COUNT = 3;
+  const REAPPLY_WINDOW_MS = 5000;
+  const REAPPLY_COOLDOWN_MS = 10000;
+  const reapplyBudgets = new WeakMap();
+  const placeholderReaddBudgets = new WeakMap();
+  function allowBudget(map, el) {
+    if (!el) return false;
+    const now = Date.now();
+    let s = map.get(el);
+    if (!s) { s = { count: 0, windowStart: now, cooldownUntil: 0 }; map.set(el, s); }
+    if (s.cooldownUntil) {
+      if (now < s.cooldownUntil) return false;
+      s.cooldownUntil = 0; s.count = 0; s.windowStart = now;
+    }
+    if (now - s.windowStart > REAPPLY_WINDOW_MS) { s.windowStart = now; s.count = 0; }
+    if (s.count >= MAX_REAPPLY_COUNT) { s.cooldownUntil = now + REAPPLY_COOLDOWN_MS; return false; }
+    s.count++;
+    return true;
+  }
+  function budgetBlocked(map, el) {
+    const s = el && map.get(el);
+    return !!(s && s.cooldownUntil && Date.now() < s.cooldownUntil);
+  }
   function setLevelAttr(level) {
     try {
-      document.documentElement.setAttribute("data-dopamine-level", String(level));
+      setAttrIfChanged(document.documentElement, "data-dopamine-level", String(level));
     } catch (e) {}
   }
 
@@ -332,19 +421,6 @@
       html.db-max iframe, html.db-max object, html.db-max embed {
         display: none !important;
       }
-      /* MAX reading view must not be weaker than Level 2: images are
-         replaced by alt-text placeholders when the view is built, and any
-         media that slips through stays hidden. Only an explicit opt-in
-         (popup detail toggle, default OFF) shows reading images. */
-      html.db-max #db-reading img, html.db-max #db-reading svg,
-      html.db-max #db-reading video, html.db-max #db-reading iframe,
-      html.db-max #db-reading canvas, html.db-max #db-reading picture {
-        display: none !important;
-      }
-      html.db-max.db-reading-images-on #db-reading img,
-      html.db-max.db-reading-images-on #db-reading svg {
-        display: inline-block !important;
-      }
       /* Custom only (default OFF): hide notification badges / red counts. */
       html.db-hide-badges [class*="badge" i]:not([class*="verified" i]):not([class*="container" i]),
       html.db-hide-badges [class*="notification-count" i],
@@ -387,12 +463,14 @@
 
   function applyClasses() {
     const html = document.documentElement;
-    html.classList.toggle("db-no-anim", !!features.animStop);
-    html.classList.toggle("db-mono", !!features.mono);
-    html.classList.toggle("db-max", !!features.imageRemove);
-    html.classList.toggle("db-mono-root", !!features.mono && !backdropFilterSupported());
-    html.classList.toggle("db-hide-badges", !!features.badgeHide);
-    html.classList.toggle("db-hide-shorts", !!features.shortsHide);
+    if (!html) return;
+    // Compare before writing: same-value writes still fire mutations in Chrome.
+    syncHtmlClass("db-no-anim", !!features.animStop);
+    syncHtmlClass("db-mono", !!features.mono);
+    syncHtmlClass("db-max", !!features.imageRemove);
+    syncHtmlClass("db-mono-root", !!features.mono && !backdropFilterSupported());
+    syncHtmlClass("db-hide-badges", !!features.badgeHide);
+    syncHtmlClass("db-hide-shorts", !!features.shortsHide);
     // The level attribute must agree with the synthetic level for every
     // feature set (favicon/animStop/shortsBlock-only custom used to report
     // 0 here, videoCanvasBlock-only reported 0 instead of 3).
@@ -400,16 +478,16 @@
     syncScrollStop();
     updateMonoOverlay(features.mono ? 1 : 0);
     try {
-      document.documentElement.setAttribute("data-dopamine-webgl", features.webglDisable ? "1" : "0");
+      setAttrIfChanged(html, "data-dopamine-webgl", features.webglDisable ? "1" : "0");
     } catch (e) {}
   }
-  // The MutationObserver watches html class/style/data-dopamine-webgl. Only
+  // The MutationObserver watches html class/data-dopamine-webgl. Only
   // reapply when the expected state is actually missing; calling applyClasses
   // unconditionally from its own attribute mutations causes an endless loop.
   function htmlClassesNeedReapply() {
     try {
       const html = document.documentElement;
-      if (!html) return false;
+      if (!html || !html.classList) return false;
       const expected = {
         "db-no-anim": !!features.animStop,
         "db-mono": !!features.mono,
@@ -422,6 +500,15 @@
         if (html.classList.contains(name) !== expected[name]) return true;
       }
       return html.getAttribute("data-dopamine-webgl") !== (features.webglDisable ? "1" : "0");
+    } catch (e) { return false; }
+  }
+  function htmlAttrDrifted() {
+    try {
+      const html = document.documentElement;
+      if (!html) return false;
+      if (htmlClassesNeedReapply()) return true;
+      if (html.getAttribute("data-dopamine-level") !== String(currentLevelSynthetic())) return true;
+      return false;
     } catch (e) { return false; }
   }
 
@@ -451,11 +538,13 @@
       }
     }
     const wasBlank = (function () { try { return link.getAttribute("href") === BLANK_FAVICON; } catch (e) { return false; } })();
+    // Blank the href first (guarded), then remove the link.
     // Chrome often keeps showing the old tab icon when only the href of an
     // existing <link rel=icon> is rewritten (Level 2 favicon stayed visible
     // in real use). Removing the site's icon links from the DOM and leaving
     // only our blank link forces the tab icon to update; the snapshots above
     // are what scheduleFaviconRestore re-attaches at Level 0.
+    try { setAttrIfChanged(link, "href", BLANK_FAVICON); } catch (e) {}
     try { if (link.parentNode) link.remove(); } catch (e) {}
     if (!wasBlank) logEvent("favicon", hostname(), { action: "blank" });
   }
@@ -525,6 +614,7 @@
   let orphanTeardownDone = false;
   const shadowObservers = [];
   let titleObserver = null;
+  let htmlObserver = null;
   let hrefPollTimer = null;
   let orphanPollTimer = null;
   function guardAlive() {
@@ -550,7 +640,11 @@
     } catch (e) {}
     // Stop all future work from this instance.
     try { if (observer) { observer.disconnect(); observer = null; } } catch (e) {}
+    try { if (htmlObserver) { htmlObserver.disconnect(); htmlObserver = null; } } catch (e) {}
     try { if (titleObserver) { titleObserver.disconnect(); titleObserver = null; } } catch (e) {}
+    try { if (self.__dbContentNavHook === contentNavHook) self.__dbContentNavHook = null; } catch (e) {}
+    try { if (self.__dbContentShadowHook === contentShadowHook) self.__dbContentShadowHook = null; } catch (e) {}
+    try { for (const t of placeholderRetryTimers) { clearTimeout(t); } placeholderRetryTimers.clear(); } catch (e) {}
     try { for (const o of shadowObservers) { try { o.disconnect(); } catch (e) {} } shadowObservers.length = 0; } catch (e) {}
     try { if (hrefPollTimer) { clearInterval(hrefPollTimer); hrefPollTimer = null; } } catch (e) {}
     try { if (orphanPollTimer) { clearInterval(orphanPollTimer); orphanPollTimer = null; } } catch (e) {}
@@ -609,7 +703,7 @@
     try { const st = document.getElementById("db-style"); if (st) st.remove(); } catch (e) {}
     try {
       const html = document.documentElement;
-      if (html && html.classList) html.classList.remove("db-mono", "db-mono-root", "db-max", "db-no-anim", "db-reading-mode", "db-reading-images-on", "db-hide-badges", "db-hide-shorts");
+      if (html && html.classList) html.classList.remove("db-mono", "db-mono-root", "db-max", "db-no-anim", "db-reading-mode", "db-hide-badges", "db-hide-shorts");
       if (html) { html.setAttribute("data-dopamine-level", "0"); html.setAttribute("data-dopamine-webgl", "0"); }
     } catch (e) {}
     // Restore every element we hid (modifiedElements is the superset of the
@@ -879,7 +973,10 @@
       // The membrane must never eat clicks, even if our stylesheet was
       // removed or blocked: pin pointer-events inline on the live element
       // and drop any duplicate membranes.
-      try { el.style.cssText = "position:fixed;inset:0;z-index:2147483647;pointer-events:none;background:transparent;contain:strict;transform:translateZ(0);backdrop-filter:grayscale(100%);-webkit-backdrop-filter:grayscale(100%);display:block;visibility:visible;opacity:1;"; } catch (e) {}
+      try {
+        const full = "position:fixed;inset:0;z-index:2147483647;pointer-events:none;background:transparent;contain:strict;transform:translateZ(0);backdrop-filter:grayscale(100%);-webkit-backdrop-filter:grayscale(100%);display:block;visibility:visible;opacity:1;";
+        if (el.style.cssText !== full) { el.style.cssText = full; markSelfWrite(el, "style"); }
+      } catch (e) {}
       try {
         document.querySelectorAll(".db-mono-overlay").forEach((n) => { if (n !== el) { try { n.remove(); } catch (e) {} } });
       } catch (e) {}
@@ -1243,8 +1340,12 @@
     if (!originalStyle.has(el)) return;
     const v = originalStyle.get(el);
     try {
-      if (v === null || v === undefined) el.removeAttribute("style");
-      else el.setAttribute("style", v);
+      if (v === null || v === undefined) {
+        removeAttrIfPresent(el, "style");
+        // Direct style-property writes must be undone even when the inline
+        // style attribute was never present (or the DOM keeps them separate).
+        if (el.style && el.style.display === "none") el.style.display = "";
+      } else setAttrIfChanged(el, "style", v);
     } catch (e) {}
     originalStyle.delete(el);
   }
@@ -1259,7 +1360,7 @@
     saveStyle(el);
     modifiedElements.add(el);
     if (bucket) bucket.add(el);
-    try { el.style.display = "none"; } catch (e) {}
+    setStyleProp(el, "display", "none");
   }
 
   // MAX removes images, so the Level 2 image text boxes must go too.
@@ -1275,6 +1376,7 @@
   // The Set holds strong references. Drop boxes that a SPA threw away.
   // When a placeholder disappears, forget that we processed its owner so it
   // gets queued again instead of staying frozen in its hidden state.
+  const placeholderRetryTimers = new Set();
   function prunePlaceholders() {
     // Reading mode detaches the original body nodes, so their placeholders look
     // orphaned even though they will be restored. Do not prune them then.
@@ -1296,9 +1398,27 @@
       placeholderOwner.delete(ph);
       if (owner && placeholderOf.get(owner) === ph) placeholderOf.delete(owner);
       if (owner) {
-        try { processedLevels.delete(owner); } catch (e) {}
-        if (owner.isConnected) {
-          try { pendingRoots.add(owner.parentNode || owner); } catch (e) {}
+        // Site removed our placeholder: re-add only a limited number of times.
+        // After the budget is spent, wait for the cooldown before retrying.
+        if (owner.isConnected && (features.imageFrame || features.videoCanvasBlock)) {
+          if (allowBudget(placeholderReaddBudgets, owner)) {
+            try { processedLevels.delete(owner); } catch (e) {}
+            try { pendingRoots.add(owner); } catch (e) {}
+          } else {
+            try { processedLevels.set(owner, currentLevelSynthetic()); } catch (e) {}
+            const timer = setTimeout(() => {
+              placeholderRetryTimers.delete(timer);
+              if (!guardAlive()) return;
+              if (!owner.isConnected || !(features.imageFrame || features.videoCanvasBlock)) return;
+              if (!features.imageFrame && !features.imageRemove && !features.videoCanvasBlock) return;
+              try { processedLevels.delete(owner); } catch (e) {}
+              try { pendingRoots.add(owner); } catch (e) {}
+              scheduleProcess();
+            }, REAPPLY_COOLDOWN_MS + 50);
+            placeholderRetryTimers.add(timer);
+          }
+        } else {
+          try { processedLevels.delete(owner); } catch (e) {}
         }
       }
       // If the site removed our placeholder but the owner is still hidden,
@@ -1399,9 +1519,9 @@
       const rect = hidden ? null : el.getBoundingClientRect();
       const tagU = (el.tagName || "").toUpperCase();
       const label = tagU === "VIDEO" ? "[video blocked]" : (tagU === "CANVAS" ? "[canvas blocked]" : imageLabel(el));
-      ph.textContent = label;
-      ph.setAttribute("aria-label", label);
-      try { ph.style.pointerEvents = "none"; } catch (e) {}
+      if (ph.textContent !== label) ph.textContent = label;
+      if (ph.getAttribute("aria-label") !== label) ph.setAttribute("aria-label", label);
+      setStyleProp(ph, "pointerEvents", "none");
       const attrW = parseFloat(el.getAttribute("width"));
       const attrH = parseFloat(el.getAttribute("height"));
       const od = originalDims.get(el) || { w: 0, h: 0 };
@@ -1409,8 +1529,8 @@
       const nh = el.naturalHeight || 0;
       const w = rect && rect.width > 0 ? rect.width : (isFinite(attrW) ? attrW : (od.w > 0 ? od.w : (nw > 0 ? nw : 0)));
       const h = rect && rect.height > 0 ? rect.height : (isFinite(attrH) ? attrH : (od.h > 0 ? od.h : (nh > 0 ? nh : 0)));
-      if (w > 0) ph.style.width = Math.round(w) + "px";
-      if (h >= 32) ph.style.minHeight = Math.round(h) + "px";
+      if (w > 0) setStyleProp(ph, "width", Math.round(w) + "px");
+      if (h >= 32) setStyleProp(ph, "minHeight", Math.round(h) + "px");
     } catch (e) {}
   }
 
@@ -1962,18 +2082,45 @@
       o.observe(root, { childList: true, subtree: true });
     } catch (e) {}
   }
+  // Single-instance wrapper: re-injection must not stack attachShadow/history
+  // wrappers. The wrapper stays installed once and calls the newest instance's
+  // hook, which teardown/registration replaces.
+  contentShadowHook = observeShadowRoot;
+  try { self.__dbContentShadowHook = contentShadowHook; } catch (e) {}
   try {
     const origAttach = Element.prototype.attachShadow;
-    if (origAttach) {
-      Element.prototype.attachShadow = function (init) {
+    if (origAttach && !origAttach.__dbWrapped) {
+      const wrappedAttach = function (init) {
         const r = origAttach.call(this, init);
-        try { observeShadowRoot(r); } catch (e) {}
+        try { const h = self.__dbContentShadowHook; if (typeof h === "function") h(r); } catch (e) {}
         return r;
       };
+      wrappedAttach.__dbWrapped = true;
+      Element.prototype.attachShadow = wrappedAttach;
     }
   } catch (e) {}
+
+  // Repair only when an html attribute really differs from the desired state.
+  // Our own guarded writes produce mutations too, but the value already
+  // matches then, so this returns without writing and the loop stops.
+  function startHtmlObserver() {
+    if (htmlObserver) return;
+    try {
+      htmlObserver = new MutationObserver(() => {
+        if (!guardAlive()) return;
+        if (!htmlAttrDrifted()) return;
+        applyClasses();
+      });
+      htmlObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ["class", "data-dopamine-level", "data-dopamine-webgl"],
+      });
+    } catch (e) { htmlObserver = null; }
+  }
+
   function startObserver() {
     if (observer) return;
+    startHtmlObserver();
     observer = new MutationObserver((mutations) => {
       if (!guardAlive()) return;
       const anyFeatureNow = features.mono || features.favicon || features.animStop || features.imageFrame || features.imageRemove || features.mediaMute || features.shortsBlock || features.videoCanvasBlock || features.webglDisable || features.badgeHide || features.scrollStop || features.shortsHide || (window.DBTextFilter && window.DBTextFilter.getStats().active);
@@ -1995,48 +2142,67 @@
       const scanFeatureNow = features.imageFrame || features.imageRemove || features.mediaMute || features.videoCanvasBlock;
       if (!scanFeatureNow) {
         for (const m of mutations) {
-          if (m.type === "attributes" && m.target === document.documentElement) { if (htmlClassesNeedReapply()) applyClasses(); continue; }
           if (m.type !== "childList") continue;
           for (const n of m.removedNodes) {
             if (n.nodeType === 1 && (n.id === "db-mono-overlay" || n.id === "db-style")) { scheduleProcess(); return; }
-          }
-          for (const n of m.addedNodes) {
-            if (n.nodeType === 1 && (modifiedElements.has(n) || mutedElements.has(n))) { scheduleProcess(); return; }
           }
         }
         return;
       }
       const curLevel = currentLevelSynthetic();
+      const sel = selectorFor();
       let hasRelevant = false;
       let selfHealNeeded = false;
       for (const m of mutations) {
         if (m.type === "attributes") {
           const t = m.target;
-          if (t === document.documentElement) { if (htmlClassesNeedReapply()) applyClasses(); continue; }
-          if (t && t.nodeType === 1 && !isInternal(t)) {
-            const hasPh = !!placeholderOf.get(t);
-            // Only re-scan for elements that actually need work.
-            const needsScan = hasPh || (typeof t.matches === "function" && (function () { try { return t.matches(selectorFor()); } catch (e) { return false; } })());
-            if (!needsScan) continue;
-            if ((m.attributeName === "style" || m.attributeName === "class") && modifiedElements.has(t) && t.style && t.style.display !== "none" && (features.imageFrame || features.imageRemove || features.videoCanvasBlock)) {
-              try { processedLevels.delete(t); } catch (e) {}
+          if (!t || t.nodeType !== 1) continue;
+          if (t === document.documentElement) continue;
+          // Our own nodes and our own writes never queue work.
+          if (isInternal(t)) continue;
+          const attr = m.attributeName || "";
+          if (isSelfWrite(t, attr)) continue;
+          const hasPh = !!placeholderOf.get(t);
+          const tag = (t.tagName || "").toUpperCase();
+          const shown = !!(t.style && t.style.display !== "none");
+          if (attr === "style" || attr === "class") {
+            // Site re-showed an element we hid: re-hide only that element,
+            // with a budget and cooldown so a site that keeps undoing us
+            // cannot spin the observer.
+            if (modifiedElements.has(t) && shown && (hasPh || tag === "IMG" || tag === "VIDEO" || tag === "CANVAS" || tag === "SVG")) {
+              if (allowBudget(reapplyBudgets, t)) {
+                const bucket = tag === "IMG" ? (features.imageRemove ? hiddenByLevel4 : hiddenByLevel2)
+                  : ((tag === "VIDEO" || tag === "CANVAS") ? hiddenByLevel3 : hiddenByLevel4);
+                hideElement(t, bucket);
+                if (curLevel > 0) markProcessed(t, curLevel);
+              }
             }
-            if (!hasPh && doneLevel(t) >= curLevel) continue;
-            if (hasPh) dirtyPlaceholders.add(t);
-            pendingRoots.add(t.parentNode || t);
+            continue;
+          }
+          if (hasPh) {
+            // Attribute change only refreshes the placeholder; do not queue
+            // the parent subtree (that re-scanned the whole card every time).
+            if (attr === "src" || attr === "alt" || attr === "aria-label" || attr === "title" || attr === "width" || attr === "height") {
+              dirtyPlaceholders.add(t);
+              hasRelevant = true;
+            }
+            continue;
+          }
+          if (!sel) continue;
+          let matches = false;
+          try { matches = typeof t.matches === "function" && t.matches(sel); } catch (e) {}
+          if (matches && doneLevel(t) < curLevel) {
+            pendingRoots.add(t);
             hasRelevant = true;
           }
           continue;
         }
         if (m.type !== "childList") continue;
         for (const n of m.addedNodes) {
-          if (n.nodeType !== 1) continue;
-          if (modifiedElements.has(n) || mutedElements.has(n) || hiddenByLevel2.has(n) || hiddenByLevel3.has(n) || hiddenByLevel4.has(n)) { hasRelevant = true; pendingRoots.add(n.parentNode || n); continue; }
-          if (isInternal(n)) continue;
+          if (n.nodeType !== 1 || isInternal(n)) continue;
           // Only queue subtrees that actually contain a candidate. Busy SPAs
           // add thousands of media-free nodes (chat, counters, menus); each
           // queued root used to cost a subtree scan on the next pass.
-          const sel = selectorFor();
           if (!sel) continue;
           let relevant = false;
           try {
@@ -2051,7 +2217,6 @@
           if (n.nodeType !== 1) continue;
           const nid = n.id || "";
           if (nid === "db-mono-overlay" || nid === "db-style") selfHealNeeded = true;
-          if (createdPlaceholders.has(n) || placeholderOf.has(n)) selfHealNeeded = true;
         }
       }
 
@@ -2066,7 +2231,7 @@
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ["src", "alt", "aria-label", "title", "width", "height", "class", "style", "data-dopamine-webgl"],
+        attributeFilter: ["src", "alt", "aria-label", "title", "width", "height", "class", "style"],
       });
     } catch (e) {}
   }
@@ -2334,7 +2499,7 @@
     removeBlankedFaviconLinks();
     faviconOriginals.clear();
     logEvent("favicon", hostname(), { action: "restore" });
-    pendingFaviconRestoreDescriptors = descriptors.length ? descriptors.slice() : null;
+    pendingFaviconRestoreDescriptors = descriptors.length ? descriptors.slice() : pendingFaviconRestoreDescriptors;
     cancelFaviconRestoreTimers();
     const restoreGen = ++faviconRestoreGen;
     faviconRestoreAttempts = 0;
@@ -2372,7 +2537,7 @@
       // The site had no icon link of its own (we inserted the blank one):
       // re-attach the conventional /favicon.ico so the tab does not keep
       // showing the blank icon from cache.
-      appendAll(restoreList && restoreList.length ? restoreList : []);
+      appendAll(restoreList && restoreList.length ? restoreList : [{ rel: "icon", href: "/favicon.ico", attrs: {} }]);
       try {
         if (hasBlankFaviconLink() && faviconRestoreAttempts < 3) {
           faviconRestoreAttempts++;
@@ -2625,7 +2790,7 @@
         const keep = document.getElementById("db-mono-overlay");
         document.querySelectorAll(".db-mono-overlay").forEach((n) => {
           if (n !== keep) { try { n.remove(); } catch (e) {} }
-          else { try { n.style.pointerEvents = "none"; } catch (e) {} }
+          else setStyleProp(n, "pointerEvents", "none");
         });
       }
     } catch (e) {}
@@ -2639,13 +2804,13 @@
       }
       // Kept placeholders must never intercept clicks, even if db-style is gone.
       for (const ph of Array.from(createdPlaceholders)) {
-        try { if (ph.style) ph.style.pointerEvents = "none"; } catch (e) {}
+        setStyleProp(ph, "pointerEvents", "none");
       }
     } catch (e) {}
     try {
       if (!readingMode) {
         document.querySelectorAll("#db-reading").forEach((n) => { try { n.remove(); } catch (e) {} });
-        if (document.documentElement && document.documentElement.classList) document.documentElement.classList.remove("db-reading-mode", "db-reading-images-on");
+        if (document.documentElement && document.documentElement.classList) document.documentElement.classList.remove("db-reading-mode");
         if (readingSavedNodes && document.body) {
           const nodes = readingSavedNodes;
           readingSavedNodes = null;
@@ -2761,7 +2926,7 @@
 
     if (readingMode) {
       const discard = (readingUrl !== location.href);
-      if (!maxActive || discard || readingImagesApplied !== readingImages) {
+      if (!maxActive || discard || readingMediaModeApplied !== readingMediaMode()) {
         exitReadingMode(discard);
       }
     } else if (!maxActive) {
@@ -2809,7 +2974,7 @@
     // MAX on an article page: try reading view only after Readability succeeds.
     // Do not restoreTo(0) before trying; on failure keep MAX effects and retry later.
     if (maxActive && !readingMode && readingDismissedUrl !== location.href) {
-      const attemptKey = location.href + "\n" + (readingImages ? "1" : "0");
+      const attemptKey = location.href + "\n" + readingMediaMode();
       if (readingAttemptKey !== attemptKey) {
         readingAttemptKey = attemptKey;
         const ok = enterReadingMode(true);
@@ -2830,7 +2995,7 @@
                   setTimeout(() => { try { scheduleRetry(attempt, 0); } catch (e) {} }, wait);
                   return;
                 }
-                const k2 = retryUrl + "\n" + (readingImages ? "1" : "0");
+                const k2 = retryUrl + "\n" + readingMediaMode();
                 if (readingAttemptKey === k2) return;
                 readingAttemptKey = k2;
                 const ok2 = enterReadingMode(true);
@@ -2870,14 +3035,14 @@
     if (!isTopFrame()) return;
     const fromUser = !!(opts && (opts.fromUser || opts.invalidateClassifier));
     const immediate = !!(opts && (opts.immediate || opts.fromUser));
-    const data = await storageGet(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "siteCustomSettings", "disabledSites", "siteCustomModes", "escapeOverrides", "classifierMode", "blockedDomains", "mode", "customSettings", "readingImages", "adaptionApiKey", "adaptionModel", "adaptionStackId", "model", "stackId", "textFilterEnabled", "textFilterPreset", "powerDefaultOnV2", "readingImagesDefaultOffV1"]);
+    const data = await storageGet(["enabled", "globalLevel", "siteOverrides", "siteOverrideExpiry", "siteCustomSettings", "disabledSites", "siteCustomModes", "escapeOverrides", "classifierMode", "blockedDomains", "mode", "customSettings", "adaptionApiKey", "adaptionModel", "adaptionStackId", "model", "stackId", "textFilterEnabled", "textFilterPreset", "powerDefaultOnV2"]);
     // Orphaned while the storage read was in flight: applying now would
     // resurrect the membrane/placeholders teardown just removed.
     if (!guardAlive()) return;
     // Dedupe identical consecutive applies (e.g. storage event + direct message).
     // Judge before advancing the generation counter. Include URL/title/API key so
     // SPA navigations, title changes and API key changes re-run the classifier.
-    const sig = JSON.stringify([data.enabled, data.globalLevel, data.siteOverrides, data.siteOverrideExpiry, data.siteCustomSettings, data.disabledSites, data.siteCustomModes, data.escapeOverrides, data.classifierMode, data.blockedDomains, data.mode, data.customSettings, data.readingImages, data.adaptionApiKey, data.adaptionModel, data.adaptionStackId, data.model, data.stackId, data.textFilterEnabled, data.textFilterPreset, data.readingImagesDefaultOffV1, location.href, document.title]);
+    const sig = JSON.stringify([data.enabled, data.globalLevel, data.siteOverrides, data.siteOverrideExpiry, data.siteCustomSettings, data.disabledSites, data.siteCustomModes, data.escapeOverrides, data.classifierMode, data.blockedDomains, data.mode, data.customSettings, data.adaptionApiKey, data.adaptionModel, data.adaptionStackId, data.model, data.stackId, data.textFilterEnabled, data.textFilterPreset, location.href, document.title]);
     const bypassDedupe = !!(opts && (opts.fromUser || opts.immediate || opts.invalidateClassifier));
     if (!bypassDedupe && sig === lastSettingsSignature) return;
     const gen = ++activeApplyGen;
@@ -2926,12 +3091,6 @@
       filteredSiteCustomModes[k] = rawSiteCustomModes[k];
     }
     siteCustomModes = filteredSiteCustomModes;
-    // Default OFF: earlier builds stored readingImages:true by default, which
-    // made MAX (reading view, images visible) weaker than Level 2 (image
-    // frames). Until the one-time migration flag is set, a stored true is
-    // that stale default, not an opt-in, so treat it as OFF.
-    readingImages = data.readingImagesDefaultOffV1 === true && data.readingImages === true;
-
     // Priority: site power switch -> site custom mode -> per-site level
     // override -> global custom mode -> global level. All of it comes from
     // shared.js resolveEffective so every reader agrees (expiry included).
@@ -3184,6 +3343,9 @@
       setTimeout(() => { try { t.remove(); } catch (e) {} }, 2500);
     } catch (e) {}
   }
+  function readingMediaMode() {
+    return features.imageRemove ? "remove" : (features.imageFrame ? "frame" : "show");
+  }
   function enterReadingMode(silent) {
     if (!guardAlive()) return false;
     if (readingMode) return true;
@@ -3239,14 +3401,14 @@
       pendingReadingContainer = container;
       container.id = "db-reading";
       container.setAttribute("data-db-internal", "1");
-      container.style.cssText = "max-width:760px;margin:24px auto;padding:24px 28px;background:#fff;color:#111;font-family:Georgia,serif;line-height:1.75;font-size:17px;box-shadow:0 2px 12px rgba(0,0,0,.08);border-radius:8px;";
+      container.style.cssText = "max-width:760px;margin:0 auto;padding:32px 24px 48px;background:transparent;color:#111;font-family:Georgia,serif;line-height:1.75;font-size:17px;";
       // Give the user a way out of reading view.
       try {
         const closeBtn = document.createElement("button");
         closeBtn.type = "button";
         closeBtn.setAttribute("data-db-internal", "1");
         closeBtn.textContent = "リーディング表示を閉じる";
-        closeBtn.style.cssText = "position:sticky;top:8px;float:right;margin:0 0 12px 12px;padding:6px 12px;border:1px solid #999;border-radius:6px;background:#f4f4f4;color:#222;font-size:13px;font-family:system-ui,sans-serif;cursor:pointer;z-index:1;";
+        closeBtn.style.cssText = "position:sticky;top:8px;float:right;margin:0 0 12px 12px;padding:6px 12px;border:1px solid #999;border-radius:4px;background:#f5f5f5;color:#222;font-size:13px;font-family:system-ui,sans-serif;cursor:pointer;z-index:1;";
         closeBtn.addEventListener("click", (e) => {
           try {
             e.preventDefault();
@@ -3269,10 +3431,8 @@
       }
       const content = document.createElement("div");
       content.innerHTML = article.content;
-      if (readingImages === false) {
-        // MAX must suppress at least as much as Level 2, where images become
-        // text frames. Replace each medium with a small alt-text frame so
-        // the article keeps its context (captions stay) without the image.
+      const mediaMode = readingMediaMode();
+      if (mediaMode !== "show") {
         const frameFor = (label) => {
           const span = document.createElement("span");
           span.className = "db-reading-media-frame";
@@ -3288,19 +3448,17 @@
             return String(raw).replace(/\s+/g, " ").trim().slice(0, 120);
           } catch (e) { return ""; }
         };
+        const replaceMedia = (el, label) => {
+          try {
+            if (mediaMode === "remove") el.remove();
+            else el.replaceWith(frameFor(label));
+          } catch (e) { try { el.remove(); } catch (e2) {} }
+        };
         // picture first: replacing its inner img would leave sources behind.
-        content.querySelectorAll("picture").forEach((el) => {
-          try { const alt = altOf(el); el.replaceWith(frameFor(alt ? "[画像: " + alt + "]" : "[画像]")); } catch (e) { try { el.remove(); } catch (e2) {} }
-        });
-        content.querySelectorAll("img").forEach((el) => {
-          try { const alt = altOf(el); el.replaceWith(frameFor(alt ? "[画像: " + alt + "]" : "[画像]")); } catch (e) { try { el.remove(); } catch (e2) {} }
-        });
-        content.querySelectorAll("svg").forEach((el) => {
-          try { const alt = altOf(el); el.replaceWith(frameFor(alt ? "[図: " + alt + "]" : "[図]")); } catch (e) { try { el.remove(); } catch (e2) {} }
-        });
-        content.querySelectorAll("video, iframe, canvas, object, embed").forEach((el) => {
-          try { el.replaceWith(frameFor(el.tagName === "VIDEO" ? "[動画]" : "[埋め込み]")); } catch (e) { try { el.remove(); } catch (e2) {} }
-        });
+        content.querySelectorAll("picture").forEach((el) => { const alt = altOf(el); replaceMedia(el, alt ? "[画像: " + alt + "]" : "[画像]"); });
+        content.querySelectorAll("img").forEach((el) => { const alt = altOf(el); replaceMedia(el, alt ? "[画像: " + alt + "]" : "[画像]"); });
+        content.querySelectorAll("svg").forEach((el) => { const alt = altOf(el); replaceMedia(el, alt ? "[図: " + alt + "]" : "[図]"); });
+        content.querySelectorAll("video, iframe, canvas, object, embed").forEach((el) => replaceMedia(el, el.tagName === "VIDEO" ? "[動画]" : "[埋め込み]"));
         // Inline background images would otherwise survive inside the article.
         content.querySelectorAll('[style*="background"]').forEach((el) => {
           try { el.style.backgroundImage = "none"; } catch (e) {}
@@ -3316,11 +3474,10 @@
       document.body.appendChild(container);
       readingContainer = container;
       pendingReadingContainer = null;
-      document.documentElement.classList.add("db-reading-mode");
-      document.documentElement.classList.toggle("db-reading-images-on", readingImages === true);
+      syncHtmlClass("db-reading-mode", true);
       readingMode = true;
       syncTextFilter(textFilterSnapshot, true, appliedEffectiveLevel, effectivePath);
-      readingImagesApplied = readingImages;
+      readingMediaModeApplied = mediaMode;
       readingUrl = location.href;
       window.scrollTo(0, 0);
       logReading("start", "ok");
@@ -3333,7 +3490,7 @@
       restoreReadingNodes();
       readingMode = false;
       readingUrl = "";
-      try { document.documentElement.classList.remove("db-reading-mode", "db-reading-images-on"); } catch (e2) {}
+      try { document.documentElement.classList.remove("db-reading-mode"); } catch (e2) {}
       if (!silent) showReadingToast("記事が見つかりません");
       logReading("fail", "exception: " + (e && e.message ? e.message : e));
       return false;
@@ -3359,7 +3516,7 @@
       // a leftover #db-reading would keep covering the page after MAX.
       try {
         document.querySelectorAll("#db-reading").forEach((n) => { try { n.remove(); } catch (e) {} });
-        if (document.documentElement && document.documentElement.classList) document.documentElement.classList.remove("db-reading-mode", "db-reading-images-on");
+        if (document.documentElement && document.documentElement.classList) document.documentElement.classList.remove("db-reading-mode");
         if (readingSavedNodes && document.body) {
           const nodes = readingSavedNodes;
           readingSavedNodes = null;
@@ -3388,7 +3545,7 @@
     } catch (e) {}
     // Drop duplicate/stray reading containers, not just the tracked one.
     try { document.querySelectorAll("#db-reading").forEach((n) => { try { n.remove(); } catch (e) {} }); } catch (e) {}
-    document.documentElement.classList.remove("db-reading-mode", "db-reading-images-on");
+    document.documentElement.classList.remove("db-reading-mode");
     readingMode = false;
     syncTextFilter(textFilterSnapshot, false, appliedEffectiveLevel, effectivePath);
     readingUrl = "";
@@ -3426,11 +3583,26 @@
     spaTimer = setTimeout(() => { spaTimer = null; applySettings(); }, 600);
   }
   function wrapPushState() {
+    contentNavHook = scheduleReclassify;
+    try { self.__dbContentNavHook = contentNavHook; } catch (e) {}
     try {
+      if (history.pushState && history.pushState.__dbWrapped) return;
       const orig = history.pushState;
-      history.pushState = function () { const r = orig.apply(this, arguments); scheduleReclassify(); return r; };
+      const wrappedPush = function () {
+        const r = orig.apply(this, arguments);
+        try { const h = self.__dbContentNavHook; if (typeof h === "function") h(); } catch (e) {}
+        return r;
+      };
+      wrappedPush.__dbWrapped = true;
+      history.pushState = wrappedPush;
       const origR = history.replaceState;
-      history.replaceState = function () { const r = origR.apply(this, arguments); scheduleReclassify(); return r; };
+      const wrappedReplace = function () {
+        const r = origR.apply(this, arguments);
+        try { const h = self.__dbContentNavHook; if (typeof h === "function") h(); } catch (e) {}
+        return r;
+      };
+      wrappedReplace.__dbWrapped = true;
+      history.replaceState = wrappedReplace;
     } catch (e) {}
   }
   wrapPushState();
@@ -3499,8 +3671,15 @@
         // queued behind storage-event applies) regularly exceeded the
         // popup's timeout, which then reported "not applied" for a tab
         // that was merely busy. The popup re-reads debug state after.
-        try { sendResponse({ ok: true, build: DB_BUILD, queued: true, readingMode: readingMode }); } catch (e) {}
-        try { applySettings({ invalidateClassifier: true, fromUser: true, immediate: true }).catch(() => {}); } catch (e) {}
+        // The promise resolves after the storage read and baseline apply (the
+        // classifier request is not awaited), so answering on it keeps the ack
+        // fast while the tab is already in its new state when the popup asks.
+        let applied;
+        try { applied = applySettings({ invalidateClassifier: true, fromUser: true, immediate: true }); } catch (e) { applied = Promise.resolve(); }
+        Promise.resolve(applied).then(
+          () => { try { sendResponse({ ok: true, build: DB_BUILD, queued: true, readingMode: readingMode }); } catch (e) {} },
+          () => { try { sendResponse({ ok: true, build: DB_BUILD, queued: true, readingMode: readingMode }); } catch (e) {} }
+        );
         return;
       }
       if (msg.type === "db-reading-state") {
@@ -3514,7 +3693,7 @@
     chrome.storage.onChanged.addListener((changes, area) => {
       if (!guardAlive()) return;
       if (area !== "local") return;
-      if (changes.enabled || changes.globalLevel || changes.siteOverrides || changes.siteOverrideExpiry || changes.siteCustomSettings || changes.disabledSites || changes.siteCustomModes || changes.escapeOverrides || changes.blockedDomains || changes.classifierMode || changes.mode || changes.customSettings || changes.readingImages || changes.readingImagesDefaultOffV1 || changes.textFilterEnabled || changes.textFilterPreset ||
+      if (changes.enabled || changes.globalLevel || changes.siteOverrides || changes.siteOverrideExpiry || changes.siteCustomSettings || changes.disabledSites || changes.siteCustomModes || changes.escapeOverrides || changes.blockedDomains || changes.classifierMode || changes.mode || changes.customSettings || changes.textFilterEnabled || changes.textFilterPreset ||
           changes.adaptionApiKey || changes.adaptionModel || changes.adaptionStackId || changes.model || changes.stackId) {
         applySettings({ invalidateClassifier: true, fromUser: true, immediate: true });
       }

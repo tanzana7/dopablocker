@@ -52,8 +52,6 @@ importScripts("shared.js", "llm-text-filter.js");
     classifierMode: "rule",
     mode: "level",
     customSettings: {},
-    readingImages: false,
-    readingImagesDefaultOffV1: true,
     siteBlockerEnabled: true,
     disabledSites: {},
     powerDefaultOnV2: true,
@@ -189,14 +187,6 @@ importScripts("shared.js", "llm-text-filter.js");
     // never deliberately switched off showed OFF on first open. Clear those
     // stale OFF entries once; explicit OFF choices made after this flag is
     // set are respected as before.
-    // One-time migration (2026-12-18): reading images default OFF.
-    // Earlier builds stored readingImages:true by default, so MAX reading
-    // view showed images while Level 2 hid them -- the stronger level was
-    // weaker. Reset once; an explicit opt-in after this flag is respected.
-    if (data.readingImagesDefaultOffV1 !== true) {
-      patch.readingImages = false;
-      patch.readingImagesDefaultOffV1 = true;
-    }
     if (data.powerDefaultOnV2 !== true) {
       patch.disabledSites = {};
       patch.enabled = true;
@@ -445,15 +435,20 @@ importScripts("shared.js", "llm-text-filter.js");
       for (const k of Object.keys(current)) {
         const e = current[k];
         if (!e || typeof e.expiresAt !== "number" || now <= e.expiresAt) continue;
-        if (e.prev && e.prev.has) {
-          if (e.prev.settings && typeof e.prev.settings === "object") nextCustom[k] = normalizeCustomSettings(e.prev.settings); else delete nextCustom[k];
-          if (e.prev.mode) nextModes[k] = true; else delete nextModes[k];
+        // New-format escapes ({ maxLevel, expiresAt }) are an independent
+        // layer: blocked.js leaves the site custom set and mode untouched, so
+        // expiry must not delete or restore them.
+        if (typeof e.maxLevel !== "number") {
+          if (e.prev && e.prev.has) {
+            if (e.prev.settings && typeof e.prev.settings === "object") nextCustom[k] = e.prev.settings; else delete nextCustom[k];
+            if (e.prev.mode) nextModes[k] = true; else delete nextModes[k];
+          } else {
+            delete nextCustom[k];
+            delete nextModes[k];
+          }
           customDirty = true;
           modesDirty = true;
         }
-        // A prev-less (current-format) escape is an independent cap layer:
-        // expiring it must not delete the site's own custom set/mode, which
-        // may predate the escape. Legacy shapes were migrated above.
         delete nextEscapes[k];
         expiredHosts.push({ host: k, expiresAt: e.expiresAt });
         escapesChanged = true;
@@ -496,7 +491,7 @@ importScripts("shared.js", "llm-text-filter.js");
   // fails an emergency DOM cleanup strips everything of ours that could
   // cover the page, so the tab stays clickable without being closed.
   // Bump DB_BUILD together with content.js on every content-side fix.
-  const DB_BUILD = "2026-12-19-observerfix1";
+  const DB_BUILD = S.DB_BUILD || "2026-12-19-primport2";
   const CONTENT_FILES = ["shared.js", "early.js", "readability.js", "classifier.js", "text-filter.js", "content.js"];
 
   function sendToTab(tabId, msg, timeoutMs) {
