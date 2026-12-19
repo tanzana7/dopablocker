@@ -481,7 +481,7 @@ importScripts("shared.js", "llm-text-filter.js");
   // fails an emergency DOM cleanup strips everything of ours that could
   // cover the page, so the tab stays clickable without being closed.
   // Bump DB_BUILD together with content.js on every content-side fix.
-  const DB_BUILD = "2026-12-18-readingimg1";
+  const DB_BUILD = "2026-12-18-classifierfix1";
   const CONTENT_FILES = ["shared.js", "early.js", "readability.js", "classifier.js", "text-filter.js", "content.js"];
 
   function sendToTab(tabId, msg, timeoutMs) {
@@ -609,8 +609,8 @@ importScripts("shared.js", "llm-text-filter.js");
       if (claimed === null) return "failed";
       // Skip globals that are already there: re-parsing readability.js
       // (90KB) on every recovery is main-thread time the page feels, and
-      // classifier.js has top-level const declarations that throw on a
-      // second load. The rest take over from their previous instance.
+      // classifier.js is IIFE-scoped and safe to reload, but skipping
+      // it avoids pointless work. The rest take over from their previous instance.
       const files = CONTENT_FILES.filter((f) =>
         !(f === "readability.js" && probe && probe.readability) &&
         !(f === "classifier.js" && probe && probe.classifier));
