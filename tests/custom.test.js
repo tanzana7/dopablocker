@@ -89,7 +89,7 @@ function matchSimple(el, s) {
   return true;
 }
 
-const BASE = { enabled: true, globalLevel: 0, mode: "level", customSettings: {}, siteOverrides: {}, siteCustomModes: {}, siteCustomSettings: {}, disabledSites: {}, powerDefaultOnV2: true, readingImagesDefaultOffV1: true, classifierMode: "rule" };
+const BASE = { enabled: true, globalLevel: 0, mode: "level", customSettings: {}, siteOverrides: {}, siteCustomModes: {}, siteCustomSettings: {}, disabledSites: {}, powerDefaultOnV2: true, classifierMode: "rule" };
 
 function makeWorld(store) {
   const html = new El("html"); html._isRoot = true;
@@ -194,7 +194,6 @@ const CASES = {
   shortsBlock: [1, { shortsPrevented: true }],
   videoCanvasBlock: [3, { placeholders: 2, vidHidden: true, canvasHidden: true, vidMuted: true }],
   webglDisable: [3, { webgl: "1" }],
-  badgeHide: [1, { dbHideBadges: true }],
   scrollStop: [1, {}],
   shortsHide: [1, { dbHideShorts: true }],
 };
@@ -217,7 +216,7 @@ test("shared: custom features resolve, level paths never enable custom-only ones
     assert.equal(site.features[f], true, f + " site");
     assert.equal(site.features.mono, true, f + " site merges global");
   }
-  for (const f of ["favicon", "badgeHide", "scrollStop", "shortsHide"]) {
+  for (const f of ["favicon", "scrollStop", "shortsHide"]) {
     assert.equal(S.levelFeatures(3)[f], false, f + " stays off at MAX");
   }
   // saved set round-trips through normalize (save/restore shape)
@@ -261,14 +260,13 @@ for (const [feature, [level, checks]] of Object.entries(CASES)) {
 test("site custom works and turning it off restores the global level", async () => {
   const store = JSON.parse(JSON.stringify(BASE));
   store.siteCustomModes = { "example.com": true };
-  store.siteCustomSettings = { "example.com": { mono: true, imageFrame: true, badgeHide: true } };
+  store.siteCustomSettings = { "example.com": { mono: true, imageFrame: true } };
   const w = makeWorld(store);
   try {
     await w.tick(180);
     const on = snap(w);
     assert.equal(on.monoOverlay, true);
     assert.equal(on.placeholders, 1);
-    assert.equal(on.dbHideBadges, true);
     await w.setStore({ siteCustomModes: {} });
     assert.deepEqual(snap(w), CLEAN);
   } finally { w.teardown(); }
@@ -341,8 +339,8 @@ test("shared: exclusivity, host collision merge, proto safety, migration key cle
   const merged = S.mergeCustomSettings({ imageRemove: true }, { imageFrame: true });
   assert.equal(merged.imageFrame, true); assert.equal(merged.imageRemove, false);
   // www / bare host partial sets merge instead of replacing
-  const site = S.normalizeSiteCustomSettings({ "www.example.com": { mono: true }, "example.com": { badgeHide: true } });
-  assert.deepEqual(site["example.com"], { mono: true, badgeHide: true });
+  const site = S.normalizeSiteCustomSettings({ "www.example.com": { mono: true }, "example.com": { shortsHide: true } });
+  assert.deepEqual(site["example.com"], { mono: true, shortsHide: true });
   // __proto__ host does not pollute / vanish into prototype
   const weird = S.normalizeSiteCustomSettings(JSON.parse('{"__proto__":{"mono":true}}'));
   assert.equal({}.mono, undefined);
@@ -358,10 +356,9 @@ test("shared: exclusivity, host collision merge, proto safety, migration key cle
   assert.equal(mig.patch.siteCustomModes["example.com"], true);
 });
 
-test("content CSS covers animStop broadly and badge/shorts selectors", () => {
+test("content CSS covers animStop and shorts selectors", () => {
   const content = fs.readFileSync(path.join(dir, "content.js"), "utf8");
   assert.match(content, /html\.db-no-anim \*, html\.db-no-anim \*::before/);
-  assert.match(content, /yt-spec-icon-badge-shape__badge/);
   assert.match(content, /ytd-compact-video-renderer:has/);
   assert.match(content, /auxclick/);
 });
