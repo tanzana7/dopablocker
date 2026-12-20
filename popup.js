@@ -54,7 +54,7 @@
   // cover the page, so the tab stays clickable without being closed.
   // Bump DB_BUILD together with content.js on every content-side fix.
 
-  const DB_BUILD = S.DB_BUILD || "2026-12-20-toggle2";
+  const DB_BUILD = S.DB_BUILD || "2026-12-21-toggle3";
   const CONTENT_FILES = ["shared.js", "early.js", "readability.js", "classifier.js", "text-filter.js", "content.js"];
 
   function sendToTab(tabId, msg, timeoutMs) {
@@ -1470,6 +1470,7 @@
   document.querySelectorAll("[data-feat]").forEach((cb) => {
     cb.addEventListener("change", async () => {
       if (levelLocked()) { paintGlobalFeats(); return; }
+      if (customSaveInFlight) { paintGlobalFeats(); return; }
       const inputs = Array.from(document.querySelectorAll("[data-feat]"));
       const siteInputs = Array.from(document.querySelectorAll("[data-site-feat]"));
       inputs.forEach((el) => { el.disabled = true; });
@@ -1505,6 +1506,7 @@
   document.querySelectorAll("[data-site-feat]").forEach((cb) => {
     cb.addEventListener("change", async () => {
       if (levelLocked() || !siteCustomMode) { paintSiteFeats(); return; }
+      if (customSaveInFlight) { paintSiteFeats(); return; }
       const siteInputs = Array.from(document.querySelectorAll("[data-site-feat]"));
       const globalInputs = Array.from(document.querySelectorAll("[data-feat]"));
       siteInputs.forEach((el) => { el.disabled = true; });

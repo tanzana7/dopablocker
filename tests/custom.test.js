@@ -399,7 +399,7 @@ test("shared: exclusivity, host collision merge, proto safety, migration key cle
 test("content CSS covers animStop and shorts selectors", () => {
   const content = fs.readFileSync(path.join(dir, "content.js"), "utf8");
   assert.match(content, /html\.db-no-anim \*, html\.db-no-anim \*::before/);
-  assert.match(content, /ytd-compact-video-renderer:has/);
+  assert.match(content, /ytd-reel-shelf-renderer/);
   assert.match(content, /auxclick/);
   assert.match(content, /html\.db-max yt-img-shadow/);
 });
