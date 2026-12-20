@@ -9,7 +9,7 @@
   // and re-inject (take over) when a tab still runs older code, instead of
   // leaving the stale instance in charge. Bump on every content-side fix.
 
-  const DB_BUILD = (self.DBShared && self.DBShared.DB_BUILD) || "2026-12-20-click1";
+  const DB_BUILD = (self.DBShared && self.DBShared.DB_BUILD) || "2026-12-20-toggle1";
   // Single-instance takeover: re-injecting content.js into a tab that
   // already has a copy (orphaned or merely stale) used to stack a second
   // full instance -- duplicate MutationObservers, capture listeners and

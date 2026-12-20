@@ -499,3 +499,32 @@ test("custom: all features on leaves placeholders non-blocking and page intact",
     assert.deepEqual(snap(w), CLEAN);
   } finally { w.teardown(); }
 });
+
+test("custom: switching from all features to shortsHide+scrollStop leaves no click-blocking residue", async () => {
+  const store = JSON.parse(JSON.stringify(BASE));
+  store.mode = "custom"; store.customSettings = {};
+  const w = makeWorld(store);
+  try {
+    await w.tick(180);
+    const features = Object.keys(CASES);
+    let cur = {};
+    for (const f of features) {
+      cur[f] = true;
+      if (cur.imageRemove) cur.imageFrame = false;
+      await w.setStore({ customSettings: JSON.parse(JSON.stringify(cur)) });
+    }
+    const next = { shortsHide: true, scrollStop: true };
+    await w.setStore({ customSettings: JSON.parse(JSON.stringify(next)) });
+    await w.tick(200);
+    const s = snap(w);
+    assert.equal(s.dbMax, false);
+    assert.equal(s.imgHidden, false);
+    assert.equal(s.placeholders, 0);
+    assert.equal(s.dbHideShorts, true);
+    for (const ph of w.body.querySelectorAll(".db-placeholder")) {
+      assert.equal(ph.style.pointerEvents, "none");
+    }
+    await w.setStore({ customSettings: {} });
+    assert.deepEqual(snap(w), CLEAN);
+  } finally { w.teardown(); }
+});

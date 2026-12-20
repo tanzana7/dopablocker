@@ -11,7 +11,7 @@
   // popup.js compare this value for the re-injection handshake; a mismatch in
   // popup.js made the popup tear the tab's instance down on every open.
 
-  const DB_BUILD = "2026-12-20-click1";
+  const DB_BUILD = "2026-12-20-toggle1";
 
   function clampLevel(value, fallback) {
     const fb = typeof fallback === "number" ? fallback : 0;

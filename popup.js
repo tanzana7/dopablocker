@@ -54,7 +54,7 @@
   // cover the page, so the tab stays clickable without being closed.
   // Bump DB_BUILD together with content.js on every content-side fix.
 
-  const DB_BUILD = S.DB_BUILD || "2026-12-20-click1";
+  const DB_BUILD = S.DB_BUILD || "2026-12-20-toggle1";
   const CONTENT_FILES = ["shared.js", "early.js", "readability.js", "classifier.js", "text-filter.js", "content.js"];
 
   function sendToTab(tabId, msg, timeoutMs) {
@@ -1463,18 +1463,24 @@
   document.querySelectorAll("[data-feat]").forEach((cb) => {
     cb.addEventListener("change", async () => {
       if (levelLocked()) { paintGlobalFeats(); return; }
-      const cs = {};
-      document.querySelectorAll("[data-feat]").forEach((el) => { cs[el.getAttribute("data-feat")] = el.checked; });
-      const justChanged = cb.getAttribute("data-feat");
-      if (justChanged === "imageFrame" && cb.checked) cs.imageRemove = false;
-      if (justChanged === "imageRemove" && cb.checked) cs.imageFrame = false;
-      const normalized = normalizeCustomSettings(cs);
-      if (!(await save({ customSettings: normalized }))) { paintGlobalFeats(); return; }
-      customSettings = normalized;
-      customSettingsSaved = true;
-      renderOverrideHint(currentLevel);
-      paintGlobalFeats();
-      paintAll();
+      const inputs = Array.from(document.querySelectorAll("[data-feat]"));
+      inputs.forEach((el) => { el.disabled = true; });
+      try {
+        const cs = {};
+        document.querySelectorAll("[data-feat]").forEach((el) => { cs[el.getAttribute("data-feat")] = el.checked; });
+        const justChanged = cb.getAttribute("data-feat");
+        if (justChanged === "imageFrame" && cb.checked) cs.imageRemove = false;
+        if (justChanged === "imageRemove" && cb.checked) cs.imageFrame = false;
+        const normalized = normalizeCustomSettings(cs);
+        if (!(await save({ customSettings: normalized }))) { paintGlobalFeats(); return; }
+        customSettings = normalized;
+        customSettingsSaved = true;
+        renderOverrideHint(currentLevel);
+        paintGlobalFeats();
+        paintAll();
+      } finally {
+        syncDisabled();
+      }
       await applyToActiveTab();
       setTimeout(refreshDebug, 300);
     });
@@ -1484,6 +1490,8 @@
   document.querySelectorAll("[data-site-feat]").forEach((cb) => {
     cb.addEventListener("change", async () => {
       if (levelLocked() || !siteCustomMode) { paintSiteFeats(); return; }
+      const siteInputs = Array.from(document.querySelectorAll("[data-site-feat]"));
+      siteInputs.forEach((el) => { el.disabled = true; });
       const cs = {};
       document.querySelectorAll("[data-site-feat]").forEach((el) => { cs[el.getAttribute("data-site-feat")] = el.checked; });
       const justSiteChanged = cb.getAttribute("data-site-feat");
@@ -1512,14 +1520,18 @@
         delete nextExpiry[host];
         delete nextEscape[host];
       }
-      if (!(await save({ siteCustomSettings: next, siteOverrideExpiry: nextExpiry, escapeOverrides: nextEscape }))) { paintSiteFeats(); return; }
-      siteCustomSettings = next;
-      siteOverrideExpiry = nextExpiry;
-      escapeOverrides = nextEscape;
-      renderOverrideHint(currentLevel);
-      paintSiteFeats();
-    try { updateOverrideResidual({ escapeOverrides: escapeOverrides }, host); } catch (e) {}
-      paintAll();
+      try {
+        if (!(await save({ siteCustomSettings: next, siteOverrideExpiry: nextExpiry, escapeOverrides: nextEscape }))) { paintSiteFeats(); return; }
+        siteCustomSettings = next;
+        siteOverrideExpiry = nextExpiry;
+        escapeOverrides = nextEscape;
+        renderOverrideHint(currentLevel);
+        paintSiteFeats();
+        try { updateOverrideResidual({ escapeOverrides: escapeOverrides }, host); } catch (e) {}
+        paintAll();
+      } finally {
+        syncDisabled();
+      }
       await applyToActiveTab();
       setTimeout(refreshDebug, 300);
     });
