@@ -54,7 +54,7 @@
   // cover the page, so the tab stays clickable without being closed.
   // Bump DB_BUILD together with content.js on every content-side fix.
 
-  const DB_BUILD = S.DB_BUILD || "2026-12-20-toggle1";
+  const DB_BUILD = S.DB_BUILD || "2026-12-20-toggle2";
   const CONTENT_FILES = ["shared.js", "early.js", "readability.js", "classifier.js", "text-filter.js", "content.js"];
 
   function sendToTab(tabId, msg, timeoutMs) {
@@ -299,6 +299,7 @@
   // always normalized to all feature keys, so its key count cannot tell a
   // never-saved set (seed from the current level) from a saved all-off set.
   let customSettingsSaved = false;
+  let customSaveInFlight = false;
   function isSavedCustomSettings(v) {
     return !!(v && typeof v === "object" && !Array.isArray(v) &&
       FEATURES.some((f) => Object.prototype.hasOwnProperty.call(v, f)));
@@ -598,8 +599,14 @@
   }
 
   function paintSiteFeats() {
-    const found = siteCustomSettingsOf(findSiteCustomSettingsForHost(siteCustomSettings, host));
-    const settings = S.mergeCustomSettings ? S.mergeCustomSettings(customSettings, found) : normalizeCustomSettings(found);
+    let found = null;
+    let settings;
+    if (siteCustomMode) {
+      found = siteCustomSettingsOf(findSiteCustomSettingsForHost(siteCustomSettings, host));
+      settings = S.mergeCustomSettings ? S.mergeCustomSettings(customSettings, found) : normalizeCustomSettings(found);
+    } else {
+      settings = normalizeCustomSettings(customSettings);
+    }
     document.querySelectorAll("[data-site-feat]").forEach((cb) => { cb.checked = !!settings[cb.getAttribute("data-site-feat")]; });
     const head = $("siteCustomPanelHead");
     if (head) {
@@ -1464,7 +1471,11 @@
     cb.addEventListener("change", async () => {
       if (levelLocked()) { paintGlobalFeats(); return; }
       const inputs = Array.from(document.querySelectorAll("[data-feat]"));
+      const siteInputs = Array.from(document.querySelectorAll("[data-site-feat]"));
       inputs.forEach((el) => { el.disabled = true; });
+      siteInputs.forEach((el) => { el.disabled = true; });
+      customSaveInFlight = true;
+      const beforeFeatures = normalizeCustomSettings(customSettings);
       try {
         const cs = {};
         document.querySelectorAll("[data-feat]").forEach((el) => { cs[el.getAttribute("data-feat")] = el.checked; });
@@ -1472,13 +1483,17 @@
         if (justChanged === "imageFrame" && cb.checked) cs.imageRemove = false;
         if (justChanged === "imageRemove" && cb.checked) cs.imageFrame = false;
         const normalized = normalizeCustomSettings(cs);
-        if (!(await save({ customSettings: normalized }))) { paintGlobalFeats(); return; }
+        if (S.log) S.log("popup_toggle", host, { scope: "global", feature: justChanged, before: beforeFeatures, after: normalized });
+        const ok = await save({ customSettings: normalized });
+        if (S.log) S.log("popup_save", host, { scope: "global", ok: ok });
+        if (!ok) { paintGlobalFeats(); return; }
         customSettings = normalized;
         customSettingsSaved = true;
         renderOverrideHint(currentLevel);
         paintGlobalFeats();
         paintAll();
       } finally {
+        customSaveInFlight = false;
         syncDisabled();
       }
       await applyToActiveTab();
@@ -1491,37 +1506,46 @@
     cb.addEventListener("change", async () => {
       if (levelLocked() || !siteCustomMode) { paintSiteFeats(); return; }
       const siteInputs = Array.from(document.querySelectorAll("[data-site-feat]"));
+      const globalInputs = Array.from(document.querySelectorAll("[data-feat]"));
       siteInputs.forEach((el) => { el.disabled = true; });
-      const cs = {};
-      document.querySelectorAll("[data-site-feat]").forEach((el) => { cs[el.getAttribute("data-site-feat")] = el.checked; });
-      const justSiteChanged = cb.getAttribute("data-site-feat");
-      if (justSiteChanged === "imageFrame" && cb.checked) cs.imageRemove = false;
-      if (justSiteChanged === "imageRemove" && cb.checked) cs.imageFrame = false;
-      const normalized = normalizeCustomSettings(cs);
-      const data = await getStorage(["siteCustomSettings", "siteOverrideExpiry", "escapeOverrides"]);
-      const nowTs = Date.now();
-      const expiryMap = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
-      const escMap = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : {};
-      const raw = normalizeSiteCustomSettings(data.siteCustomSettings);
-      const next = {};
-      for (const k of Object.keys(raw)) {
-        const e = escMap[k];
-        // Same rule as init(): a new-format escape entry is not a site-custom
-        // expiry, so only legacy entries ({expiresAt}) expire the custom set.
-        const exp = (e && typeof e.maxLevel !== "number" && typeof e.expiresAt === "number") ? e.expiresAt : expiryMap[k];
-        if (exp && nowTs > exp) continue;
-        next[k] = raw[k];
-      }
-      next[host] = normalized;
-      const nextExpiry = Object.assign({}, expiryMap);
-      const nextEscape = Object.assign({}, escMap);
-      const activeEscape = !!(escMap[host] && (!escMap[host].expiresAt || nowTs <= escMap[host].expiresAt));
-      if (!activeEscape) {
-        delete nextExpiry[host];
-        delete nextEscape[host];
-      }
+      globalInputs.forEach((el) => { el.disabled = true; });
+      customSaveInFlight = true;
+      const beforeFeatures = normalizeCustomSettings(siteCustomSettingsOf(findSiteCustomSettingsForHost(siteCustomSettings, host)) || {});
       try {
-        if (!(await save({ siteCustomSettings: next, siteOverrideExpiry: nextExpiry, escapeOverrides: nextEscape }))) { paintSiteFeats(); return; }
+        const cs = {};
+        document.querySelectorAll("[data-site-feat]").forEach((el) => { cs[el.getAttribute("data-site-feat")] = el.checked; });
+        const justSiteChanged = cb.getAttribute("data-site-feat");
+        if (justSiteChanged === "imageFrame" && cb.checked) cs.imageRemove = false;
+        if (justSiteChanged === "imageRemove" && cb.checked) cs.imageFrame = false;
+        const normalized = normalizeCustomSettings(cs);
+        const data = await getStorage(["siteCustomSettings", "siteOverrideExpiry", "escapeOverrides"]);
+        const nowTs = Date.now();
+        const expiryMap = (data.siteOverrideExpiry && typeof data.siteOverrideExpiry === "object") ? data.siteOverrideExpiry : {};
+        const escMap = (data.escapeOverrides && typeof data.escapeOverrides === "object") ? data.escapeOverrides : {};
+        const raw = normalizeSiteCustomSettings(data.siteCustomSettings);
+        const next = {};
+        for (const k of Object.keys(raw)) {
+          const e = escMap[k];
+          // Same rule as init(): a new-format escape entry is not a site-custom
+          // expiry, so only legacy entries ({expiresAt}) expire the custom set.
+          const exp = (e && typeof e.maxLevel !== "number" && typeof e.expiresAt === "number") ? e.expiresAt : expiryMap[k];
+          if (exp && nowTs > exp) continue;
+          next[k] = raw[k];
+        }
+        next[host] = normalized;
+        const nextExpiry = Object.assign({}, expiryMap);
+        const nextEscape = Object.assign({}, escMap);
+        const activeEscape = !!(escMap[host] && (!escMap[host].expiresAt || nowTs <= escMap[host].expiresAt));
+        if (!activeEscape) {
+          delete nextExpiry[host];
+          delete nextEscape[host];
+        }
+        if (S.log) S.log("popup_toggle", host, { scope: "site", feature: justSiteChanged, before: beforeFeatures, after: normalized });
+        if (!(await save({ siteCustomSettings: next, siteOverrideExpiry: nextExpiry, escapeOverrides: nextEscape }))) {
+          if (S.log) S.log("popup_save", host, { scope: "site", ok: false });
+          paintSiteFeats(); return;
+        }
+        if (S.log) S.log("popup_save", host, { scope: "site", ok: true });
         siteCustomSettings = next;
         siteOverrideExpiry = nextExpiry;
         escapeOverrides = nextEscape;
@@ -1530,6 +1554,7 @@
         try { updateOverrideResidual({ escapeOverrides: escapeOverrides }, host); } catch (e) {}
         paintAll();
       } finally {
+        customSaveInFlight = false;
         syncDisabled();
       }
       await applyToActiveTab();
@@ -1621,10 +1646,15 @@
   try {
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== "local") return;
+      if (customSaveInFlight) {
+        if (S.log) S.log("storage_onChanged_skip", host, { keys: Object.keys(changes || {}) });
+        return;
+      }
       if (changes.blockedDomains || changes.siteBlockerEnabled) updateBlockBadge();
       if (changes.customSettings) {
         customSettings = normalizeCustomSettings(changes.customSettings.newValue);
         customSettingsSaved = isSavedCustomSettings(changes.customSettings.newValue);
+        if (S.log) S.log("storage_onChanged_paint", host, { key: "customSettings" });
         paintGlobalFeats();
         paintSiteFeats();
         renderOverrideHint(currentLevel);

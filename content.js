@@ -9,7 +9,7 @@
   // and re-inject (take over) when a tab still runs older code, instead of
   // leaving the stale instance in charge. Bump on every content-side fix.
 
-  const DB_BUILD = (self.DBShared && self.DBShared.DB_BUILD) || "2026-12-20-toggle1";
+  const DB_BUILD = (self.DBShared && self.DBShared.DB_BUILD) || "2026-12-20-toggle2";
   // Single-instance takeover: re-injecting content.js into a tab that
   // already has a copy (orphaned or merely stale) used to stack a second
   // full instance -- duplicate MutationObservers, capture listeners and
@@ -1541,11 +1541,20 @@
       if (mediaFrameHasText(node)) break;
       try {
         const cls = ((node.getAttribute && node.getAttribute("class")) || (node.className || "")).toString();
-        if (/(^|s)(overlay|modal|popup|dialog|menu)(s|$)/i.test(cls)) break;
+        if (/(^|\s)(overlay|modal|popup|dialog|menu)(\s|$)/i.test(cls)) break;
       } catch (e) {}
       let control = null;
-      try { control = node.querySelector && node.querySelector("button, [role='button'], input, select, textarea, video, audio, canvas, iframe, [onclick], [tabindex]"); } catch (e) {}
+      try {
+        const cands = node.querySelectorAll ? node.querySelectorAll("a, button, [role='button'], [role='link'], input, select, textarea, video, audio, canvas, iframe, [onclick], [tabindex]") : [];
+        for (const cand of Array.from(cands)) {
+          // The anchor that wraps the image itself is not an independent
+          // control: hiding it (and its ancestors) is the intended effect.
+          if (cand === el || (cand.contains && cand.contains(el))) continue;
+          control = cand; break;
+        }
+      } catch (e) {}
       if (control) break;
+      try { logEvent("hide_image_frame_ancestor", hostname(), { tag: tag, className: ((node.getAttribute && node.getAttribute("class")) || (node.className || "")).toString() }); } catch (e) {}
       hideElement(node, hiddenByLevel4);
       node = node.parentElement;
     }
@@ -3268,6 +3277,7 @@
     if (!guardAlive()) return;
     const previousApplied = appliedEffectiveLevel;
     userLevel = baseUserLevel;
+    try { logEvent("apply_before", hostname(), { features: Object.assign({}, lastFeatures) }); } catch (e) {}
     const oldFeatures = Object.assign({}, lastFeatures);
     deriveFeatures(effectiveLevel);
     syncFaviconWatch();
