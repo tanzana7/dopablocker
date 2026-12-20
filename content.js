@@ -9,7 +9,7 @@
   // and re-inject (take over) when a tab still runs older code, instead of
   // leaving the stale instance in charge. Bump on every content-side fix.
 
-  const DB_BUILD = (self.DBShared && self.DBShared.DB_BUILD) || "2026-12-20-heavy2";
+  const DB_BUILD = (self.DBShared && self.DBShared.DB_BUILD) || "2026-12-20-heavy3";
   // Single-instance takeover: re-injecting content.js into a tab that
   // already has a copy (orphaned or merely stale) used to stack a second
   // full instance -- duplicate MutationObservers, capture listeners and
@@ -127,6 +127,9 @@
   let lastUserInteractionAt = 0;
   let textFilterSnapshot = null;
   let lastFeatures = { mono:false, favicon:false, animStop:false, imageFrame:false, imageRemove:false, mediaMute:false, shortsBlock:false, videoCanvasBlock:false, webglDisable:false, scrollStop:false, shortsHide:false };
+  // Tracks whether the set of element-scanning features changed across the last apply.
+  let lastScanFeatures = false;
+  let pendingScanFeatureChange = false;
 
   let currentLevel = 0;
   let userLevel = 0;
@@ -2471,6 +2474,14 @@
           }
         }
       }
+      const anyFeatureNow = features.mono || features.favicon || features.animStop || features.imageFrame || features.imageRemove || features.mediaMute || features.shortsBlock || features.videoCanvasBlock || features.webglDisable || features.scrollStop || features.shortsHide || (window.DBTextFilter && window.DBTextFilter.getStats().active);
+      if (!anyFeatureNow) {
+        // Even with every feature off, reconnected elements that were hidden at a
+        // higher level still need their restore pass.
+        const hasTracked = hiddenByLevel2.size || hiddenByLevel3.size || hiddenByLevel4.size || mutedElements.size || modifiedElements.size || transformedElements.size;
+        if (hasTracked) scheduleProcess();
+        return;
+      }
       const scanFeatureNow = features.imageFrame || features.imageRemove || features.mediaMute || features.videoCanvasBlock;
       let addedShadowNeedsScan = false;
       if (scanFeatureNow) {
@@ -2493,18 +2504,9 @@
           if (m.type !== "childList" || !m.addedNodes || !m.addedNodes.length) continue;
           for (const n of m.addedNodes) {
             if (n.nodeType !== 1 || isInternal(n)) continue;
-            pendingShadowDiscovery = true;
-            try { if (n.shadowRoot) observeShadowRoot(n.shadowRoot); } catch (e) {}
+            try { if (n.shadowRoot) { pendingShadowDiscovery = true; observeShadowRoot(n.shadowRoot); } } catch (e) {}
           }
         }
-      }
-      const anyFeatureNow = features.mono || features.favicon || features.animStop || features.imageFrame || features.imageRemove || features.mediaMute || features.shortsBlock || features.videoCanvasBlock || features.webglDisable || features.scrollStop || features.shortsHide || (window.DBTextFilter && window.DBTextFilter.getStats().active);
-      if (!anyFeatureNow) {
-        // Even with every feature off, reconnected elements that were hidden at a
-        // higher level still need their restore pass.
-        const hasTracked = hiddenByLevel2.size || hiddenByLevel3.size || hiddenByLevel4.size || mutedElements.size || modifiedElements.size || transformedElements.size;
-        if (hasTracked) scheduleProcess();
-        return;
       }
 
       // Level 0/1 has no element-scanning feature: mono/favicon do not need
@@ -3202,7 +3204,9 @@
     // Only queue a full-DOM scan when a feature actually scans elements.
     // At Level 0/1 the selector is empty, and queueing the whole document
     // after MAX kept re-scanning a huge SPA for nothing.
-    if (features.imageFrame || features.imageRemove || features.mediaMute || features.videoCanvasBlock) {
+    const scanNow = features.imageFrame || features.imageRemove || features.mediaMute || features.videoCanvasBlock;
+    if (scanNow && (pendingScanFeatureChange || pendingShadowDiscovery || !lastScanFeatures)) {
+      pendingScanFeatureChange = false;
       if (pendingShadowDiscovery) {
         pendingShadowDiscovery = false;
         try { discoverShadowRoots(document, false); } catch (e) {}
@@ -3287,7 +3291,15 @@
       if (removedAny) {
       restoreFeatures(oldFeatures, features);
     }
-    if (featureChanged) {
+    // Only element-scanning features need processedLevels reset; toggling
+    // mono/favicon/animStop/etc. must not walk every transformed element.
+    const scanningFeatureChanged =
+      (oldFeatures.imageFrame !== features.imageFrame) ||
+      (oldFeatures.imageRemove !== features.imageRemove) ||
+      (oldFeatures.mediaMute !== features.mediaMute) ||
+      (oldFeatures.videoCanvasBlock !== features.videoCanvasBlock);
+    if (scanningFeatureChanged) pendingScanFeatureChange = true;
+    if (scanningFeatureChanged) {
       // Reset processed records so added features re-run on existing nodes,
       // without restoring their (possibly unchanged) styles.
       for (const el of Array.from(transformedElements)) {
@@ -3331,6 +3343,7 @@
     styleReAdds = 0;
 
     lastFeatures = Object.assign({}, features);
+    lastScanFeatures = !!(features.imageFrame || features.imageRemove || features.mediaMute || features.videoCanvasBlock);
     applyBaseline(synth, immediate);
     if (effectiveLevel !== previousApplied) {
       logEvent("level_change", hostname(), { from: previousApplied, to: effectiveLevel, reason: reason || "auto" });

@@ -451,3 +451,27 @@ test("MAX hides open-shadow-root images and restores them at level 0", async () 
     assert.notEqual(shadowImg.style.display, "none");
   } finally { w.teardown(); }
 });
+
+test("custom: turning every feature on one by one stays cheap and leaves no residue", async () => {
+  const store = JSON.parse(JSON.stringify(BASE));
+  store.mode = "custom"; store.customSettings = {};
+  const w = makeWorld(store);
+  try {
+    await w.tick(180);
+    const features = Object.keys(CASES);
+    let cur = {};
+    const startRuns = w.ctx.DBMetrics.processPendingRuns;
+    for (const f of features) {
+      cur[f] = true;
+      if (cur.imageRemove) cur.imageFrame = false;
+      const before = w.ctx.DBMetrics.processPendingRuns;
+      await w.setStore({ customSettings: JSON.parse(JSON.stringify(cur)) });
+      const delta = w.ctx.DBMetrics.processPendingRuns - before;
+      assert.ok(delta <= 4, f + " triggered too many processPending runs: " + delta);
+    }
+    await w.setStore({ customSettings: {} });
+    assert.deepEqual(snap(w), CLEAN);
+    const totalDelta = w.ctx.DBMetrics.processPendingRuns - startRuns;
+    assert.ok(totalDelta <= features.length * 4 + 4, "too many processPending runs total: " + totalDelta);
+  } finally { w.teardown(); }
+});

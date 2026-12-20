@@ -54,7 +54,7 @@
   // cover the page, so the tab stays clickable without being closed.
   // Bump DB_BUILD together with content.js on every content-side fix.
 
-  const DB_BUILD = S.DB_BUILD || "2026-12-20-heavy2";
+  const DB_BUILD = S.DB_BUILD || "2026-12-20-heavy3";
   const CONTENT_FILES = ["shared.js", "early.js", "readability.js", "classifier.js", "text-filter.js", "content.js"];
 
   function sendToTab(tabId, msg, timeoutMs) {
