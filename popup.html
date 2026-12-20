@@ -235,9 +235,10 @@
     }
     .track-dots i.is-on { background: var(--dot-on); }
     .track-dots i:nth-child(1) { left: 0; }
-    .track-dots i:nth-child(2) { left: 33.333%; }
-    .track-dots i:nth-child(3) { left: 66.666%; }
-    .track-dots i:nth-child(4) { left: 100%; }
+    .track-dots i:nth-child(2) { left: 25%; }
+    .track-dots i:nth-child(3) { left: 50%; }
+    .track-dots i:nth-child(4) { left: 75%; }
+    .track-dots i:nth-child(5) { left: 100%; }
     .thumb {
       position: absolute;
       top: 50%;
@@ -302,33 +303,34 @@
       cursor: pointer;
     }
     .track-labels button:nth-child(1) { left: 0; }
-    .track-labels button:nth-child(2) { left: 33.333%; }
-    .track-labels button:nth-child(3) { left: 66.666%; }
-    .track-labels button:nth-child(4) { left: 100%; }
-    /* Custom mode greys the level bar out: the bar stays visible (it is the
-       level you return to) but cannot be operated until custom is off. */
+    .track-labels button:nth-child(2) { left: 25%; }
+    .track-labels button:nth-child(3) { left: 50%; }
+    .track-labels button:nth-child(4) { left: 75%; }
+    .track-labels button:nth-child(5) { left: 100%; }
+    #levelLabels button:nth-child(5) { transform: translateX(-75%); }
+    /* Disabled only when the whole extension or the host page cannot use it. */
     .track.is-disabled { opacity: 0.4; filter: grayscale(1); }
     .track-labels.is-disabled { opacity: 0.4; }
-    .custom-toggle-row { margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--line); }
     .track-labels button:hover { color: var(--text); }
     .track-labels button.active { color: var(--accent); font-weight: 600; }
     .track-labels button:disabled { cursor: default; }
     .track-labels button:disabled:hover { color: var(--muted); }
     .track-labels button:disabled.active:hover { color: var(--accent); }
 
-    /* The site-override slider carries one step more than the level slider
-       (its first step follows the global value), so it spreads the dots and
-       labels over five positions. Custom is a switch under the bar. */
+    /* The site-override slider has six positions: follow global, 0..MAX, custom. */
     #siteOverrideTrack .track-dots i:nth-child(1) { left: 0; }
-    #siteOverrideTrack .track-dots i:nth-child(2) { left: 25%; }
-    #siteOverrideTrack .track-dots i:nth-child(3) { left: 50%; }
-    #siteOverrideTrack .track-dots i:nth-child(4) { left: 75%; }
-    #siteOverrideTrack .track-dots i:nth-child(5) { left: 100%; }
+    #siteOverrideTrack .track-dots i:nth-child(2) { left: 20%; }
+    #siteOverrideTrack .track-dots i:nth-child(3) { left: 40%; }
+    #siteOverrideTrack .track-dots i:nth-child(4) { left: 60%; }
+    #siteOverrideTrack .track-dots i:nth-child(5) { left: 80%; }
+    #siteOverrideTrack .track-dots i:nth-child(6) { left: 100%; }
     #siteOverrideLabels button:nth-child(1) { left: 0; }
-    #siteOverrideLabels button:nth-child(2) { left: 25%; }
-    #siteOverrideLabels button:nth-child(3) { left: 50%; }
-    #siteOverrideLabels button:nth-child(4) { left: 75%; }
-    #siteOverrideLabels button:nth-child(5) { left: 100%; }
+    #siteOverrideLabels button:nth-child(2) { left: 20%; }
+    #siteOverrideLabels button:nth-child(3) { left: 40%; }
+    #siteOverrideLabels button:nth-child(4) { left: 60%; }
+    #siteOverrideLabels button:nth-child(5) { left: 80%; }
+    #siteOverrideLabels button:nth-child(6) { left: 100%; }
+    #siteOverrideLabels button:nth-child(6) { transform: translateX(-75%); }
 
     /* toggle switch: label on the left, pill on the right */
     .switch {
@@ -515,10 +517,10 @@
       <div class="hint" id="scopeHint"></div>
 
       <div class="track" id="levelTrack">
-        <div class="track-dots" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+        <div class="track-dots" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
         <div class="track-fill"></div>
         <div class="thumb" aria-hidden="true"></div>
-        <input type="range" id="levelSlider" min="0" max="3" step="1" value="0" aria-label="すべてのサイトに使う強さ" />
+        <input type="range" id="levelSlider" min="0" max="4" step="1" value="0" aria-label="すべてのサイトに使う強さ" />
       </div>
 
       <div class="track-labels" id="levelLabels">
@@ -526,9 +528,7 @@
         <button type="button" data-level="1">1</button>
         <button type="button" data-level="2">2</button>
         <button type="button" data-level="3">MAX</button>
-      </div>
-      <div class="custom-toggle-row">
-        <label class="switch"><span class="switch-label">カスタム（機能を自分で選ぶ）</span><input type="checkbox" id="customModeToggle" aria-controls="customPanel" /><span class="switch-track" aria-hidden="true"></span></label>
+        <button type="button" data-level="4">カスタム</button>
       </div>
       <div class="hint" id="levelLockReason" hidden></div>
 
@@ -603,10 +603,10 @@
             <span class="field-value" id="siteOverrideValue">共通設定を使う</span>
           </div>
           <div class="track" id="siteOverrideTrack">
-            <div class="track-dots" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+            <div class="track-dots" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
             <div class="track-fill"></div>
             <div class="thumb" aria-hidden="true"></div>
-            <input type="range" id="siteOverrideSlider" min="0" max="4" step="1" value="0" aria-label="このサイトだけの強さ" />
+            <input type="range" id="siteOverrideSlider" min="0" max="5" step="1" value="0" aria-label="このサイトだけの強さ" />
           </div>
           <div class="track-labels" id="siteOverrideLabels">
             <button type="button" data-override="0">共通</button>
@@ -614,9 +614,7 @@
             <button type="button" data-override="2">1</button>
             <button type="button" data-override="3">2</button>
             <button type="button" data-override="4">MAX</button>
-          </div>
-          <div class="custom-toggle-row">
-            <label class="switch"><span class="switch-label">このサイトだけカスタム</span><input type="checkbox" id="siteCustomToggle" aria-controls="siteCustomPanel" /><span class="switch-track" aria-hidden="true"></span></label>
+            <button type="button" data-override="5">カスタム</button>
           </div>
 
           <div class="site-custom-panel collapsible" id="siteCustomPanel" inert aria-hidden="true">

@@ -96,7 +96,6 @@
     if (el.id === "domains") return "domains";
     if (el.id === "apiKey" || el.id === "textFilterEnabled") return "textfilter";
     if (el.id === "model" || el.id === "stackId" || el.name === "mode") return "model";
-    if (el.id === "customModeToggle") return "custom";
     if (el.getAttribute && el.getAttribute("data-feat")) return "custom";
     return "global";
   }
@@ -126,7 +125,7 @@
       el.textContent = "現在: " + (enabled ? "有効" : "無効") + " / モード: " + appMode + " / サイトブロッカー: " + (blocker ? "ON" : "OFF");
     }
     const customModeState = $("customModeState");
-    if (customModeState) customModeState.textContent = custom && enabled ? "有効" : "無効";
+    if (customModeState) customModeState.textContent = custom ? (enabled ? "選択中" : "停止中") : "";
   }
   async function refreshDnrError() {
     const data = await getStorage(["dnrError"]);
@@ -398,11 +397,15 @@
   }
   async function init() {
     setControlsEnabled(false);
+    let loadedMode = "level";
+    let loadedLevel = 0;
     try {
     const data = await getStorage(["enabled", "globalLevel", "blockedDomains", "classifierMode", "adaptionApiKey", "adaptionModel", "adaptionStackId", "model", "stackId", "customSettings", "mode", "siteBlockerEnabled", "textFilterEnabled", "textFilterPreset"]);
+    loadedMode = data.mode === "custom" ? "custom" : "level";
+    loadedLevel = clampLevel(data.globalLevel, 0);
     $("enabled").checked = data.enabled !== false;
     if ($("siteBlockerEnabled")) $("siteBlockerEnabled").checked = data.siteBlockerEnabled !== false;
-    $("globalLevel").value = String(clampLevel(data.globalLevel, 0));
+    $("globalLevel").value = loadedMode === "custom" ? "custom" : String(loadedLevel);
     const domains = data.blockedDomains || [];
     $("domains").value = domains.join("\n");
     const mode = data.classifierMode || "rule";
@@ -412,7 +415,7 @@
     $("stackId").value = data.adaptionStackId || data.stackId || "";
     $("textFilterEnabled").checked = data.textFilterEnabled === true;
     updateCurrentState(data);
-    syncCustomModeToggle(data.mode);
+    syncCustomModeUI(loadedMode, loadedLevel);
     refreshDnrError();
     refreshKeyWarnings();
     const cs = normalizeCustomSettings(data.customSettings);
@@ -421,62 +424,61 @@
     renderSiteCustomSettings();
     renderDisabledSites();
     renderLogs();
-    } finally { try { setControlsEnabled(true); const t = $("customModeToggle"); syncCustomModeToggle(t && t.checked ? "custom" : "level"); } catch (e) {} }
+    } finally { try { setControlsEnabled(true); syncCustomModeUI(loadedMode, loadedLevel); } catch (e) {} }
   }
 
-  function syncCustomModeToggle(modeValue) {
+  function syncCustomModeUI(modeValue, levelValue) {
     const customOn = modeValue === "custom";
+    const card = $("customCard");
+    if (card) card.hidden = !customOn;
     const details = $("customDetails");
     if (details && customOn) details.open = true;
-    const toggle = $("customModeToggle");
-    if (toggle) toggle.checked = customOn;
     const sel = $("globalLevel");
-    if (sel) { sel.disabled = customOn; sel.style.opacity = customOn ? "0.45" : ""; }
-  }
-  const customModeToggleEl = $("customModeToggle");
-  if (customModeToggleEl) customModeToggleEl.addEventListener("change", async (e) => {
-    const on = e.target.checked;
-    let patch = { mode: on ? "custom" : "level" };
-    if (on && dirtySections.has("custom")) {
-      // Unsaved checkbox edits are what the user sees: turning custom on
-      // must apply exactly those, not the older saved set.
-      const cs = {};
-      document.querySelectorAll("[data-feat]").forEach((cb) => { cs[cb.getAttribute("data-feat")] = cb.checked; });
-      patch = { mode: "custom", customSettings: normalizeCustomSettings(cs) };
-    } else if (on) {
-      // Same seeding as the popup: with no saved custom set, start from the
-      // current level's features instead of an all-off set that silently
-      // drops the page to zero.
-      const data = await getStorage(["customSettings", "globalLevel"]);
-      const saved = data.customSettings && typeof data.customSettings === "object" &&
-        CUSTOM_FEATURES.some((f) => Object.prototype.hasOwnProperty.call(data.customSettings, f));
-      if (!saved) {
-        const seeded = normalizeCustomSettings(S.levelFeatures ? S.levelFeatures(clampLevel(data.globalLevel, 0)) : {});
-        if (seeded.imageRemove) seeded.imageFrame = false;
-        patch = { mode: "custom", customSettings: seeded };
-      }
+    if (sel) {
+      if (customOn) sel.value = "custom";
+      else if (levelValue !== undefined) sel.value = String(clampLevel(levelValue, 0));
     }
-    const ok = await setStorageSerialized(patch);
-    if (!ok) { e.target.checked = !on; syncCustomModeToggle(on ? "level" : "custom"); setText("customStatus", "保存できませんでした"); return; }
-    if (patch.customSettings) document.querySelectorAll("[data-feat]").forEach((cb) => { cb.checked = !!patch.customSettings[cb.getAttribute("data-feat")]; });
-    if (!on) {
-      // Discard unsaved checkbox edits so screen and saved set agree again.
+    document.querySelectorAll("[data-feat]").forEach((cb) => { cb.disabled = !customOn; });
+    const saveBtn = $("saveCustom");
+    if (saveBtn) saveBtn.disabled = !customOn;
+    const state = $("customModeState");
+    if (state) state.textContent = customOn ? "選択中" : "";
+  }
+
+  // Global level (0..MAX / custom) saves on change.
+  $("globalLevel").addEventListener("change", async (e) => {
+    const value = e.target.value;
+    const before = await getStorage(["globalLevel", "mode", "customSettings"]);
+    const prevMode = before.mode === "custom" ? "custom" : "level";
+    const prevLevel = clampLevel(before.globalLevel, 0);
+    if (value === "custom") {
+      let patch = { mode: "custom" };
+      const saved = before.customSettings && typeof before.customSettings === "object" &&
+        CUSTOM_FEATURES.some((f) => Object.prototype.hasOwnProperty.call(before.customSettings, f));
+      if (!saved) {
+        const seeded = normalizeCustomSettings(S.levelFeatures ? S.levelFeatures(prevLevel) : {});
+        if (seeded.imageRemove) seeded.imageFrame = false;
+        patch.customSettings = seeded;
+      }
+      const ok = await setStorageSerialized(patch);
+      if (!ok) { e.target.value = prevMode === "custom" ? "custom" : String(prevLevel); setText("globalStatus", "保存できませんでした。"); return; }
+      const cs = normalizeCustomSettings(patch.customSettings || before.customSettings);
+      document.querySelectorAll("[data-feat]").forEach((cb) => { cb.checked = !!cs[cb.getAttribute("data-feat")]; });
+      clearUnsaved("custom");
+      syncCustomModeUI("custom");
+      getStorage(["enabled", "mode", "siteBlockerEnabled"]).then(updateCurrentState);
+    } else {
+      const newLevel = clampLevel(parseInt(value, 10), 1);
+      const ok = await setStorageSerialized({ globalLevel: newLevel, mode: "level" });
+      if (!ok) { e.target.value = prevMode === "custom" ? "custom" : String(prevLevel); setText("globalStatus", "保存できませんでした。"); return; }
+      // Discard unsaved custom edits; the saved custom set returns next time.
       const savedData = await getStorage(["customSettings"]);
       const cs = normalizeCustomSettings(savedData.customSettings);
       document.querySelectorAll("[data-feat]").forEach((cb) => { cb.checked = !!cs[cb.getAttribute("data-feat")]; });
+      clearUnsaved("custom");
+      syncCustomModeUI("level", newLevel);
+      getStorage(["enabled", "mode", "siteBlockerEnabled"]).then(updateCurrentState);
     }
-    clearUnsaved("custom");
-    syncCustomModeToggle(on ? "custom" : "level");
-    setText("customStatus", on ? "カスタムモードをオンにしました" : "カスタムモードをオフにしました");
-    setTimeout(() => setText("customStatus", ""), 3000);
-  });
-
-  // global level / enabled save on change
-  $("globalLevel").addEventListener("change", async (e) => {
-    const before = await getStorage(["globalLevel"]);
-    const prev = String(clampLevel(before.globalLevel, 0));
-    const ok = await setStorageSerialized({ globalLevel: clampLevel(parseInt(e.target.value, 10), 1), mode: "level" });
-    if (!ok) { e.target.value = prev; setText("globalStatus", "保存できませんでした。"); return; }
     setText("globalStatus", "保存しました");
     clearUnsaved("global");
     setTimeout(() => setText("globalStatus", ""), 3000);
@@ -612,22 +614,11 @@
     // the save; otherwise the newer edits stay and remain unsaved.
     const editedDuringSave = boxes.some((cb) => cb.checked !== !!submitted[cb.getAttribute("data-feat")]);
     if (!editedDuringSave) boxes.forEach((cb) => { cb.checked = !!normalized[cb.getAttribute("data-feat")]; });
-    syncCustomModeToggle("custom");
+    syncCustomModeUI("custom");
     setText("customStatus", editedDuringSave
-      ? "保存しました（カスタムモードを有効にしました。保存中に編集した変更は未保存です）"
-      : "保存しました（カスタムモードを有効にしました）");
+      ? "保存しました（保存中に編集した変更は未保存です）"
+      : "保存しました");
     if (editedDuringSave) markUnsaved("custom"); else clearUnsaved("custom");
-    setTimeout(() => setText("customStatus", ""), 3000);
-  });
-  $("disableCustom").addEventListener("click", async () => {
-    const ok = await setStorageSerialized({ mode: "level" });
-    if (!ok) { setText("customStatus", "保存できませんでした"); return; }
-    const savedData = await getStorage(["customSettings"]);
-    const cs = normalizeCustomSettings(savedData.customSettings);
-    document.querySelectorAll("[data-feat]").forEach((cb) => { cb.checked = !!cs[cb.getAttribute("data-feat")]; });
-    syncCustomModeToggle("level");
-    setText("customStatus", "カスタムモードをオフにしました");
-    clearUnsaved("custom");
     setTimeout(() => setText("customStatus", ""), 3000);
   });
 
@@ -717,7 +708,7 @@
       if (area !== "local") return;
       if (changes.dbLogs) renderLogs();
       if (changes.enabled || changes.globalLevel || changes.mode || changes.classifierMode || changes.siteBlockerEnabled) {
-        getStorage(["enabled", "globalLevel", "mode", "classifierMode", "siteBlockerEnabled"]).then((d) => { updateCurrentState(d); syncCustomModeToggle(d.mode); if (d.globalLevel !== undefined) $("globalLevel").value = String(clampLevel(d.globalLevel, 0)); });
+        getStorage(["enabled", "globalLevel", "mode", "classifierMode", "siteBlockerEnabled"]).then((d) => { updateCurrentState(d); syncCustomModeUI(d.mode, d.globalLevel); });
       }
       if (changes.siteOverrides || changes.siteOverrideExpiry || changes.escapeOverrides) renderOverrides();
       if (changes.disabledSites) renderDisabledSites();

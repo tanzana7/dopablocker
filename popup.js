@@ -270,6 +270,7 @@
 
   const FEATURES = S.CUSTOM_FEATURES || ["mono","favicon","animStop","imageFrame","imageRemove","mediaMute","shortsBlock","videoCanvasBlock","webglDisable","scrollStop","shortsHide"];
   const LEVEL_NAMES = ["なし", "弱め", "強め", "MAX"];
+  const LEVEL_SELECT_NAMES = LEVEL_NAMES.concat("カスタム");
   const LEVEL_EFFECTS = [
     "レベル0：画面はそのままです",
     "レベル1：画面をモノクロにします",
@@ -278,14 +279,12 @@
     "カスタム：使う機能を自分で選びます",
   ];
   const MAX_LEVEL = LEVEL_NAMES.length - 1;
-  // Custom is a switch under the bar, not a slider step: the bar is 0..MAX
-  // and greys out while custom mode is on.
+  const CUSTOM_LEVEL_INDEX = LEVEL_SELECT_NAMES.length - 1;
   // Site-override slider step -> stored override level; step 0 clears the
-  // override. SITE_CUSTOM_INDEX is an internal commit step only (the site
-  // custom switch), never a slider position.
+  // override and SITE_CUSTOM_INDEX selects the site's own custom feature set.
   const OVERRIDE_STEPS = [null, 0, 1, 2, 3];
   const SITE_CUSTOM_INDEX = 5;
-  const OVERRIDE_VALUES = ["共通設定を使う", "なし", "弱め", "強め", "MAX"];
+  const OVERRIDE_VALUES = ["共通設定を使う", "なし", "弱め", "強め", "MAX", "カスタム"];
 
   let currentMode = "level";
   let currentClassifierMode = "rule";
@@ -407,7 +406,7 @@
   }
 
   function sliderIndex() {
-    return clampLevel(currentLevel, 0);
+    return currentMode === "custom" ? CUSTOM_LEVEL_INDEX : clampLevel(currentLevel, 0);
   }
 
   function inheritedOverride() {
@@ -415,9 +414,9 @@
   }
 
   // Step index of the site-override slider: 0 follows the global value, 1-4
-  // map to level 0-MAX. Site custom is the switch under the bar; while it is
-  // on the bar greys out at the step it will return to.
+  // map to level 0-MAX, and 5 selects this site's custom feature set.
   function overrideIndex() {
+    if (siteCustomMode) return SITE_CUSTOM_INDEX;
     const v = overrides[host];
     if (typeof v === "number") return Math.min(MAX_LEVEL, clampLevel(v, 0)) + 1;
     const inh = inheritedOverride();
@@ -448,18 +447,18 @@
 
   // Visual state of the stepped level slider: fill, thumb, labels and name.
   function paintSlider(idx) {
-    const i = Math.max(0, Math.min(MAX_LEVEL, idx));
-    paintTrack($("levelTrack"), $("levelSlider"), i, MAX_LEVEL);
+    const i = Math.max(0, Math.min(CUSTOM_LEVEL_INDEX, idx));
+    paintTrack($("levelTrack"), $("levelSlider"), i, CUSTOM_LEVEL_INDEX);
     paintLabelGroup("levelLabels", "data-level", i);
     const nameEl = $("levelName");
-    if (nameEl) nameEl.textContent = currentMode === "custom" ? "カスタム" : (LEVEL_NAMES[i] || LEVEL_NAMES[0]);
+    if (nameEl) nameEl.textContent = i === CUSTOM_LEVEL_INDEX ? "カスタム" : (LEVEL_NAMES[i] || LEVEL_NAMES[0]);
     const effectsEl = $("levelEffects");
-    if (effectsEl) effectsEl.textContent = currentMode === "custom" ? LEVEL_EFFECTS[4] : (LEVEL_EFFECTS[i] || LEVEL_EFFECTS[0]);
+    if (effectsEl) effectsEl.textContent = i === CUSTOM_LEVEL_INDEX ? LEVEL_EFFECTS[4] : (LEVEL_EFFECTS[i] || LEVEL_EFFECTS[0]);
   }
 
   function paintOverride(idx) {
-    const i = Math.max(0, Math.min(4, idx));
-    paintTrack($("siteOverrideTrack"), $("siteOverrideSlider"), i, 4);
+    const i = Math.max(0, Math.min(SITE_CUSTOM_INDEX, idx));
+    paintTrack($("siteOverrideTrack"), $("siteOverrideSlider"), i, SITE_CUSTOM_INDEX);
     paintLabelGroup("siteOverrideLabels", "data-override", i);
     const valueEl = $("siteOverrideValue");
     const inh = inheritedOverride();
@@ -468,12 +467,12 @@
     // set instead of the inherited parent domain.
     const inherited = !siteCustomMode && !!(inh && inh.key && inh.key !== host && typeof overrides[host] !== "number");
     if (valueEl) {
-      if (siteCustomMode) valueEl.textContent = "カスタム（強さ " + siteCustomLevel() + "）";
+      if (siteCustomMode && i === SITE_CUSTOM_INDEX) valueEl.textContent = "カスタム（強さ " + siteCustomLevel() + "）";
       else if (inherited) valueEl.textContent = "親ドメイン（" + inh.key + "）の設定";
       else valueEl.textContent = OVERRIDE_VALUES[i] || OVERRIDE_VALUES[0];
     }
     const slider = $("siteOverrideSlider");
-    if (slider) slider.disabled = inherited || overrideLocked() || siteCustomMode;
+    if (slider) slider.disabled = inherited || overrideLocked();
   }
 
   // Sub line under the level name: where the current level comes from.
@@ -482,7 +481,7 @@
     const el = $("levelSub");
     if (!el) return;
     if (typeof idx === "number" && idx !== sliderIndex()) {
-      el.textContent = "選択中：" + (LEVEL_NAMES[idx] || LEVEL_NAMES[0]);
+      el.textContent = "選択中：" + (LEVEL_SELECT_NAMES[idx] || LEVEL_NAMES[0]);
       return;
     }
     const eff = effectiveNow();
@@ -563,8 +562,8 @@
     } else if (currentMode === "custom") {
       const n = FEATURES.filter((f) => customSettings[f]).length;
       msg = n === 0
-        ? "カスタム中はバーは使えません。機能が1つも選ばれていないため、今は何も効いていません。OFFで強さ" + currentLevel + "に戻ります。"
-        : "カスタム中はバーは使えません（" + n + "個の機能がON）。OFFで強さ" + currentLevel + "に戻ります。";
+        ? "カスタムを選択中です。機能が1つも選ばれていないため、今は何も効いていません。"
+        : "カスタムを選択中です（" + n + "個の機能がON）。";
     } else if (currentClassifierMode === "model" && hasAdaptionKey) {
       msg = "AI判定により、強さが自動的に下がることがあります。";
     }
@@ -613,42 +612,37 @@
   function syncDisabled() {
     const levelOff = levelLocked();
     const overrideOff = overrideLocked();
+    const baseOverrideOff = levelOff || !isHttpPage || !host;
+    const inh = inheritedOverride();
+    const inheritedGate = !!(inh && inh.key && inh.key !== host && typeof overrides[host] !== "number") && !siteCustomMode;
 
     const main = $("mainControls");
     if (main) main.classList.toggle("is-off", !isEnabled);
 
-    const customOn = currentMode === "custom";
     const levelTrack = $("levelTrack");
-    if (levelTrack) levelTrack.classList.toggle("is-disabled", levelOff || customOn);
+    if (levelTrack) levelTrack.classList.toggle("is-disabled", levelOff);
     const levelLabels = $("levelLabels");
-    if (levelLabels) levelLabels.classList.toggle("is-disabled", levelOff || customOn);
+    if (levelLabels) levelLabels.classList.toggle("is-disabled", levelOff);
     const levelSlider = $("levelSlider");
-    if (levelSlider) levelSlider.disabled = levelOff || customOn;
-    document.querySelectorAll("#levelLabels button").forEach((b) => { b.disabled = levelOff || customOn; });
-    const customToggle = $("customModeToggle");
-    if (customToggle) { customToggle.checked = customOn; customToggle.disabled = levelOff; }
+    if (levelSlider) levelSlider.disabled = levelOff;
+    document.querySelectorAll("#levelLabels button").forEach((b) => { b.disabled = levelOff; });
     document.querySelectorAll("[data-feat]").forEach((cb) => { cb.disabled = levelOff; });
     document.querySelectorAll("[data-site-feat]").forEach((cb) => { cb.disabled = levelOff; });
 
     // Global custom mode does not lock the per-site override: a site can still
     // carry its own level or its own feature set.
     const overrideField = $("siteOverrideField");
-    if (overrideField) overrideField.classList.toggle("is-off", overrideOff);
+    if (overrideField) overrideField.classList.toggle("is-off", baseOverrideOff);
     const overrideTrack = $("siteOverrideTrack");
-    if (overrideTrack) overrideTrack.classList.toggle("is-disabled", overrideOff || siteCustomMode);
+    if (overrideTrack) overrideTrack.classList.toggle("is-disabled", overrideOff);
     const overrideLabels = $("siteOverrideLabels");
-    if (overrideLabels) overrideLabels.classList.toggle("is-disabled", overrideOff || siteCustomMode);
+    if (overrideLabels) overrideLabels.classList.toggle("is-disabled", baseOverrideOff);
     const overrideSlider = $("siteOverrideSlider");
-    if (overrideSlider) overrideSlider.disabled = overrideOff || siteCustomMode;
-    document.querySelectorAll("#siteOverrideLabels button").forEach((b) => { b.disabled = overrideOff || siteCustomMode; });
-    const siteCustomToggle = $("siteCustomToggle");
-    if (siteCustomToggle) {
-      siteCustomToggle.checked = siteCustomMode;
-      // The switch itself stays usable while site custom is on (that is how
-      // you leave it) and even under an inherited override (site custom
-      // outranks it); only a dead page / stopped extension locks it.
-      siteCustomToggle.disabled = levelOff || !isHttpPage || !host;
-    }
+    if (overrideSlider) overrideSlider.disabled = overrideOff;
+    document.querySelectorAll("#siteOverrideLabels button").forEach((b) => {
+      const step = parseInt(b.getAttribute("data-override"), 10);
+      b.disabled = baseOverrideOff || (inheritedGate && step !== SITE_CUSTOM_INDEX);
+    });
 
     const siteBlocker = $("siteBlocker");
     if (siteBlocker) {
@@ -1022,11 +1016,15 @@
     }
   }
 
-  // The bar only picks a global level (0..MAX). Custom is the switch under
-  // the bar; while it is on the bar is greyed out and commitLevel is locked.
+  // The bar picks a global level step 0..MAX or custom at the last step.
   async function commitLevel(idx) {
-    if (levelLocked() || currentMode === "custom") { paintAll(); syncDisabled(); return; }
-    const newLevel = clampLevel(idx, 1);
+    if (levelLocked()) { paintAll(); syncDisabled(); return; }
+    const step = clampLevelStep(idx);
+    if (step === CUSTOM_LEVEL_INDEX) {
+      await commitCustomMode(true);
+      return;
+    }
+    const newLevel = clampLevel(step, 1);
     if (!(await save({ globalLevel: newLevel, mode: "level" }))) { paintAll(); return; }
     currentLevel = newLevel;
     currentMode = "level";
@@ -1055,6 +1053,9 @@
     } else if (!on && currentMode === "custom") {
       if (!(await save({ mode: "level" }))) { syncDisabled(); paintAll(); return; }
       currentMode = "level";
+    } else if (on) {
+      paintAll();
+      return;
     }
     renderOverrideHint(currentLevel);
     paintGlobalFeats();
@@ -1070,10 +1071,9 @@
   async function commitOverride(step, force) {
     if (__dbLockDepth === 0) return withStorageLock(() => commitOverride(step, force));
     const idx = Math.max(0, Math.min(SITE_CUSTOM_INDEX, step));
-    // Not usable: repaint from the stored state and drop the attempted step.
-    // force is the site-custom switch: entering/leaving site custom stays
-    // possible under an inherited override and while the bar is greyed out.
-    if (!force && (overrideLocked() || siteCustomMode)) { paintAll(); syncDisabled(); return; }
+    // Other steps stay locked under an inherited override, but selecting the
+    // custom step is always allowed so a child host can choose its own set.
+    if (!force && overrideLocked() && idx !== SITE_CUSTOM_INDEX) { paintAll(); syncDisabled(); return; }
     if (levelLocked() || !isHttpPage) { paintAll(); syncDisabled(); return; }
     const tab = await activeTab();
     try { host = normalizeHost(new URL(tab.url).hostname); } catch (e) {}
@@ -1165,8 +1165,6 @@
       patch = { siteOverrides: overrides, siteCustomModes: siteCustomModes, siteCustomSettings: siteCustomSettings };
     } else {
       const level = OVERRIDE_STEPS[idx];
-      // force+0 is the site-custom switch turning off: restore whatever was
-      // dormant (site override or common), do not delete the override.
       if (level === null) { if (!force) delete overrides[host]; } else overrides[host] = level;
       if (!(escPrev && escPrev.has)) delete siteCustomModes[host];
       patch = { siteOverrides: overrides, siteCustomModes: siteCustomModes, siteCustomSettings: siteCustomSettings };
@@ -1308,20 +1306,20 @@
   }
 
   function clampLevelStep(i) {
-    return Math.max(0, Math.min(MAX_LEVEL, i || 0));
+    return Math.max(0, Math.min(CUSTOM_LEVEL_INDEX, i || 0));
   }
   const levelSlider = $("levelSlider");
   if (levelSlider) {
     // Preview while dragging, persist on release / keyboard change.
     levelSlider.addEventListener("input", () => {
-      if (levelLocked() || currentMode === "custom") { paintAll(); return; }
+      if (levelLocked()) { paintAll(); return; }
       let i = clampLevelStep(parseInt(levelSlider.value, 10));
       if (String(i) !== levelSlider.value) levelSlider.value = String(i);
       paintSlider(i);
       paintLevelSub(i);
     });
     levelSlider.addEventListener("change", () => {
-      if (levelLocked() || currentMode === "custom") { paintAll(); return; }
+      if (levelLocked()) { paintAll(); return; }
       const i = clampLevelStep(parseInt(levelSlider.value, 10));
       if (String(i) !== levelSlider.value) levelSlider.value = String(i);
       commitLevel(i);
@@ -1330,24 +1328,24 @@
 
   document.querySelectorAll("#levelLabels button").forEach((b) => {
     b.addEventListener("click", () => {
-      if (levelLocked() || currentMode === "custom") { paintAll(); return; }
+      if (levelLocked()) { paintAll(); return; }
       commitLevel(parseInt(b.getAttribute("data-level"), 10));
     });
   });
 
   function clampOverrideStep(i) {
-    return Math.max(0, Math.min(4, i || 0));
+    return Math.max(0, Math.min(SITE_CUSTOM_INDEX, i || 0));
   }
   const overrideSlider = $("siteOverrideSlider");
   if (overrideSlider) {
     overrideSlider.addEventListener("input", () => {
-      if (overrideLocked() || siteCustomMode) { paintAll(); return; }
+      if (overrideLocked()) { paintAll(); return; }
       let i = clampOverrideStep(parseInt(overrideSlider.value, 10));
       if (String(i) !== overrideSlider.value) overrideSlider.value = String(i);
       paintOverride(i);
     });
     overrideSlider.addEventListener("change", () => {
-      if (overrideLocked() || siteCustomMode) { paintAll(); return; }
+      if (overrideLocked()) { paintAll(); return; }
       const i = clampOverrideStep(parseInt(overrideSlider.value, 10));
       if (String(i) !== overrideSlider.value) overrideSlider.value = String(i);
       commitOverride(i);
@@ -1356,8 +1354,9 @@
 
   document.querySelectorAll("#siteOverrideLabels button").forEach((b) => {
     b.addEventListener("click", () => {
-      if (overrideLocked() || siteCustomMode) { paintAll(); return; }
-      commitOverride(parseInt(b.getAttribute("data-override"), 10));
+      const step = parseInt(b.getAttribute("data-override"), 10);
+      if (overrideLocked() && step !== SITE_CUSTOM_INDEX) { paintAll(); return; }
+      commitOverride(step);
     });
   });
 
@@ -1370,19 +1369,6 @@
   const powerBtn = $("powerBtn");
   if (powerBtn) {
     powerBtn.addEventListener("click", () => { setSitePower(siteDisabled || !isEnabled); });
-  }
-
-  const customModeToggle = $("customModeToggle");
-  if (customModeToggle) {
-    customModeToggle.addEventListener("change", () => { commitCustomMode(customModeToggle.checked); });
-  }
-  const siteCustomToggle = $("siteCustomToggle");
-  if (siteCustomToggle) {
-    siteCustomToggle.addEventListener("change", () => {
-      // On: enter this site's custom set. Off: back to the common setting
-      // (the bar un-greys and can pick a site level again).
-      commitOverride(siteCustomToggle.checked ? SITE_CUSTOM_INDEX : 0, true);
-    });
   }
 
   const clearResidualBtn = $("clearOverrideResidualBtn");

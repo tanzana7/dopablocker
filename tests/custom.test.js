@@ -271,11 +271,17 @@ test("popup/options expose exactly the custom feature set", () => {
   assert.deepEqual(pick(popup, "data-feat"), feats);
   assert.deepEqual(pick(popup, "data-site-feat"), feats);
   assert.deepEqual(pick(options, "data-feat"), feats);
-  // bar greys out in custom mode (global and site)
+  // Custom is a level choice, not a separate toggle/disabled bar.
   const popupJs = fs.readFileSync(path.join(dir, "popup.js"), "utf8");
-  assert.match(popupJs, /levelTrack\.classList\.toggle\("is-disabled", levelOff \|\| customOn\)/);
-  assert.match(popupJs, /overrideTrack\.classList\.toggle\("is-disabled", overrideOff \|\| siteCustomMode\)/);
+  assert.match(popupJs, /levelTrack\.classList\.toggle\("is-disabled", levelOff\)/);
+  assert.match(popupJs, /overrideTrack\.classList\.toggle\("is-disabled", overrideOff\)/);
   assert.match(popup, /\.track\.is-disabled \{ opacity: 0\.4/);
+  assert.match(popup, /data-level="4">カスタム/);
+  assert.match(popup, /data-override="5">カスタム/);
+  assert.doesNotMatch(popup, /id="customModeToggle"/);
+  assert.doesNotMatch(popup, /id="siteCustomToggle"/);
+  assert.doesNotMatch(options, /id="customModeToggle"/);
+  assert.match(options, /<option value="custom">/);
 });
 
 for (const [feature, [level, checks]] of Object.entries(CASES)) {

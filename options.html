@@ -12,7 +12,7 @@
     <header class="page-head">
       <h1>設定</h1>
       <div id="currentState" class="current-state"></div>
-      <p class="page-intro">普段は下の3つだけで足ります。サイト別の整理・カスタム・モデル判定・ログは、各カードを開いたときだけ表示します。</p>
+      <p class="page-intro">普段は下の3つだけで足ります。サイト別の整理・モデル判定・ログは各カードを開いたときだけ表示します。カスタム設定は、強さで「カスタム」を選んだときに表示します。</p>
     </header>
     <div id="unsavedBar" class="unsaved-bar" style="display:none;">未保存の変更があります。各項目の保存ボタンを押してください。</div>
     <div id="dnrError" class="dnr-error" style="display:none;"></div>
@@ -26,8 +26,9 @@
           <option value="1">1 弱め</option>
           <option value="2">2 強め（画像は文字の枠）</option>
           <option value="3">MAX（画像を消す・記事は読みやすい表示）</option>
+          <option value="custom">カスタム（機能を自分で選ぶ）</option>
         </select>
-        <div class="hint">ポップアップのスライダーと同じ設定です。カスタムモード中は選べません（下のカスタムモードをオフにすると戻ります）。</div>
+        <div class="hint">ポップアップのスライダーと同じ設定です。「カスタム」を選ぶと、下に機能ごとの設定が表示されます。</div>
       </div>
       <div class="row">
         <label class="switch"><span class="switch-label">抑制を有効にする</span><input disabled type="checkbox" id="enabled" /><span class="switch-track" aria-hidden="true"></span></label>
@@ -91,12 +92,11 @@
       </div>
       </details>
     </section>
-    <section class="card">
+    <section class="card" id="customCard" hidden>
       <details class="advanced" id="customDetails">
-        <summary>カスタムモード<span id="customModeState" class="summary-note" role="status"></span></summary>
+        <summary>カスタム設定<span id="customModeState" class="summary-note" role="status"></span></summary>
       <div class="row">
-        <label class="switch"><span class="switch-label">カスタムモードを使う（オンの間、強さのスライダーは使えません）</span><input disabled type="checkbox" id="customModeToggle" /><span class="switch-track" aria-hidden="true"></span></label>
-        <div class="hint">レベルとは別に、機能単位でON/OFFを選べます。カスタム設定は保存され、レベルモードと切り替えても保持されます。</div>
+        <div class="hint">カスタムを選択中です。機能単位でON/OFFを選べます。保存した設定は、レベルに切り替えても保持されます。</div>
         <div class="feat-grid">
           <label class="switch toggle"><span class="switch-label">画面を白黒にする</span><input disabled type="checkbox" data-feat="mono" /><span class="switch-track" aria-hidden="true"></span></label>
           <label class="switch toggle"><span class="switch-label">タブのサイトアイコンを消す</span><input disabled type="checkbox" data-feat="favicon" /><span class="switch-track" aria-hidden="true"></span></label>
@@ -112,8 +112,7 @@
         </div>
         <div class="hint">保存ボタンを押すまでチェックは反映されません。「画像を文字だけの枠にする」と「画像を消す」はどちらか一方だけです。Shorts・Reels非表示はサイトの作り次第で効かないことがあります。無限スクロール・Shorts/Reels非表示はカスタムでオンにしたときだけ効きます。</div>
         <div class="actions">
-          <button disabled id="saveCustom" class="btn-primary">保存してカスタムを有効にする</button>
-          <button disabled id="disableCustom">カスタムモードをオフにする</button>
+          <button disabled id="saveCustom" class="btn-primary">保存</button>
           <span id="customStatus" class="status" aria-live="polite"></span>
         </div>
       </div>
