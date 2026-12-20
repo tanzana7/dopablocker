@@ -16,6 +16,7 @@ class El {
     this.parentNode = null; this.attributes = {}; this._classes = new Set();
     this.style = {}; this.dataset = {}; this._text = ""; this.id = "";
     this.muted = false; this.paused = true; this.autoplay = false; this._uid = ++uid;
+    this.shadowRoot = null;
     const self = this;
     this.classList = {
       add: (...c) => c.forEach((x) => self._classes.add(x)),
@@ -27,7 +28,12 @@ class El {
   get className() { return [...this._classes].join(" "); }
   set className(v) { this._classes = new Set(String(v).split(/\s+/).filter(Boolean)); }
   get parentElement() { return this.parentNode && this.parentNode.nodeType === 1 ? this.parentNode : null; }
-  get isConnected() { let n = this; while (n.parentNode) n = n.parentNode; return n._isRoot === true; }
+  get isConnected() {
+    let n = this;
+    while (n.parentNode) n = n.parentNode;
+    if (n._isRoot === true) return true;
+    return !!(n.host && n.host.isConnected);
+  }
   get firstChild() { return this.children[0] || null; }
   get firstElementChild() { return this.children[0] || null; }
   get textContent() { return this._text + this.children.map((c) => c.textContent).join(""); }
@@ -51,6 +57,12 @@ class El {
   contains(o) { let n = o; while (n) { if (n === this) return true; n = n.parentNode; } return false; }
   cloneNode(deep) { const c = new El(this.tagName); c.attributes = { ...this.attributes }; c.id = this.id; c._classes = new Set(this._classes); c._text = this._text; if (deep) this.children.forEach((ch) => c.appendChild(ch.cloneNode(true))); return c; }
   getBoundingClientRect() { return { width: 200, height: 100, top: 0, left: 0, right: 200, bottom: 100 }; }
+  getRootNode() { let n = this; while (n.parentNode) n = n.parentNode; return n; }
+  attachShadow() {
+    const sr = new ShadowRoot(this);
+    this.shadowRoot = sr;
+    return sr;
+  }
   pause() { this.paused = true; }
   play() { this.paused = false; return Promise.resolve(); }
   addEventListener() {}
@@ -60,8 +72,17 @@ class El {
   querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
   closest(sel) { let n = this; while (n && n.nodeType === 1) { if (n.matches(sel)) return n; n = n.parentNode; } return null; }
 }
+class ShadowRoot extends El {
+  constructor(host) {
+    super("shadow-root");
+    // Real ShadowRoot is a separate tree: its host is not parentNode and
+    // host.contains(shadowChild) is false.
+    this.nodeType = 11; this.host = host; this.parentNode = null; this._isRoot = false;
+  }
+}
 function matchSimple(el, s) {
   if (!s) return false;
+  if (s === "*") return true;
   const parts = s.match(/[^\s[]+(\[[^\]]*\])*/g) || [s];
   if (parts.length > 1) {
     if (!matchSimple(el, parts[parts.length - 1])) return false;
@@ -91,7 +112,7 @@ function matchSimple(el, s) {
 
 const BASE = { enabled: true, globalLevel: 0, mode: "level", customSettings: {}, siteOverrides: {}, siteCustomModes: {}, siteCustomSettings: {}, disabledSites: {}, powerDefaultOnV2: true, classifierMode: "rule" };
 
-function makeWorld(store) {
+function makeWorld(store, setup) {
   const html = new El("html"); html._isRoot = true;
   const head = new El("head"), body = new El("body");
   html.appendChild(head); html.appendChild(body);
@@ -103,6 +124,8 @@ function makeWorld(store) {
   const canvas = new El("canvas"); body.appendChild(canvas);
   const svg = new El("svg"); body.appendChild(svg);
   const shorts = new El("a"); shorts.setAttribute("href", "/shorts/abc"); shorts._text = "short"; body.appendChild(shorts);
+
+  if (typeof setup === "function") setup({ html, head, body, title, El });
 
   const listeners = { storage: [], message: [], doc: {}, win: {} };
   const document = {
@@ -158,8 +181,23 @@ function makeWorld(store) {
     for (const fn of (listeners.win.scroll || [])) fn({});
     return ctx.scrollY;
   }
+  function sendMessage(msg) {
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = (v) => { if (!done) { done = true; resolve(v); } };
+      let ret;
+      try { ret = listeners.message[0](msg, {}, finish); } catch (e) {}
+      // Chrome closes the message port when the listener returns unless it
+      // returned true. A later sendResponse from a promise must be ignored.
+      if (ret !== true) {
+        if (!done) { done = true; resolve(null); }
+        return;
+      }
+      if (!done) setTimeout(() => finish(null), 250);
+    });
+  }
   function teardown() { try { ctx.__dbContentInstance.teardown(); } catch (e) {} }
-  return { ctx, store, html, head, body, img, vid, aud, canvas, svg, shorts, tick, setStore, clickShorts, dispatchScroll, teardown };
+  return { ctx, store, html, head, body, img, vid, aud, canvas, svg, shorts, tick, setStore, clickShorts, dispatchScroll, sendMessage, teardown };
 }
 
 function snap(w) {
@@ -167,7 +205,6 @@ function snap(w) {
     monoOverlay: !!w.html.querySelector(".db-mono-overlay"),
     dbMono: w.html.classList.contains("db-mono"), dbMax: w.html.classList.contains("db-max"),
     dbNoAnim: w.html.classList.contains("db-no-anim"),
-    dbHideBadges: w.html.classList.contains("db-hide-badges"),
     dbHideShorts: w.html.classList.contains("db-hide-shorts"),
     faviconBlank: w.head.querySelectorAll('link[rel*="icon"]').every((l) => (l.getAttribute("href") || "").startsWith("data:")),
     faviconOrig: w.head.querySelectorAll('link[rel*="icon"]').some((l) => (l.getAttribute("href") || "").includes("favicon.ico")),
@@ -179,7 +216,7 @@ function snap(w) {
     shortsPrevented: w.clickShorts(),
   };
 }
-const CLEAN = { monoOverlay: false, dbMono: false, dbMax: false, dbNoAnim: false, dbHideBadges: false, dbHideShorts: false,
+const CLEAN = { monoOverlay: false, dbMono: false, dbMax: false, dbNoAnim: false, dbHideShorts: false,
   faviconBlank: false, faviconOrig: true, placeholders: 0, imgHidden: false, vidMuted: false, vidHidden: false,
   audMuted: false, canvasHidden: false, webgl: "0", level: "0", shortsPrevented: false };
 
@@ -260,13 +297,16 @@ for (const [feature, [level, checks]] of Object.entries(CASES)) {
 test("site custom works and turning it off restores the global level", async () => {
   const store = JSON.parse(JSON.stringify(BASE));
   store.siteCustomModes = { "example.com": true };
-  store.siteCustomSettings = { "example.com": { mono: true, imageFrame: true } };
+
+  store.siteCustomSettings = { "example.com": { mono: true, imageFrame: true, shortsHide: true } };
   const w = makeWorld(store);
   try {
     await w.tick(180);
     const on = snap(w);
     assert.equal(on.monoOverlay, true);
     assert.equal(on.placeholders, 1);
+
+    assert.equal(on.dbHideShorts, true);
     await w.setStore({ siteCustomModes: {} });
     assert.deepEqual(snap(w), CLEAN);
   } finally { w.teardown(); }
@@ -361,4 +401,53 @@ test("content CSS covers animStop and shorts selectors", () => {
   assert.match(content, /html\.db-no-anim \*, html\.db-no-anim \*::before/);
   assert.match(content, /ytd-compact-video-renderer:has/);
   assert.match(content, /auxclick/);
+  assert.match(content, /html\.db-max yt-img-shadow/);
+});
+
+test("db-apply-settings acknowledges immediately and applies a level change", async () => {
+  const store = JSON.parse(JSON.stringify(BASE));
+  const w = makeWorld(store);
+  try {
+    await w.tick(180);
+    w.store.globalLevel = 3;
+    const res = await w.sendMessage({ type: "db-apply-settings" });
+    assert.ok(res && res.ok, "the message port must receive a response");
+    assert.equal(res.build, w.ctx.DBShared.DB_BUILD);
+    await w.tick(140);
+    assert.equal(w.html.classList.contains("db-max"), true);
+    assert.equal(w.img.style.display, "none");
+    w.store.globalLevel = 0;
+    const back = await w.sendMessage({ type: "db-apply-settings" });
+    assert.ok(back && back.ok);
+    await w.tick(140);
+    assert.equal(w.html.classList.contains("db-max"), false);
+    assert.notEqual(w.img.style.display, "none");
+  } finally { w.teardown(); }
+});
+
+test("MAX hides open-shadow-root images and restores them at level 0", async () => {
+  let host = null, shadowRoot = null, shadowImg = null;
+  const store = JSON.parse(JSON.stringify(BASE));
+  store.globalLevel = 3;
+  const w = makeWorld(store, ({ body }) => {
+    host = new El("div");
+    body.appendChild(host);
+    const sr = host.attachShadow({ mode: "open" });
+    shadowRoot = sr;
+    shadowImg = new El("img");
+    shadowImg.setAttribute("src", "https://example.com/shadow.png");
+    sr.appendChild(shadowImg);
+  });
+  try {
+    // ShadowRoot is a separate tree: host.contains() does not cross the boundary.
+    assert.equal(host.contains(shadowImg), false);
+    assert.equal(shadowImg.getRootNode(), shadowRoot);
+    assert.equal(shadowImg.isConnected, true);
+    await w.tick(180);
+    assert.equal(w.html.classList.contains("db-max"), true);
+    assert.equal(shadowImg.style.display, "none");
+    await w.setStore({ globalLevel: 0 });
+    assert.equal(w.html.classList.contains("db-max"), false);
+    assert.notEqual(shadowImg.style.display, "none");
+  } finally { w.teardown(); }
 });

@@ -8,7 +8,8 @@
   // Build handshake: popup/background compare this against their own copy
   // and re-inject (take over) when a tab still runs older code, instead of
   // leaving the stale instance in charge. Bump on every content-side fix.
-  const DB_BUILD = (self.DBShared && self.DBShared.DB_BUILD) || "2026-12-19-readingflat5";
+
+  const DB_BUILD = (self.DBShared && self.DBShared.DB_BUILD) || "2026-12-20-heavy2";
   // Single-instance takeover: re-injecting content.js into a tab that
   // already has a copy (orphaned or merely stale) used to stack a second
   // full instance -- duplicate MutationObservers, capture listeners and
@@ -69,7 +70,7 @@
   // Scrolling only defers work for this long, so a long scroll never leaves
   // new cards unprocessed.
   const MAX_SCROLL_DEFER_MS = 600;
-  const DBMetrics = { scanNodes: 0, reprocessedNodes: 0, rescanCount: 0, subtreeRescanCount: 0, maxScanNodes: MAX_SCAN_NODES_PER_PASS, chunkSize: CHUNK_SIZE, lastScanNodeCount: 0, maxPendingRoots: MAX_PENDING_ROOTS };
+  const DBMetrics = { scanNodes: 0, reprocessedNodes: 0, rescanCount: 0, subtreeRescanCount: 0, observerCallbacks: 0, htmlObserverCallbacks: 0, shadowObserverCallbacks: 0, processPendingRuns: 0, scheduleCalls: 0, maxScanNodes: MAX_SCAN_NODES_PER_PASS, chunkSize: CHUNK_SIZE, lastScanNodeCount: 0, maxPendingRoots: MAX_PENDING_ROOTS };
   const DBPerfLimits = { CHUNK_SIZE: CHUNK_SIZE, MAX_SCAN_NODES_PER_PASS: MAX_SCAN_NODES_PER_PASS, MAX_PENDING_ROOTS: MAX_PENDING_ROOTS, chunkSize: CHUNK_SIZE, maxScanNodes: MAX_SCAN_NODES_PER_PASS };
   try {
     const root = (typeof self !== "undefined" ? self : (typeof window !== "undefined" ? window : globalThis));
@@ -432,10 +433,19 @@
       html.db-max iframe, html.db-max object, html.db-max embed {
         display: none !important;
       }
+
+      /* Some sites (for example YouTube's yt-img-shadow) put the image inside
+         a custom element, so the document-level img rule cannot reach it.
+         Hide the host itself, while keeping controls in buttons usable. */
       html.db-max yt-img-shadow:not(button yt-img-shadow):not([role="button"] yt-img-shadow),
       html.db-max ytd-merch-shelf-item-renderer #img-container,
       html.db-max ytd-merch-shelf-item-renderer .img-container,
-      html.db-max ytd-product-item-renderer #image-container {
+      html.db-max ytd-product-item-renderer #image-container,
+      html.db-max ytd-thumbnail,
+      html.db-max yt-image,
+      html.db-max yt-thumbnail-view-model,
+      html.db-max .ytThumbnailViewModelImage,
+      html.db-max a#thumbnail {
         display: none !important;
       }
       /* Custom only (default OFF): hide Shorts / Reels shelves and links. */
@@ -616,7 +626,13 @@
   // nothing". Every entry point therefore checks guardAlive() first; the
   // first failed check tears this instance down completely, exactly once.
   let orphanTeardownDone = false;
-  const shadowObservers = [];
+  // Open shadow roots are tracked per instance (re-injection must observe them
+  // again). shadowHosts lets collectCandidates reach roots hosted anywhere in
+  // the scope being scanned.
+  const shadowHosts = new Set();
+  const observedShadowRoots = new WeakSet();
+  const shadowHostObservers = new Map();
+  let pendingShadowDiscovery = true;
   let titleObserver = null;
   let htmlObserver = null;
   let hrefPollTimer = null;
@@ -649,7 +665,11 @@
     try { if (self.__dbContentNavHook === contentNavHook) self.__dbContentNavHook = null; } catch (e) {}
     try { if (self.__dbContentShadowHook === contentShadowHook) self.__dbContentShadowHook = null; } catch (e) {}
     try { for (const t of placeholderRetryTimers) { clearTimeout(t); } placeholderRetryTimers.clear(); } catch (e) {}
-    try { for (const o of shadowObservers) { try { o.disconnect(); } catch (e) {} } shadowObservers.length = 0; } catch (e) {}
+    try {
+      for (const rec of shadowHostObservers.values()) { try { rec.observer.disconnect(); } catch (e) {} }
+      shadowHostObservers.clear();
+      shadowHosts.clear();
+    } catch (e) {}
     try { if (hrefPollTimer) { clearInterval(hrefPollTimer); hrefPollTimer = null; } } catch (e) {}
     try { if (orphanPollTimer) { clearInterval(orphanPollTimer); orphanPollTimer = null; } } catch (e) {}
     try { if (faviconWatchTimer) { clearInterval(faviconWatchTimer); faviconWatchTimer = null; } } catch (e) {}
@@ -1191,7 +1211,20 @@
   }
 
   function insideReading(el) {
-    return !!(readingMode && readingContainer && el && readingContainer.contains(el));
+    if (!(readingMode && readingContainer && el)) return false;
+    try {
+      // contains() does not cross shadow boundaries. Walk from the element's
+      // root host up to the light DOM so shadow descendants of the reading
+      // container are excluded too.
+      let node = el;
+      for (let depth = 0; node && depth < 32; depth++) {
+        if (readingContainer.contains(node)) return true;
+        const root = node.getRootNode ? node.getRootNode() : null;
+        if (root && root.nodeType === 11 && root.host) node = root.host;
+        else break;
+      }
+    } catch (e) {}
+    return false;
   }
 
   function collectCandidates(root, limit, deadline) {
@@ -1201,24 +1234,51 @@
     const lvl = currentLevelSynthetic();
     const cap = (typeof limit === "number" && limit > 0) ? limit : MAX_SCAN_NODES_PER_PASS;
     const out = res.items;
+    const visitedScopes = new Set();
     try {
-      if (root.matches && root.matches(sel) && !isInternal(root) && !insideReading(root) && doneLevel(root) < lvl) {
-        out.push(root);
-        if (out.length >= cap) { res.truncated = true; return res; }
-      }
-      if (root.querySelectorAll && out.length < cap) {
-        const nodes = root.querySelectorAll(sel);
-        for (let i = 0; i < nodes.length; i++) {
-          if (out.length >= cap) { res.truncated = true; break; }
-          // Time-box the scan itself, not just the transform chunk: walking
-          // a huge NodeList of already-processed nodes used to blow the
-          // whole frame budget before any chunking applied. A truncated
-          // root is re-queued, and processed nodes are skipped cheaply.
-          if (deadline && i > 0 && (i & 255) === 0 && Date.now() > deadline) { res.truncated = true; break; }
-          const el = nodes[i];
-          if (!isInternal(el) && !insideReading(el) && doneLevel(el) < lvl) out.push(el);
+      const scanScope = (scope) => {
+        if (!scope || res.truncated || out.length >= cap) {
+          if (out.length >= cap) res.truncated = true;
+          return;
         }
-      }
+        if (deadline && Date.now() > deadline) { res.truncated = true; return; }
+        if (visitedScopes.has(scope)) return;
+        visitedScopes.add(scope);
+        if (scope.nodeType === 1 && scope.matches && scope.matches(sel) &&
+            !isInternal(scope) && !insideReading(scope) && doneLevel(scope) < lvl) {
+          out.push(scope);
+          if (out.length >= cap) { res.truncated = true; return; }
+        }
+        // Visit shadow scopes first: a huge light DOM may hit the deadline on
+        // every pass, which must not keep shadow images permanently queued.
+        if (shadowHosts.size > 0) {
+          for (const host of shadowHosts) {
+            if (!host || !host.isConnected) continue;
+            let inside = false;
+            try { inside = (scope === host) || !!(scope.contains && scope.contains(host)); } catch (e) {}
+            if (!inside) continue;
+            let sr = null;
+            try { sr = host.shadowRoot; } catch (e) {}
+            if (!sr || visitedScopes.has(sr)) continue;
+            scanScope(sr);
+            if (res.truncated || out.length >= cap) return;
+          }
+        }
+        if (scope.querySelectorAll && out.length < cap) {
+          const nodes = scope.querySelectorAll(sel);
+          for (let i = 0; i < nodes.length; i++) {
+            if (out.length >= cap) { res.truncated = true; break; }
+            // Time-box the scan itself, not just the transform chunk: walking
+            // a huge NodeList of already-processed nodes used to blow the
+            // whole frame budget before any chunking applied. A truncated
+            // root is re-queued, and processed nodes are skipped cheaply.
+            if (deadline && i > 0 && (i & 255) === 0 && Date.now() > deadline) { res.truncated = true; break; }
+            const el = nodes[i];
+            if (!isInternal(el) && !insideReading(el) && doneLevel(el) < lvl) out.push(el);
+          }
+        }
+      };
+      scanScope(root);
     } catch (e) {}
     return res;
   }
@@ -1324,6 +1384,30 @@
     placeholderOwner.set(ph, el);
     createdPlaceholders.add(ph);
     el.parentNode && el.parentNode.insertBefore(ph, el);
+    // Document CSS does not cross a shadow boundary: give placeholders inside
+    // an open shadow root the same basic look inline.
+    try {
+      const rn = el.getRootNode ? el.getRootNode() : null;
+      if (rn && rn.nodeType === 11 && rn.host && ph.style) {
+        const small = String(ph.className || "").indexOf("db-placeholder-sm") !== -1;
+        ph.style.display = "inline-block";
+        ph.style.boxSizing = "border-box";
+        ph.style.verticalAlign = "top";
+        ph.style.border = small ? "0" : "1px dashed #888";
+        ph.style.padding = small ? "0 2px" : "2px 4px";
+        ph.style.margin = "0";
+        ph.style.color = small ? "#888" : "#555";
+        ph.style.fontSize = small ? "10px" : "12px";
+        ph.style.lineHeight = "1.3";
+        ph.style.background = small ? "transparent" : "#f2f2f2";
+        ph.style.wordBreak = "break-word";
+        ph.style.overflow = "hidden";
+        ph.style.maxWidth = "100%";
+        ph.style.textAlign = "left";
+        ph.style.borderRadius = "2px";
+        ph.style.pointerEvents = "none";
+      }
+    } catch (e) {}
   }
 
   function removePlaceholder(el) {
@@ -1395,6 +1479,20 @@
   const MEDIA_FRAME_STOP_ROLES = { article: 1, main: 1, navigation: 1, banner: 1, contentinfo: 1, complementary: 1, region: 1, feed: 1, tabpanel: 1, dialog: 1, menu: 1, menubar: 1, toolbar: 1, heading: 1, button: 1 };
   // Text outside img/svg/picture. Uses childNodes in a real DOM; the test DOM
   // only has children and the element's own _text.
+  function isThumbnailOverlayNode(node) {
+    try {
+      if (!node || node.nodeType !== 1) return false;
+      const tag = (node.tagName || "").toUpperCase();
+      if (tag === "YT-THUMBNAIL-BOTTOM-OVERLAY-VIEW-MODEL" ||
+          tag === "YT-THUMBNAIL-OVERLAY-BADGE-VIEW-MODEL" ||
+          tag === "YTD-THUMBNAIL-OVERLAY-TIME-STATUS-RENDERER" ||
+          tag === "BADGE-SHAPE") return true;
+      const id = (typeof node.getAttribute === "function") ? (node.getAttribute("id") || "") : "";
+      if (id === "overlays") return true;
+      const cls = ((typeof node.getAttribute === "function" ? (node.getAttribute("class") || "") : "") || (node.className || "")).toString();
+      return /(?:^|\s)(?:overlay|badge)(?:\s|$)/i.test(cls);
+    } catch (e) { return false; }
+  }
   function mediaFrameHasText(node) {
     try {
       if (node.childNodes && node.childNodes.length !== undefined) {
@@ -1403,6 +1501,7 @@
           else if (c.nodeType === 1) {
             const t = (c.tagName || "").toUpperCase();
             if (t === "IMG" || t === "SVG" || t === "PICTURE" || t === "VIDEO" || t === "CANVAS") continue;
+            if (isThumbnailOverlayNode(c)) continue;
             if (mediaFrameHasText(c)) return true;
           }
         }
@@ -1412,6 +1511,7 @@
       for (const c of (node.children || [])) {
         const t = (c.tagName || "").toUpperCase();
         if (t === "IMG" || t === "SVG" || t === "PICTURE" || t === "VIDEO" || t === "CANVAS") continue;
+        if (isThumbnailOverlayNode(c)) continue;
         if (mediaFrameHasText(c)) return true;
       }
       return false;
@@ -1498,6 +1598,7 @@
 
   function pruneAll() {
     try {
+      pruneDisconnectedShadowHosts();
       // Keep restore info (hiddenBy*, mutedElements, modifiedElements,
       // transformedElements, mediaOriginal*, faviconOriginals) for disconnected
       // elements until they reconnect. Only drop pending roots here.
@@ -1766,6 +1867,7 @@
     try { prunePlaceholders(); } catch (e) {}
   }
   function processPending() {
+    try { DBMetrics.processPendingRuns++; } catch (e) {}
     if (isProcessing) {
       processQueued = true;
       return;
@@ -1977,6 +2079,7 @@
   let forceProcessNow = false;
 
   function scheduleProcess() {
+    try { DBMetrics.scheduleCalls++; } catch (e) {}
     if (processTimer) return;
     const now = Date.now();
     const scrollDelay = Math.max(0, scrollingUntil - now);
@@ -2133,26 +2236,189 @@
 
   // ---------- MutationObserver ----------
   let observer = null;
-  // Best-effort shadow DOM coverage: observe open shadow roots when attached.
+  function handleObservedAttributeMutation(t, attr, curLevel, sel) {
+    if (!t || t.nodeType !== 1) return false;
+    if (t === document.documentElement) return false;
+    // Our own nodes and our own writes never queue work.
+    if (isInternal(t)) return false;
+    if (isSelfWrite(t, attr)) return false;
+    const hasPh = !!placeholderOf.get(t);
+    const tag = (t.tagName || "").toUpperCase();
+    const shown = !!(t.style && t.style.display !== "none");
+    if (attr === "style" || attr === "class") {
+      // Site re-showed an element we hid: re-hide only that element,
+      // with a budget and cooldown so a site that keeps undoing us
+      // cannot spin the observer.
+      const isFrameWrapper = hiddenByLevel4.has(t);
+      if (modifiedElements.has(t) && shown && (hasPh || isFrameWrapper || tag === "IMG" || tag === "VIDEO" || tag === "CANVAS" || tag === "SVG")) {
+        if (allowBudget(reapplyBudgets, t)) {
+          const bucket = isFrameWrapper ? hiddenByLevel4 : (tag === "IMG" ? (features.imageRemove ? hiddenByLevel4 : hiddenByLevel2)
+            : ((tag === "VIDEO" || tag === "CANVAS") ? hiddenByLevel3 : hiddenByLevel4));
+          hideElement(t, bucket);
+          if (curLevel > 0) markProcessed(t, curLevel);
+          if (tag === "IMG" && features.imageRemove) hideImageFrameAncestors(t);
+        }
+      }
+      return false;
+    }
+    if (hasPh) {
+      // Attribute change only refreshes the placeholder; do not queue
+      // the parent subtree (that re-scanned the whole card every time).
+      if (attr === "src" || attr === "alt" || attr === "aria-label" || attr === "title" || attr === "width" || attr === "height") {
+        dirtyPlaceholders.add(t);
+        return true;
+      }
+      return false;
+    }
+    if (!sel) return false;
+    let matches = false;
+    try { matches = typeof t.matches === "function" && t.matches(sel); } catch (e) {}
+    if (matches && doneLevel(t) < curLevel) {
+      pendingRoots.add(t);
+      return true;
+    }
+    return false;
+  }
+
+  function removedNodeNeedsPlaceholderCleanup(n) {
+    if (!n || n.nodeType !== 1) return false;
+    try {
+      if (placeholderOf.has(n) || placeholderOwner.has(n)) return true;
+      return !!(n.querySelector && n.querySelector(".db-placeholder"));
+    } catch (e) { return false; }
+  }
+
+  // Disconnect observers and drop strong refs for hosts removed by an SPA.
+  // Re-insertion runs discoverShadowRoots() again and re-registers the root.
+  function pruneDisconnectedShadowHosts() {
+    if (shadowHosts.size === 0) return;
+    for (const host of Array.from(shadowHosts)) {
+      let connected = false;
+      try { connected = !!(host && host.isConnected); } catch (e) {}
+      if (connected) continue;
+      const rec = shadowHostObservers.get(host);
+      if (rec) {
+        try { rec.observer.disconnect(); } catch (e) {}
+        try { observedShadowRoots.delete(rec.root); } catch (e) {}
+        shadowHostObservers.delete(host);
+      }
+      shadowHosts.delete(host);
+    }
+  }
+
+  // Observe open shadow roots, including ones that existed before this
+  // instance loaded (discoverShadowRoots registers those). Returns true when a
+  // new observer was installed so callers can recurse into nested pre-built
+  // roots without rescanning every already-tracked root.
   function observeShadowRoot(root) {
-    if (instanceDead || !extensionAlive()) return;
-    if (!root || root.__dbObserved) return;
-    root.__dbObserved = true;
+    if (instanceDead || !extensionAlive()) return false;
+    if (!root) return false;
+    let host = null;
+    try { host = (root.host && root.host.nodeType === 1) ? root.host : null; } catch (e) {}
+    if (observedShadowRoots.has(root)) {
+      if (host) shadowHosts.add(host);
+      return false;
+    }
+    observedShadowRoots.add(root);
+    if (host) shadowHosts.add(host);
     try {
       const o = new MutationObserver((mutations) => {
+        try { DBMetrics.shadowObserverCallbacks++; } catch (e) {}
         if (!guardAlive()) return;
-        let has = false;
-        for (const m of mutations) {
-          if (m.type !== "childList") continue;
-          for (const n of m.addedNodes) {
-            if (n.nodeType === 1 && !isInternal(n)) { pendingRoots.add(n); has = true; }
+        if (shadowHosts.size > 0) {
+          for (const m of mutations) {
+            if (m.type === "childList" && m.removedNodes && m.removedNodes.length) {
+              pruneDisconnectedShadowHosts();
+              break;
+            }
           }
+        }
+        const scanFeatureNow = features.imageFrame || features.imageRemove || features.mediaMute || features.videoCanvasBlock;
+        let addedShadowNeedsScan = false;
+        for (const m of mutations) {
+          if (m.type !== "childList" || !m.addedNodes || !m.addedNodes.length) continue;
+          for (const n of m.addedNodes) {
+            if (n.nodeType !== 1 || isInternal(n)) continue;
+            try {
+              if (discoverShadowRoots(n, true) && scanFeatureNow) {
+                pendingRoots.add(n);
+                addedShadowNeedsScan = true;
+              }
+            } catch (e) {}
+          }
+        }
+        if (!scanFeatureNow) return;
+        const curLevel = currentLevelSynthetic();
+        const sel = selectorFor();
+        let has = addedShadowNeedsScan;
+        let placeholderCleanup = false;
+        for (const m of mutations) {
+          if (m.type === "attributes") {
+            if (handleObservedAttributeMutation(m.target, m.attributeName || "", curLevel, sel)) has = true;
+            continue;
+          }
+          if (m.type !== "childList") continue;
+          if (createdPlaceholders.size > 0 && m.removedNodes && m.removedNodes.length) {
+            for (const rn of m.removedNodes) {
+              if (removedNodeNeedsPlaceholderCleanup(rn)) { placeholderCleanup = true; break; }
+            }
+          }
+          for (const n of m.addedNodes) {
+            if (n.nodeType !== 1 || isInternal(n)) continue;
+            if (!sel) continue;
+            let relevant = false;
+            try {
+              relevant = !!((n.matches && n.matches(sel)) ||
+                (n.firstElementChild && n.querySelector && n.querySelector(sel)));
+            } catch (e) { relevant = true; }
+            if (relevant) { pendingRoots.add(n); has = true; }
+          }
+        }
+        if (placeholderCleanup) {
+          try { prunePlaceholders(); } catch (e) {}
+          has = true;
         }
         if (has) { trimPendingRoots(); scheduleProcess(); }
       });
-      shadowObservers.push(o);
-      o.observe(root, { childList: true, subtree: true });
-    } catch (e) {}
+      o.observe(root, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["src", "alt", "aria-label", "title", "width", "height", "class", "style"],
+      });
+      if (host) shadowHostObservers.set(host, { root: root, observer: o });
+    } catch (e) {
+      observedShadowRoots.delete(root);
+      if (host) shadowHosts.delete(host);
+      return false;
+    }
+    return true;
+  }
+
+  // Register open shadow roots on scope itself (when includeSelf) and anywhere
+  // in its subtree, including hosts already built before being wrapped and
+  // inserted dynamically. Returns true when any open shadow root was found.
+  function discoverShadowRoots(scope, includeSelf) {
+    if (!scope) return false;
+    let found = false;
+    const consider = (el) => {
+      if (!el || el.nodeType !== 1) return;
+      let sr = null;
+      try { sr = el.shadowRoot; } catch (e) {}
+      if (!sr) return;
+      found = true;
+      if (observeShadowRoot(sr)) {
+        // A newly observed root may itself contain pre-built nested shadow hosts.
+        try { discoverShadowRoots(sr, false); } catch (e) {}
+      }
+    };
+    if (includeSelf) consider(scope);
+    if (!scope.querySelectorAll) return found;
+    if (scope.nodeType === 1 && !scope.firstElementChild) return found;
+    let els = [];
+    try { els = scope.querySelectorAll("*"); } catch (e) { return found; }
+    for (let i = 0; i < els.length; i++) consider(els[i]);
+    return found;
   }
   // Single-instance wrapper: re-injection must not stack attachShadow/history
   // wrappers. The wrapper stays installed once and calls the newest instance's
@@ -2179,6 +2445,7 @@
     if (htmlObserver) return;
     try {
       htmlObserver = new MutationObserver(() => {
+        try { DBMetrics.htmlObserverCallbacks++; } catch (e) {}
         if (!guardAlive()) return;
         if (!htmlAttrDrifted()) return;
         applyClasses();
@@ -2194,7 +2461,43 @@
     if (observer) return;
     startHtmlObserver();
     observer = new MutationObserver((mutations) => {
+      try { DBMetrics.observerCallbacks++; } catch (e) {}
       if (!guardAlive()) return;
+      if (shadowHosts.size > 0) {
+        for (const m of mutations) {
+          if (m.type === "childList" && m.removedNodes && m.removedNodes.length) {
+            pruneDisconnectedShadowHosts();
+            break;
+          }
+        }
+      }
+      const scanFeatureNow = features.imageFrame || features.imageRemove || features.mediaMute || features.videoCanvasBlock;
+      let addedShadowNeedsScan = false;
+      if (scanFeatureNow) {
+        for (const m of mutations) {
+          if (m.type !== "childList" || !m.addedNodes || !m.addedNodes.length) continue;
+          for (const n of m.addedNodes) {
+            if (n.nodeType !== 1 || isInternal(n)) continue;
+            try {
+              if (discoverShadowRoots(n, true)) {
+                pendingRoots.add(n);
+                addedShadowNeedsScan = true;
+              }
+            } catch (e) {}
+          }
+        }
+      } else {
+        // Level 0/1 must stay cheap on huge SPAs: remember that a later scan
+        // needs one full discovery instead of walking every added subtree now.
+        for (const m of mutations) {
+          if (m.type !== "childList" || !m.addedNodes || !m.addedNodes.length) continue;
+          for (const n of m.addedNodes) {
+            if (n.nodeType !== 1 || isInternal(n)) continue;
+            pendingShadowDiscovery = true;
+            try { if (n.shadowRoot) observeShadowRoot(n.shadowRoot); } catch (e) {}
+          }
+        }
+      }
       const anyFeatureNow = features.mono || features.favicon || features.animStop || features.imageFrame || features.imageRemove || features.mediaMute || features.shortsBlock || features.videoCanvasBlock || features.webglDisable || features.scrollStop || features.shortsHide || (window.DBTextFilter && window.DBTextFilter.getStats().active);
       if (!anyFeatureNow) {
         // Even with every feature off, reconnected elements that were hidden at a
@@ -2211,7 +2514,6 @@
       // Text filter has its own observer; letting it count as a scan feature
       // here kept this queue churning (and processPending clearing it) on
       // every mutation even at Level 0/1.
-      const scanFeatureNow = features.imageFrame || features.imageRemove || features.mediaMute || features.videoCanvasBlock;
       if (!scanFeatureNow) {
         for (const m of mutations) {
           if (m.type !== "childList") continue;
@@ -2223,52 +2525,11 @@
       }
       const curLevel = currentLevelSynthetic();
       const sel = selectorFor();
-      let hasRelevant = false;
+      let hasRelevant = addedShadowNeedsScan;
       let selfHealNeeded = false;
       for (const m of mutations) {
         if (m.type === "attributes") {
-          const t = m.target;
-          if (!t || t.nodeType !== 1) continue;
-          if (t === document.documentElement) continue;
-          // Our own nodes and our own writes never queue work.
-          if (isInternal(t)) continue;
-          const attr = m.attributeName || "";
-          if (isSelfWrite(t, attr)) continue;
-          const hasPh = !!placeholderOf.get(t);
-          const tag = (t.tagName || "").toUpperCase();
-          const shown = !!(t.style && t.style.display !== "none");
-          if (attr === "style" || attr === "class") {
-            // Site re-showed an element we hid: re-hide only that element,
-            // with a budget and cooldown so a site that keeps undoing us
-            // cannot spin the observer.
-            const isFrameWrapper = hiddenByLevel4.has(t);
-            if (modifiedElements.has(t) && shown && (hasPh || isFrameWrapper || tag === "IMG" || tag === "VIDEO" || tag === "CANVAS" || tag === "SVG")) {
-              if (allowBudget(reapplyBudgets, t)) {
-                const bucket = isFrameWrapper ? hiddenByLevel4 : (tag === "IMG" ? (features.imageRemove ? hiddenByLevel4 : hiddenByLevel2)
-                  : ((tag === "VIDEO" || tag === "CANVAS") ? hiddenByLevel3 : hiddenByLevel4));
-                hideElement(t, bucket);
-                if (curLevel > 0) markProcessed(t, curLevel);
-                if (tag === "IMG" && features.imageRemove) hideImageFrameAncestors(t);
-              }
-            }
-            continue;
-          }
-          if (hasPh) {
-            // Attribute change only refreshes the placeholder; do not queue
-            // the parent subtree (that re-scanned the whole card every time).
-            if (attr === "src" || attr === "alt" || attr === "aria-label" || attr === "title" || attr === "width" || attr === "height") {
-              dirtyPlaceholders.add(t);
-              hasRelevant = true;
-            }
-            continue;
-          }
-          if (!sel) continue;
-          let matches = false;
-          try { matches = typeof t.matches === "function" && t.matches(sel); } catch (e) {}
-          if (matches && doneLevel(t) < curLevel) {
-            pendingRoots.add(t);
-            hasRelevant = true;
-          }
+          if (handleObservedAttributeMutation(m.target, m.attributeName || "", curLevel, sel)) hasRelevant = true;
           continue;
         }
         if (m.type !== "childList") continue;
@@ -2498,6 +2759,7 @@
       monoDiagnosis: lastMonoDiagnosis,
       reasons: classifierResult.reasons,
       textFilter: (window.DBTextFilter && window.DBTextFilter.getStats) ? window.DBTextFilter.getStats() : null,
+      metrics: (typeof DBMetrics !== "undefined") ? Object.assign({}, DBMetrics) : null,
     };
   }
 
@@ -2941,6 +3203,10 @@
     // At Level 0/1 the selector is empty, and queueing the whole document
     // after MAX kept re-scanning a huge SPA for nothing.
     if (features.imageFrame || features.imageRemove || features.mediaMute || features.videoCanvasBlock) {
+      if (pendingShadowDiscovery) {
+        pendingShadowDiscovery = false;
+        try { discoverShadowRoots(document, false); } catch (e) {}
+      }
       pendingRoots.add(document.body || document.documentElement);
     }
     if (immediate) forceProcessNow = true;
