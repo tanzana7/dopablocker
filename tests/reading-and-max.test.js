@@ -508,3 +508,63 @@ test("reading mode injects dark-theme contrast CSS and removes images/frames at 
     h.teardown();
   }
 });
+
+test("MAX hides YouTube thumbnail frames (old and new layouts) and restores them", async () => {
+  let thumb, a, img, view, imgDiv;
+  const h = makeHarness({
+    setupBody(body) {
+      thumb = new El("ytd-thumbnail");
+      a = new El("a");
+      a.setAttribute("id", "thumbnail");
+      const ytimg = new El("yt-image");
+      img = new El("img");
+      img.setAttribute("src", "https://example.com/t.png");
+      ytimg.appendChild(img);
+      a.appendChild(ytimg);
+      const overlay = new El("div");
+      overlay.setAttribute("id", "overlays");
+      const badge = new El("div");
+      badge.className = "badge";
+      badge.textContent = "1:23";
+      overlay.appendChild(badge);
+      a.appendChild(overlay);
+      thumb.appendChild(a);
+      body.appendChild(thumb);
+
+      view = new El("yt-thumbnail-view-model");
+      imgDiv = new El("div");
+      imgDiv.className = "ytThumbnailViewModelImage";
+      const img2 = new El("img");
+      img2.setAttribute("src", "https://example.com/t2.png");
+      imgDiv.appendChild(img2);
+      view.appendChild(imgDiv);
+      const ov2 = new El("div");
+      ov2.className = "ytThumbnailBottomOverlayViewModelHost";
+      const badge2 = new El("span");
+      badge2.className = "badge";
+      badge2.textContent = "NEW";
+      ov2.appendChild(badge2);
+      view.appendChild(ov2);
+      body.appendChild(view);
+    },
+  });
+  try {
+    await h.tick();
+    await h.setStore({ globalLevel: 3 });
+
+    assert.equal(img.style.display, "none");
+    assert.equal(a.style.display, "none");
+    assert.equal(thumb.style.display, "none");
+    assert.equal(imgDiv.style.display, "none");
+    assert.equal(view.style.display, "none");
+
+    await h.setStore({ globalLevel: 0 });
+    assert.equal(img.style.display || "", "");
+    assert.equal(a.style.display || "", "");
+    assert.equal(thumb.style.display || "", "");
+    assert.equal(imgDiv.style.display || "", "");
+    assert.equal(view.style.display || "", "");
+  } finally {
+    h.teardown();
+  }
+});

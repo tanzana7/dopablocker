@@ -9,7 +9,7 @@
   // and re-inject (take over) when a tab still runs older code, instead of
   // leaving the stale instance in charge. Bump on every content-side fix.
 
-  const DB_BUILD = (self.DBShared && self.DBShared.DB_BUILD) || "2026-12-19-levelshadow2";
+  const DB_BUILD = (self.DBShared && self.DBShared.DB_BUILD) || "2026-12-20-heavy2";
   // Single-instance takeover: re-injecting content.js into a tab that
   // already has a copy (orphaned or merely stale) used to stack a second
   // full instance -- duplicate MutationObservers, capture listeners and
@@ -70,7 +70,7 @@
   // Scrolling only defers work for this long, so a long scroll never leaves
   // new cards unprocessed.
   const MAX_SCROLL_DEFER_MS = 600;
-  const DBMetrics = { scanNodes: 0, reprocessedNodes: 0, rescanCount: 0, subtreeRescanCount: 0, maxScanNodes: MAX_SCAN_NODES_PER_PASS, chunkSize: CHUNK_SIZE, lastScanNodeCount: 0, maxPendingRoots: MAX_PENDING_ROOTS };
+  const DBMetrics = { scanNodes: 0, reprocessedNodes: 0, rescanCount: 0, subtreeRescanCount: 0, observerCallbacks: 0, htmlObserverCallbacks: 0, shadowObserverCallbacks: 0, processPendingRuns: 0, scheduleCalls: 0, maxScanNodes: MAX_SCAN_NODES_PER_PASS, chunkSize: CHUNK_SIZE, lastScanNodeCount: 0, maxPendingRoots: MAX_PENDING_ROOTS };
   const DBPerfLimits = { CHUNK_SIZE: CHUNK_SIZE, MAX_SCAN_NODES_PER_PASS: MAX_SCAN_NODES_PER_PASS, MAX_PENDING_ROOTS: MAX_PENDING_ROOTS, chunkSize: CHUNK_SIZE, maxScanNodes: MAX_SCAN_NODES_PER_PASS };
   try {
     const root = (typeof self !== "undefined" ? self : (typeof window !== "undefined" ? window : globalThis));
@@ -440,7 +440,12 @@
       html.db-max yt-img-shadow:not(button yt-img-shadow):not([role="button"] yt-img-shadow),
       html.db-max ytd-merch-shelf-item-renderer #img-container,
       html.db-max ytd-merch-shelf-item-renderer .img-container,
-      html.db-max ytd-product-item-renderer #image-container {
+      html.db-max ytd-product-item-renderer #image-container,
+      html.db-max ytd-thumbnail,
+      html.db-max yt-image,
+      html.db-max yt-thumbnail-view-model,
+      html.db-max .ytThumbnailViewModelImage,
+      html.db-max a#thumbnail {
         display: none !important;
       }
       /* Custom only (default OFF): hide Shorts / Reels shelves and links. */
@@ -1474,6 +1479,20 @@
   const MEDIA_FRAME_STOP_ROLES = { article: 1, main: 1, navigation: 1, banner: 1, contentinfo: 1, complementary: 1, region: 1, feed: 1, tabpanel: 1, dialog: 1, menu: 1, menubar: 1, toolbar: 1, heading: 1, button: 1 };
   // Text outside img/svg/picture. Uses childNodes in a real DOM; the test DOM
   // only has children and the element's own _text.
+  function isThumbnailOverlayNode(node) {
+    try {
+      if (!node || node.nodeType !== 1) return false;
+      const tag = (node.tagName || "").toUpperCase();
+      if (tag === "YT-THUMBNAIL-BOTTOM-OVERLAY-VIEW-MODEL" ||
+          tag === "YT-THUMBNAIL-OVERLAY-BADGE-VIEW-MODEL" ||
+          tag === "YTD-THUMBNAIL-OVERLAY-TIME-STATUS-RENDERER" ||
+          tag === "BADGE-SHAPE") return true;
+      const id = (typeof node.getAttribute === "function") ? (node.getAttribute("id") || "") : "";
+      if (id === "overlays") return true;
+      const cls = ((typeof node.getAttribute === "function" ? (node.getAttribute("class") || "") : "") || (node.className || "")).toString();
+      return /(?:^|\s)(?:overlay|badge)(?:\s|$)/i.test(cls);
+    } catch (e) { return false; }
+  }
   function mediaFrameHasText(node) {
     try {
       if (node.childNodes && node.childNodes.length !== undefined) {
@@ -1482,6 +1501,7 @@
           else if (c.nodeType === 1) {
             const t = (c.tagName || "").toUpperCase();
             if (t === "IMG" || t === "SVG" || t === "PICTURE" || t === "VIDEO" || t === "CANVAS") continue;
+            if (isThumbnailOverlayNode(c)) continue;
             if (mediaFrameHasText(c)) return true;
           }
         }
@@ -1491,6 +1511,7 @@
       for (const c of (node.children || [])) {
         const t = (c.tagName || "").toUpperCase();
         if (t === "IMG" || t === "SVG" || t === "PICTURE" || t === "VIDEO" || t === "CANVAS") continue;
+        if (isThumbnailOverlayNode(c)) continue;
         if (mediaFrameHasText(c)) return true;
       }
       return false;
@@ -1846,6 +1867,7 @@
     try { prunePlaceholders(); } catch (e) {}
   }
   function processPending() {
+    try { DBMetrics.processPendingRuns++; } catch (e) {}
     if (isProcessing) {
       processQueued = true;
       return;
@@ -2057,6 +2079,7 @@
   let forceProcessNow = false;
 
   function scheduleProcess() {
+    try { DBMetrics.scheduleCalls++; } catch (e) {}
     if (processTimer) return;
     const now = Date.now();
     const scrollDelay = Math.max(0, scrollingUntil - now);
@@ -2300,6 +2323,7 @@
     if (host) shadowHosts.add(host);
     try {
       const o = new MutationObserver((mutations) => {
+        try { DBMetrics.shadowObserverCallbacks++; } catch (e) {}
         if (!guardAlive()) return;
         if (shadowHosts.size > 0) {
           for (const m of mutations) {
@@ -2421,6 +2445,7 @@
     if (htmlObserver) return;
     try {
       htmlObserver = new MutationObserver(() => {
+        try { DBMetrics.htmlObserverCallbacks++; } catch (e) {}
         if (!guardAlive()) return;
         if (!htmlAttrDrifted()) return;
         applyClasses();
@@ -2436,6 +2461,7 @@
     if (observer) return;
     startHtmlObserver();
     observer = new MutationObserver((mutations) => {
+      try { DBMetrics.observerCallbacks++; } catch (e) {}
       if (!guardAlive()) return;
       if (shadowHosts.size > 0) {
         for (const m of mutations) {
@@ -2733,6 +2759,7 @@
       monoDiagnosis: lastMonoDiagnosis,
       reasons: classifierResult.reasons,
       textFilter: (window.DBTextFilter && window.DBTextFilter.getStats) ? window.DBTextFilter.getStats() : null,
+      metrics: (typeof DBMetrics !== "undefined") ? Object.assign({}, DBMetrics) : null,
     };
   }
 
