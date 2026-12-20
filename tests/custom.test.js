@@ -475,3 +475,27 @@ test("custom: turning every feature on one by one stays cheap and leaves no resi
     assert.ok(totalDelta <= features.length * 4 + 4, "too many processPending runs total: " + totalDelta);
   } finally { w.teardown(); }
 });
+
+test("custom: all features on leaves placeholders non-blocking and page intact", async () => {
+  const store = JSON.parse(JSON.stringify(BASE));
+  store.mode = "custom"; store.customSettings = {};
+  const w = makeWorld(store);
+  try {
+    await w.tick(180);
+    const features = Object.keys(CASES);
+    let cur = {};
+    for (const f of features) {
+      cur[f] = true;
+      if (cur.imageRemove) cur.imageFrame = false;
+      await w.setStore({ customSettings: JSON.parse(JSON.stringify(cur)) });
+    }
+    for (const ph of w.body.querySelectorAll(".db-placeholder")) {
+      assert.equal(ph.style.pointerEvents, "none");
+    }
+    const ov = w.html.querySelector(".db-mono-overlay");
+    if (ov) assert.equal(ov.style.pointerEvents, "none");
+    assert.ok(w.body, "body remains");
+    await w.setStore({ customSettings: {} });
+    assert.deepEqual(snap(w), CLEAN);
+  } finally { w.teardown(); }
+});

@@ -9,7 +9,7 @@
   // and re-inject (take over) when a tab still runs older code, instead of
   // leaving the stale instance in charge. Bump on every content-side fix.
 
-  const DB_BUILD = (self.DBShared && self.DBShared.DB_BUILD) || "2026-12-20-heavy3";
+  const DB_BUILD = (self.DBShared && self.DBShared.DB_BUILD) || "2026-12-20-click1";
   // Single-instance takeover: re-injecting content.js into a tab that
   // already has a copy (orphaned or merely stale) used to stack a second
   // full instance -- duplicate MutationObservers, capture listeners and
@@ -1386,6 +1386,7 @@
     placeholderOf.set(el, ph);
     placeholderOwner.set(ph, el);
     createdPlaceholders.add(ph);
+    try { if (ph.style) ph.style.pointerEvents = "none"; } catch (e) {}
     el.parentNode && el.parentNode.insertBefore(ph, el);
     // Document CSS does not cross a shadow boundary: give placeholders inside
     // an open shadow root the same basic look inline.
@@ -1492,6 +1493,9 @@
           tag === "BADGE-SHAPE") return true;
       const id = (typeof node.getAttribute === "function") ? (node.getAttribute("id") || "") : "";
       if (id === "overlays") return true;
+      try {
+        if (node.querySelector && node.querySelector("a, button, input, select, textarea, [role='button'], [role='link'], [onclick], [tabindex]")) return false;
+      } catch (e) {}
       const cls = ((typeof node.getAttribute === "function" ? (node.getAttribute("class") || "") : "") || (node.className || "")).toString();
       return /(?:^|\s)(?:overlay|badge)(?:\s|$)/i.test(cls);
     } catch (e) { return false; }
@@ -1535,8 +1539,12 @@
       if (node.getAttribute && node.getAttribute("contenteditable") !== null) break;
       // Keep any wrapper that holds text, controls or other media we keep.
       if (mediaFrameHasText(node)) break;
+      try {
+        const cls = ((node.getAttribute && node.getAttribute("class")) || (node.className || "")).toString();
+        if (/(^|s)(overlay|modal|popup|dialog|menu)(s|$)/i.test(cls)) break;
+      } catch (e) {}
       let control = null;
-      try { control = node.querySelector && node.querySelector("button, [role='button'], input, select, textarea, video, audio, canvas, iframe"); } catch (e) {}
+      try { control = node.querySelector && node.querySelector("button, [role='button'], input, select, textarea, video, audio, canvas, iframe, [onclick], [tabindex]"); } catch (e) {}
       if (control) break;
       hideElement(node, hiddenByLevel4);
       node = node.parentElement;
